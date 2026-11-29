@@ -176,6 +176,11 @@
         </div>
       </div>
 
+      <div v-if="progressStale" class="poll-stale">
+        <el-alert :title="$t('llmJudge.batch.progressStale')" type="warning" :closable="false" show-icon />
+        <el-button size="small" @click="retryPolling">{{ $t('llmJudge.batch.retryProgress') }}</el-button>
+      </div>
+
       <!-- 汇总 -->
       <div v-if="currentBatch.status === 'completed'" class="summary-grid">
         <div class="summary-item">
@@ -212,9 +217,12 @@
         </div>
       </div>
 
-      <div v-if="currentBatch.status === 'completed'" class="view-records-btn">
-        <el-button type="primary" plain @click="loadRecords(currentBatch.id)">
+      <div class="view-records-btn">
+        <el-button v-if="currentBatch.status === 'completed'" type="primary" plain @click="loadRecords(currentBatch.id)">
           {{ $t('llmJudge.batch.viewRecords') }}
+        </el-button>
+        <el-button @click="downloadBatchResults(currentBatch)">
+          {{ $t('llmJudge.batch.exportResults') }}
         </el-button>
       </div>
     </el-card>
@@ -289,7 +297,7 @@
         <el-table-column :label="$t('llmJudge.common.createdAt')" width="160">
           <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('llmJudge.common.operation')" width="200" fixed="right">
+        <el-table-column :label="$t('llmJudge.common.operation')" width="290" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status === 'running' || row.status === 'pending' || row.status === 'partial'"
@@ -299,7 +307,12 @@
               v-if="row.status === 'paused' || row.status === 'partial' || row.status === 'failed'"
               link type="primary" size="small"
               @click="handleResume(row)">{{ $t('llmJudge.common.resume') }}</el-button>
+            <el-button
+              v-if="!['completed', 'cancelled'].includes(row.status)"
+              link type="danger" size="small"
+              @click="handleCancel(row)">{{ $t('llmJudge.common.cancel') }}</el-button>
             <el-button link type="primary" size="small" @click="viewBatch(row)">{{ $t('llmJudge.common.viewDetail') }}</el-button>
+            <el-button link type="primary" size="small" @click="downloadBatchResults(row)">{{ $t('llmJudge.history.export') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -434,13 +447,15 @@
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { InfoFilled, UploadFilled, FolderAdd, Check } from '@element-plus/icons-vue'
 import {
   createBatchJudge, getBatchProgress, getBatchRecords, getBatchList, getRubricList,
-  uploadBatchFile, downloadBatchTemplate, pauseBatch, resumeBatch,
+  uploadBatchFile, downloadBatchTemplate, pauseBatch, resumeBatch, cancelBatch,
+  exportBatchResults,
 } from '@/api/llm-judge'
 import { useI18n } from 'vue-i18n'
+import { getBlobApiErrorMessage } from '@/utils/blob-error-message.mjs'
 
 const { t } = useI18n()
 const submitting = ref(false)
@@ -450,7 +465,11 @@ const records = ref([])
 const batchHistory = ref([])
 const recordDetailVisible = ref(false)
 const currentRecord = ref(null)
+const progressStale = ref(false)
 let pollTimer = null
+let pollingBatchId = null
+let pollGeneration = 0
+let pollFailureCount = 0
 
 const form = reactive({
   name: '',
@@ -577,43 +596,81 @@ const handleSubmit = async () => {
   }
 }
 
-const pollOnce = async (id) => {
+const isCurrentPoll = (id, generation) => (
+  pollingBatchId === id && currentBatch.value?.id === id && pollGeneration === generation
+)
+
+const schedulePoll = (id, generation, delay) => {
+  if (!isCurrentPoll(id, generation)) return
+  pollTimer = setTimeout(() => {
+    if (!isCurrentPoll(id, generation)) return
+    pollTimer = null
+    return pollOnce(id, generation)
+  }, delay)
+}
+
+const pollOnce = async (id, generation) => {
+  if (!isCurrentPoll(id, generation)) return
+  pollTimer = null
   try {
     const res = await getBatchProgress(id)
+    if (!isCurrentPoll(id, generation)) return
     currentBatch.value = { ...currentBatch.value, ...res.data }
-    if (['completed', 'failed', 'partial'].includes(res.data.status)) {
+    progressStale.value = false
+    pollFailureCount = 0
+    if (['completed', 'failed', 'partial', 'paused', 'cancelled'].includes(res.data.status)) {
       stopPolling()
       loadHistory()
       if (res.data.status !== 'failed') loadRecords(id)
       return
     }
-  } catch (e) { stopPolling() }
+    schedulePoll(id, generation, 1500)
+  } catch (e) {
+    if (!isCurrentPoll(id, generation)) return
+    progressStale.value = true
+    pollFailureCount += 1
+    const delay = Math.min(30000, 1500 * (2 ** Math.min(pollFailureCount - 1, 5)))
+    schedulePoll(id, generation, delay)
+  }
 }
 
 const startPolling = (id) => {
   stopPolling()
-  // 立即拉取一次，避免用户等 1.5s 才看到进度更新
-  pollOnce(id)
-  pollTimer = setInterval(() => pollOnce(id), 1500)
+  const generation = ++pollGeneration
+  pollingBatchId = id
+  progressStale.value = false
+  pollFailureCount = 0
+  return pollOnce(id, generation)
 }
 
 const stopPolling = () => {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+  pollGeneration += 1
+  if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null }
+  pollingBatchId = null
+}
+
+const retryPolling = () => {
+  if (!currentBatch.value) return
+  const id = currentBatch.value.id
+  stopPolling()
+  startPolling(id)
 }
 
 const loadRecords = async (id) => {
   try {
     const res = await getBatchRecords(id)
-    records.value = res.data
+    records.value = res.data.results || res.data
   } catch (e) { /* ignore */ }
 }
 
 const viewBatch = async (row) => {
+  stopPolling()
+  progressStale.value = false
   currentBatch.value = { ...row }
   records.value = []
   if (row.status === 'running' || row.status === 'pending') {
     startPolling(row.id)
-  } else if (row.status === 'completed' || row.status === 'partial' || row.status === 'paused') {
+  } else if (['completed', 'partial', 'paused', 'failed', 'cancelled'].includes(row.status)) {
     loadRecords(row.id)
   }
 }
@@ -624,10 +681,39 @@ const handlePause = async (row) => {
     Object.assign(row, data)
     if (currentBatch.value && currentBatch.value.id === row.id) {
       Object.assign(currentBatch.value, data)
+      stopPolling()
     }
     ElMessage.success(t('llmJudge.batch.paused'))
   } catch (e) {
     ElMessage.error(e?.response?.data?.error || e?.message || '暂停失败')
+  }
+}
+
+const handleCancel = async (row) => {
+  try {
+    await ElMessageBox.confirm(t('llmJudge.batch.cancelConfirm'), t('llmJudge.batch.cancelTitle'), { type: 'warning' })
+    const { data } = await cancelBatch(row.id)
+    Object.assign(row, data)
+    if (currentBatch.value?.id === row.id) {
+      Object.assign(currentBatch.value, data)
+      progressStale.value = false
+      stopPolling()
+      await loadRecords(row.id)
+    }
+    await loadHistory()
+    ElMessage.success(t('llmJudge.batch.cancelled'))
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error?.response?.data?.error || error?.message || t('llmJudge.batch.cancelFailed'))
+    }
+  }
+}
+
+const downloadBatchResults = async (row) => {
+  try {
+    await exportBatchResults(row.id)
+  } catch (error) {
+    ElMessage.error(await getBlobApiErrorMessage(error, error?.message || t('llmJudge.batch.exportFailed')))
   }
 }
 
@@ -678,7 +764,7 @@ const zoneText = (k) => k ? t(`llmJudge.gate.${k}`) : '—'
 const statusText = (k) => t(`llmJudge.batch.${k}`)
 const labelTagType = (k) => ({ excellent: 'success', acceptable: '', needs_improvement: 'warning', critical_failure: 'danger' }[k] || 'info')
 const zoneTagType = (k) => ({ green: 'success', yellow: 'warning', red: 'danger' }[k] || 'info')
-const statusTagType = (k) => ({ completed: 'success', failed: 'danger', running: 'primary', pending: 'info', partial: 'warning', paused: 'warning' }[k] || 'info')
+const statusTagType = (k) => ({ completed: 'success', failed: 'danger', running: 'primary', pending: 'info', partial: 'warning', paused: 'warning', cancelled: 'info' }[k] || 'info')
 const scoreClass = (s) => s >= 85 ? 'high' : s >= 70 ? 'mid' : 'low'
 
 const progressStatus = () => {
@@ -718,6 +804,7 @@ onUnmounted(() => { stopPolling() })
   display: flex; gap: 12px; align-items: center; margin-top: 16px;
   .cases-count { margin-left: auto; color: #606266; font-size: 13px; }
 }
+.poll-stale { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 .progress-wrap {
   .progress-meta {
     display: flex; justify-content: space-between;

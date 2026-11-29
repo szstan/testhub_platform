@@ -9,6 +9,8 @@
       <el-button v-if="mode==='form'" size="small" :icon="Refresh" @click="resetToTemplate">重置为模板</el-button>
     </div>
 
+    <el-alert v-if="!canDebugUnsaved" title="未保存配置的调试仅管理员可用。请保存目标后，在目标列表使用“立即检测”。" type="info" :closable="false" show-icon />
+
     <!-- 表单模式 -->
     <div v-if="mode==='form'" class="form-fields">
       <template v-for="field in currentFields" :key="field.key">
@@ -92,7 +94,7 @@
         </template>
       </template>
       <div class="mode-footer">
-        <el-button size="small" :icon="Monitor" :loading="testing" @click="runDebugTest">&#x26A1; 调试测试</el-button>
+        <el-button v-if="canDebugUnsaved" size="small" :icon="Monitor" :loading="testing" @click="runDebugTest">&#x26A1; 调试测试</el-button>
       </div>
       <DebugTestResult v-if="testResult" :result="testResult" @close="testResult=null" />
     </div>
@@ -103,7 +105,7 @@
       <div v-if="jsonError" class="json-error">&#x26A0; JSON 格式有误：{{ jsonError }}</div>
       <div v-else class="json-ok">&#x2714; JSON 格式正确</div>
       <div class="mode-footer">
-        <el-button size="small" :icon="Monitor" :loading="testing" @click="runDebugTest">&#x26A1; 调试测试</el-button>
+        <el-button v-if="canDebugUnsaved" size="small" :icon="Monitor" :loading="testing" @click="runDebugTest">&#x26A1; 调试测试</el-button>
       </div>
       <DebugTestResult v-if="testResult" :result="testResult" @close="testResult=null" />
     </div>
@@ -169,6 +171,10 @@ import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Remove, Refresh, Monitor, Close } from '@element-plus/icons-vue'
 import { debugTest } from '@/api/monitor'
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
+const canDebugUnsaved = computed(() => Boolean(userStore.user?.is_staff || userStore.user?.is_superuser))
 
 const props = defineProps({
   modelValue: { type: Object, default: () => ({}) },
@@ -371,6 +377,10 @@ function onModeChange(val) {
   if (val === 'json') { jsonText.value = JSON.stringify(localData.value, null, 2); jsonError.value = '' }
 }
 async function runDebugTest() {
+  if (!canDebugUnsaved.value) {
+    ElMessage.warning('请保存目标后使用“立即检测”，未保存配置的调试仅管理员可用')
+    return
+  }
   // 如果在 JSON 模式，先解析
   if (mode.value === 'json' && jsonText.value) {
     try {

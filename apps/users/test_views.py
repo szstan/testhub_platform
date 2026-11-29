@@ -86,9 +86,15 @@ def test_register(request):
         except DuplicatePhoneError:
             return JsonResponse({'success': False, 'error': '该手机号已被注册'}, status=400)
 
-        # 生成 JWT token
-        from rest_framework_simplejwt.tokens import RefreshToken
-        refresh = RefreshToken.for_user(user)
+        # Sign the initial session through the same per-user lock as login and refresh.
+        from .token_issuance import UserTokenIssuanceRejected, issue_user_tokens
+        try:
+            user, access_token, refresh_token = issue_user_tokens(
+                user.pk,
+                authorize=lambda current_user: current_user.phone == phone,
+            )
+        except UserTokenIssuanceRejected:
+            return JsonResponse({'success': False, 'error': '账号状态已变化，请重试'}, status=400)
 
         response = JsonResponse({
             'success': True,
@@ -100,10 +106,10 @@ def test_register(request):
                 'first_name': user.first_name,
                 'last_name': user.last_name
             },
-            'access': str(refresh.access_token),
+            'access': access_token,
         })
         from .views import _set_refresh_cookie
-        _set_refresh_cookie(response, str(refresh))
+        _set_refresh_cookie(response, refresh_token)
         return response
 
     except Exception as e:

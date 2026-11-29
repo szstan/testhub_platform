@@ -29,6 +29,32 @@ def test_api_case_execution_heartbeat_migration_matches_the_model_contract():
 
 
 @override_settings(MIGRATION_MODULES={})
+def test_api_case_execution_cancel_migration_extends_the_latest_state():
+    loader = MigrationLoader(None, ignore_no_migrations=True)
+    migration = loader.get_migration('api_testing', '0007_api_case_execution_cancellation')
+    assert ('api_testing', '0006_api_case_execution_heartbeat') in migration.dependencies
+
+    state = loader.project_state([('api_testing', '0007_api_case_execution_cancellation')])
+    execution = state.apps.get_model('api_testing', 'ApiCaseExecution')
+    assert execution._meta.get_field('cancel_requested').default is False
+    assert ('CANCELLED', '已取消') in execution._meta.get_field('status').choices
+
+
+@override_settings(MIGRATION_MODULES={})
+def test_api_request_acceptance_migration_persists_worker_ownership_and_counts():
+    loader = MigrationLoader(None, ignore_no_migrations=True)
+    migration = loader.get_migration('api_testing', '0008_api_request_acceptance_boundary')
+    assert ('api_testing', '0007_api_case_execution_cancellation') in migration.dependencies
+
+    state = loader.project_state([('api_testing', '0008_api_request_acceptance_boundary')])
+    case_execution = state.apps.get_model('api_testing', 'ApiCaseExecution')
+    task_log = state.apps.get_model('api_testing', 'TaskExecutionLog')
+    assert case_execution._meta.get_field('worker_token').default == ''
+    assert case_execution._meta.get_field('request_acceptance_count').default == 0
+    assert task_log._meta.get_field('request_acceptance_count').default == 0
+
+
+@override_settings(MIGRATION_MODULES={})
 def test_api_case_migration_state_matches_the_live_models():
     loader = MigrationLoader(None, ignore_no_migrations=True)
     changes = MigrationAutodetector(

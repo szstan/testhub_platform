@@ -29,6 +29,10 @@ class TestCaseReview(models.Model):
     creator = models.ForeignKey(User, on_delete=models.CASCADE, related_name='created_reviews', verbose_name='创建人')
     reviewers = models.ManyToManyField(User, through='ReviewAssignment', related_name='assigned_reviews', verbose_name='评审人员')
     template = models.ForeignKey('ReviewTemplate', on_delete=models.SET_NULL, null=True, blank=True, related_name='used_in_reviews', verbose_name='使用的模板')
+    parent_review = models.ForeignKey(
+        'self', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='follow_up_reviews', verbose_name='前序评审轮次',
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='评审状态')
     priority = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default='medium', verbose_name='优先级')
     deadline = models.DateTimeField(null=True, blank=True, verbose_name='截止日期')

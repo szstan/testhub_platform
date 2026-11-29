@@ -12,5 +12,8 @@ urlpatterns = [
     path('import-records/', views.TestCaseImportRecordListCreateView.as_view(), name='testcase-import-record-list'),
     path('import-records/<int:pk>/', views.TestCaseImportRecordDetailView.as_view(), name='testcase-import-record-detail'),
     path('import-records/<int:pk>/failure-report/', views.TestCaseImportFailureReportDownloadView.as_view(), name='testcase-import-record-failure-report'),
+    path('<int:pk>/comments/', views.TestCaseCommentListCreateView.as_view(), name='testcase-comments'),
+    path('<int:pk>/attachments/', views.TestCaseAttachmentListCreateView.as_view(), name='testcase-attachments'),
+    path('<int:pk>/attachments/<int:attachment_id>/download/', views.TestCaseAttachmentDownloadView.as_view(), name='testcase-attachment-download'),
     path('<int:pk>/', views.TestCaseDetailView.as_view(), name='testcase-detail'),
 ]

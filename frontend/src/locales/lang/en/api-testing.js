@@ -63,6 +63,9 @@ export default {
     operationLogs: 'Operation Logs',
     noLogs: 'No operation records',
     loading: 'Loading...',
+    retry: 'Retry',
+    statsLoadFailed: 'Statistics could not be refreshed. Any displayed counts are from the last successful load.',
+    logsLoadFailed: 'Operation logs could not be loaded. Retry to view the records.',
     system: 'System',
     coreFeatures: 'Core Features',
     quickActions: {
@@ -222,6 +225,11 @@ export default {
     // WebSocket
     messageType: 'Select message type',
     inputWebSocketMessage: 'Enter WebSocket message content to send',
+    webSocketHeadersUnsupported: 'Browser WebSocket connections cannot send custom request headers. Remove them or use a supported server-side connection.',
+    webSocketUrlInvalid: 'The WebSocket URL, environment variables, or parameters are invalid or unresolved.',
+    invalidWebSocketJson: 'Enter valid JSON before sending.',
+    selectWebSocketFile: 'Select a binary file to send.',
+    webSocketSendFailed: 'The WebSocket message could not be sent.',
     dragBinaryFile: 'Drag binary file here, or',
     clickUpload: 'click to upload',
     sendMessage: 'Send Message',
@@ -458,8 +466,10 @@ export default {
     retryRequest: 'Retry',
     confirmDelete: 'Are you sure to delete this request history?',
     confirmBatchDelete: 'Are you sure to delete {n} selected records?',
-    confirmClearHistory: 'Are you sure to clear all request history? This action cannot be undone.',
-    clearNotImplemented: 'Clear function is not implemented yet, please use batch delete',
+    confirmClearHistory: 'Clear up to 500 {type} history records from projects you can access? Repeat the action if more records remain.',
+    clearSucceeded: 'Deleted {count} {type} history records.',
+    clearPartial: 'Deleted {deleted} {type} history records; {remaining} remain. Clear again to continue.',
+    clearFailed: 'Request history could not be cleared.',
     error: 'Error'
   },
 

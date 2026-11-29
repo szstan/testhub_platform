@@ -34,6 +34,10 @@ export function getApiCaseExecution(id) {
   return request({ url: `/api-testing/case-executions/${id}/`, method: 'get' })
 }
 
+export function cancelApiCaseExecution(id) {
+  return request({ url: `/api-testing/case-executions/${id}/cancel/`, method: 'post' })
+}
+
 export function getApiTestCaseExecutions(id, params = {}) {
   return request({ url: `${collectionPath}${id}/executions/`, method: 'get', params })
 }

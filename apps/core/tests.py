@@ -76,6 +76,89 @@ class NotificationConfigApiTests(APITestCase):
         config.refresh_from_db()
         self.assertEqual(config.name, '新名称')
 
+    def test_read_projection_reports_configuration_without_credentials(self):
+        webhook_url = 'https://example.test/hooks/notify?token=test-only'
+        signing_secret = 'test-only-signing-secret'
+        config = UnifiedNotificationConfig.objects.create(
+            name='DingTalk', config_type='webhook_dingtalk', created_by=self.user,
+            webhook_bots={'dingtalk': {
+                'name': 'Build alerts', 'webhook_url': webhook_url,
+                'secret': signing_secret, 'enabled': True,
+                'enable_ui_automation': False, 'enable_api_testing': True,
+            }},
+        )
+
+        response = self.client.get(reverse('unified-notification-config-detail', args=[config.id]))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn('webhook_bots', response.data)
+        display = response.data['webhook_bots_display'][0]
+        self.assertEqual(display['name'], 'Build alerts')
+        self.assertTrue(display['webhook_url_configured'])
+        self.assertTrue(display['secret_configured'])
+        self.assertFalse(display['enable_ui_automation'])
+        self.assertNotIn('webhook_url', display)
+        self.assertNotIn('secret', display)
+        self.assertNotIn(webhook_url, str(response.data))
+        self.assertNotIn(signing_secret, str(response.data))
+
+    def test_partial_bot_update_preserves_omitted_credentials(self):
+        webhook_url = 'https://example.test/hooks/notify?token=test-only'
+        signing_secret = 'test-only-signing-secret'
+        config = UnifiedNotificationConfig.objects.create(
+            name='DingTalk', config_type='webhook_dingtalk', created_by=self.user,
+            webhook_bots={'dingtalk': {
+                'name': 'Before', 'webhook_url': webhook_url, 'secret': signing_secret,
+                'enabled': True, 'enable_ui_automation': True, 'enable_api_testing': True,
+            }},
+        )
+        detail_url = reverse('unified-notification-config-detail', args=[config.id])
+
+        response = self.client.patch(detail_url, {
+            'webhook_bots': {'dingtalk': {'name': 'After', 'enabled': False}},
+        }, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        config.refresh_from_db()
+        bot = config.webhook_bots['dingtalk']
+        self.assertEqual(bot['name'], 'After')
+        self.assertFalse(bot['enabled'])
+        self.assertEqual(bot['webhook_url'], webhook_url)
+        self.assertEqual(bot['secret'], signing_secret)
+        self.assertNotIn(webhook_url, str(response.data))
+        self.assertNotIn(signing_secret, str(response.data))
+
+    def test_explicit_null_clears_credentials_and_rejects_invalid_replacements(self):
+        webhook_url = 'https://example.test/hooks/notify?token=test-only'
+        signing_secret = 'test-only-signing-secret'
+        config = UnifiedNotificationConfig.objects.create(
+            name='DingTalk', config_type='webhook_dingtalk', created_by=self.user,
+            webhook_bots={'dingtalk': {
+                'name': 'Alerts', 'webhook_url': webhook_url, 'secret': signing_secret,
+            }},
+        )
+        detail_url = reverse('unified-notification-config-detail', args=[config.id])
+        invalid_url = 'http://example.test/hooks/invalid'
+
+        invalid_response = self.client.patch(detail_url, {
+            'webhook_bots': {'dingtalk': {'webhook_url': invalid_url}},
+        }, format='json')
+        self.assertEqual(invalid_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertNotIn(invalid_url, str(invalid_response.data))
+        config.refresh_from_db()
+        self.assertEqual(config.webhook_bots['dingtalk']['webhook_url'], webhook_url)
+
+        clear_response = self.client.patch(detail_url, {
+            'webhook_bots': {'dingtalk': {'webhook_url': None, 'secret': None}},
+        }, format='json')
+        self.assertEqual(clear_response.status_code, status.HTTP_200_OK)
+        config.refresh_from_db()
+        self.assertNotIn('webhook_url', config.webhook_bots['dingtalk'])
+        self.assertNotIn('secret', config.webhook_bots['dingtalk'])
+        display = clear_response.data['webhook_bots_display'][0]
+        self.assertFalse(display['webhook_url_configured'])
+        self.assertFalse(display['secret_configured'])
+
     def test_delete_config(self):
         """删除通知配置"""
         config = UnifiedNotificationConfig.objects.create(

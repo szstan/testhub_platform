@@ -50,7 +50,7 @@ def _extract_value(extractor, raw_response):
 
 def run_api_test_case(
     test_case, environment, executed_by, *, variable_overrides=None, cancel_check=None, heartbeat=None,
-    frozen_inputs=None,
+    frozen_inputs=None, prefetched_steps=None,
 ):
     """Run a case in memory; callers own persistence of its execution record."""
     if frozen_inputs is None:
@@ -58,7 +58,7 @@ def run_api_test_case(
 
         with transaction.atomic():
             initial_project_id = test_case.project_id
-            locked_case = ApiTestCase.objects.select_for_update().filter(pk=test_case.pk).first()
+            locked_case = ApiTestCase.objects.select_for_update().select_related('project').filter(pk=test_case.pk).first()
             if locked_case is None:
                 return {'success': False, 'error': '接口测试用例不存在'}
             if locked_case.project_id != initial_project_id:
@@ -68,7 +68,10 @@ def run_api_test_case(
             if not can_use_environment(environment, executed_by, project=locked_case.project):
                 return {'success': False, 'error': '无权使用该执行环境'}
 
-            steps = list(locked_case.steps.select_related('request__collection').order_by('order', 'pk'))
+            steps = list(
+                prefetched_steps if prefetched_steps is not None
+                else locked_case.steps.select_related('request__collection__project').order_by('order', 'pk')
+            )
             if len(steps) > 50:
                 return {'success': False, 'error': '单个用例最多包含50个步骤'}
             case_variables = dict(locked_case.variables or {})
@@ -101,10 +104,10 @@ def run_api_test_case(
     halted = False
 
     for step in steps:
-        if heartbeat is not None:
-            heartbeat()
         if cancel_check is not None:
             cancel_check()
+        if heartbeat is not None:
+            heartbeat()
         if not step.enabled or halted:
             skipped_count += 1
             results.append({

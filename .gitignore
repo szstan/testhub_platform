@@ -45,6 +45,9 @@ apps/*/migrations/*
 !apps/llm_judge/migrations/0002_judgebatchcaseresult_and_more.py
 !apps/llm_judge/migrations/0003_judgebatch_worker_attempt_token.py
 !apps/llm_judge/migrations/0004_judgebatch_worker_heartbeat_at_and_more.py
+!apps/llm_judge/migrations/*.py
+!apps/assistant/migrations/*.py
+!apps/reviews/migrations/*.py
 !apps/requirement_analysis/migrations/0006_analysistask_retry_attempt.py
 !apps/requirement_analysis/migrations/0007_analysistask_worker_lease_dispatch.py
 !apps/executions/migrations/

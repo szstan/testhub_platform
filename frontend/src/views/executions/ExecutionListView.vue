@@ -111,7 +111,7 @@
 
     <!-- 创建测试计划对话框 -->
     <el-dialog :title="$t('execution.createPlanDialog')" v-model="isCreatePlanDialogOpen" width="600px" :close-on-click-modal="false">
-      <el-form :model="newPlanForm" :rules="planRules" ref="planFormRef" label-width="100px">
+      <el-form :model="newPlanForm" :rules="newPlanRules" ref="planFormRef" label-width="100px">
         <el-form-item :label="$t('execution.planName')" prop="name">
           <el-input v-model="newPlanForm.name" :placeholder="$t('execution.planNamePlaceholder')"></el-input>
         </el-form-item>
@@ -181,7 +181,7 @@
 
     <!-- 编辑测试计划对话框 -->
     <el-dialog :title="$t('execution.editPlanDialog')" v-model="isEditPlanDialogOpen" width="600px" :close-on-click-modal="false">
-      <el-form :model="editPlanForm" :rules="planRules" ref="editPlanFormRef" label-width="100px">
+      <el-form :model="editPlanForm" :rules="editPlanRules" ref="editPlanFormRef" label-width="100px">
         <el-form-item :label="$t('execution.planName')" prop="name">
           <el-input v-model="editPlanForm.name" :placeholder="$t('execution.planNamePlaceholder')"></el-input>
         </el-form-item>
@@ -342,6 +342,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import api from '@/utils/api'
+import { buildPlanRules } from '@/utils/execution-workflows.mjs'
 
 const { t } = useI18n()
 
@@ -406,30 +407,8 @@ const editPlanForm = reactive({
   is_active: true
 })
 
-const planRules = {
-  name: [
-    { required: true, message: computed(() => t('execution.planNameRequired')), trigger: 'blur' }
-  ],
-  projects: [
-    { required: true, message: computed(() => t('execution.projectsRequired')), trigger: 'change' }
-  ],
-  testcases: [
-    {
-      required: true,
-      message: computed(() => t('execution.testcasesRequired')),
-      trigger: 'change',
-      validator: (rule, value, callback) => {
-        if (!newPlanForm.projects || newPlanForm.projects.length === 0) {
-          callback(new Error(t('execution.selectProjectBeforeTestcases')))
-        } else if (!value || value.length === 0) {
-          callback(new Error(t('execution.testcasesRequired')))
-        } else {
-          callback()
-        }
-      }
-    }
-  ]
-}
+const newPlanRules = computed(() => buildPlanRules(newPlanForm, t))
+const editPlanRules = computed(() => buildPlanRules(editPlanForm, t))
 
 const fetchTestPlans = async () => {
   loading.value = true

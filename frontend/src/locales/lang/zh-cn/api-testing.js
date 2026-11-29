@@ -63,6 +63,9 @@ export default {
     operationLogs: '操作日志',
     noLogs: '暂无操作记录',
     loading: '加载中...',
+    retry: '重新加载',
+    statsLoadFailed: '统计数据刷新失败；若有已显示的数量，来自上次成功加载。',
+    logsLoadFailed: '操作日志加载失败，请重新加载查看记录。',
     system: '系统',
     coreFeatures: '核心功能',
     quickActions: {
@@ -261,6 +264,11 @@ export default {
     // WebSocket
     messageType: '选择消息类型',
     inputWebSocketMessage: '请输入要发送的WebSocket消息内容',
+    webSocketHeadersUnsupported: '浏览器原生 WebSocket 不能发送自定义请求头。请移除自定义请求头，或使用受支持的服务端连接方式。',
+    webSocketUrlInvalid: 'WebSocket URL、环境变量或参数无效或未能解析。',
+    invalidWebSocketJson: '发送前请输入有效的 JSON。',
+    selectWebSocketFile: '请选择要发送的二进制文件。',
+    webSocketSendFailed: 'WebSocket 消息发送失败。',
     dragBinaryFile: '将二进制文件拖到此处，或',
     clickUpload: '点击上传',
     sendMessage: '发送消息',
@@ -469,8 +477,10 @@ export default {
     retryRequest: '重新发送',
     confirmDelete: '确认删除该请求历史吗？',
     confirmBatchDelete: '确认删除选中的 {n} 条记录吗？',
-    confirmClearHistory: '确定要清空所有请求历史吗？此操作不可恢复。',
-    clearNotImplemented: '清空功能暂未实现，请使用批量删除',
+    confirmClearHistory: '清除你有权访问的项目中最多 500 条 {type} 请求历史？如仍有记录，可再次操作。',
+    clearSucceeded: '已删除 {count} 条 {type} 请求历史。',
+    clearPartial: '已删除 {deleted} 条 {type} 请求历史，剩余 {remaining} 条。可再次清除。',
+    clearFailed: '请求历史清除失败。',
     error: '错误'
   },
 

@@ -3,6 +3,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.projects.models import Project
+from apps.projects.access import user_can_write_project
 from apps.testcases.models import TestCase
 from apps.users.models import User
 from apps.users.serializers import UserDirectorySerializer
@@ -16,9 +17,15 @@ from .models import (
 
 
 class SimpleProjectSerializer(serializers.ModelSerializer):
+    can_write = serializers.SerializerMethodField()
+
     class Meta:
         model = Project
-        fields = ('id', 'name', 'description')
+        fields = ('id', 'name', 'description', 'can_write')
+
+    def get_can_write(self, obj):
+        request = self.context.get('request')
+        return bool(request and user_can_write_project(request.user, obj))
 
 
 class SimpleTestCaseSerializer(serializers.ModelSerializer):
@@ -59,6 +66,18 @@ class TestCaseReviewCommentCreateSerializer(serializers.ModelSerializer):
         model = TestCaseReviewComment
         fields = ['review', 'testcase', 'comment_type', 'content', 'step_number']
 
+    def validate(self, attrs):
+        comment_type = attrs.get('comment_type', getattr(self.instance, 'comment_type', 'general'))
+        testcase = attrs.get('testcase', getattr(self.instance, 'testcase', None))
+        if comment_type == 'testcase' and testcase is None:
+            raise serializers.ValidationError({'testcase': '用例意见必须选择相关测试用例'})
+        return attrs
+
+
+class TestCaseReviewCommentResolutionSerializer(TestCaseReviewCommentCreateSerializer):
+    class Meta(TestCaseReviewCommentCreateSerializer.Meta):
+        fields = [*TestCaseReviewCommentCreateSerializer.Meta.fields, 'is_resolved']
+
 
 class ReviewTemplateSerializer(serializers.ModelSerializer):
     creator = UserDirectorySerializer(read_only=True)
@@ -83,11 +102,19 @@ def _reject_duplicate_ids(attrs, fields):
             raise serializers.ValidationError({field: '不能包含重复对象'})
 
 
+class ReviewRoundSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TestCaseReview
+        fields = ('id', 'title', 'status')
+
+
 class TestCaseReviewSerializer(serializers.ModelSerializer):
     creator = UserDirectorySerializer(read_only=True)
     projects = SimpleProjectSerializer(many=True, read_only=True)
     testcases = SimpleTestCaseSerializer(many=True, read_only=True)
     template = ReviewTemplateSerializer(read_only=True)
+    parent_review = ReviewRoundSummarySerializer(read_only=True)
+    follow_up_reviews = ReviewRoundSummarySerializer(many=True, read_only=True)
     assignments = ReviewAssignmentSerializer(source='reviewassignment_set', many=True, read_only=True)
     comments = TestCaseReviewCommentSerializer(many=True, read_only=True)
 
@@ -95,12 +122,14 @@ class TestCaseReviewSerializer(serializers.ModelSerializer):
         model = TestCaseReview
         fields = [
             'id', 'title', 'description', 'projects', 'testcases', 'creator',
-            'template', 'status', 'priority', 'deadline', 'created_at', 'updated_at',
+            'template', 'parent_review', 'follow_up_reviews', 'status', 'priority', 'deadline', 'created_at', 'updated_at',
             'completed_at', 'assignments', 'comments',
         ]
 
 
 class TestCaseReviewCreateSerializer(serializers.ModelSerializer):
+    id = serializers.IntegerField(read_only=True)
+    parent_review = ReviewRoundSummarySerializer(read_only=True)
     testcases = serializers.PrimaryKeyRelatedField(
         queryset=TestCase.objects.all(), many=True, write_only=True,
     )
@@ -113,12 +142,16 @@ class TestCaseReviewCreateSerializer(serializers.ModelSerializer):
     template = serializers.PrimaryKeyRelatedField(
         queryset=ReviewTemplate.objects.all(), write_only=True, required=False, allow_null=True,
     )
+    parent_review_id = serializers.PrimaryKeyRelatedField(
+        source='parent_review', queryset=TestCaseReview.objects.all(),
+        write_only=True, required=False, allow_null=True,
+    )
 
     class Meta:
         model = TestCaseReview
         fields = [
-            'title', 'description', 'projects', 'priority', 'deadline',
-            'testcases', 'reviewers', 'template',
+            'id', 'title', 'description', 'projects', 'priority', 'deadline',
+            'testcases', 'reviewers', 'template', 'parent_review', 'parent_review_id',
         ]
 
     def validate(self, attrs):
@@ -130,6 +163,16 @@ class TestCaseReviewCreateSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({
                     'reviewers': '已完成或已取消的评审不能修改评审人员',
                 })
+        if self.instance and 'parent_review' in attrs and attrs['parent_review'] != self.instance.parent_review:
+            raise serializers.ValidationError({'parent_review_id': '评审轮次关联不可修改'})
+        if self.instance and (
+            self.instance.parent_review_id or self.instance.follow_up_reviews.exists()
+        ):
+            for field in ('projects', 'testcases'):
+                if field in attrs and {value.pk for value in attrs[field]} != set(
+                    getattr(self.instance, field).values_list('pk', flat=True)
+                ):
+                    raise serializers.ValidationError({field: '已关联复审的项目和用例范围不可修改'})
         return attrs
 
     @transaction.atomic
@@ -154,6 +197,7 @@ class TestCaseReviewCreateSerializer(serializers.ModelSerializer):
         reviewers = validated_data.pop('reviewers', None)
         projects = validated_data.pop('projects', None)
         template = validated_data.pop('template', serializers.empty)
+        validated_data.pop('parent_review', None)
 
         for field, value in validated_data.items():
             setattr(instance, field, value)

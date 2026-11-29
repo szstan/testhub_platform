@@ -210,6 +210,7 @@ export default {
     neverRun: '未执行过',
     execute: '执行',
     debug: '调试',
+    scriptDebugUnsupported: '上传脚本暂不支持单步调试，请使用执行前检查并核对所选 JMX。',
     duplicate: '复制',
     duplicateName: '新场景名称',
     duplicateSuffix: '{name} 副本',
@@ -535,6 +536,7 @@ export default {
   comparisonReport: {
     title: '对照报告',
     subtitle: '持久化多轮压测对照快照，支持 AI 劣化分析',
+    limitsHint: '每次对比同一项目的 2–5 次执行，最多包含 2000 行步骤统计、5000 个矩阵单元格和 2 MiB 快照。达到上限时请减少对比范围。',
     reportTitle: '报告标题',
     titlePlaceholder: '留空则自动生成默认标题',
     aiAnalyze: '同时生成 AI 对比分析',

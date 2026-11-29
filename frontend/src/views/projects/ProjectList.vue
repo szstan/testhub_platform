@@ -56,8 +56,11 @@
         </el-table-column>
         <el-table-column :label="$t('project.actions')" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="editProject(row)">{{ $t('common.edit') }}</el-button>
-            <el-button size="small" type="danger" @click="deleteProject(row)">{{ $t('common.delete') }}</el-button>
+            <template v-if="canManageProject(row)">
+              <el-button size="small" @click="editProject(row)">{{ $t('common.edit') }}</el-button>
+              <el-button size="small" type="danger" @click="deleteProject(row)">{{ $t('common.delete') }}</el-button>
+            </template>
+            <span v-else>{{ $t('project.readOnly') }}</span>
           </template>
         </el-table-column>
       </el-table>
@@ -122,9 +125,14 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/utils/api'
+import { useUserStore } from '@/stores/user'
 import dayjs from 'dayjs'
 
 const router = useRouter()
+const userStore = useUserStore()
+const canManageProject = project => typeof project?.can_manage === 'boolean'
+  ? project.can_manage
+  : Boolean(userStore.isAdmin || (project?.owner?.id && project.owner.id === userStore.user?.id))
 const { t } = useI18n()
 const loading = ref(false)
 const submitting = ref(false)
@@ -198,6 +206,7 @@ const handleCreateProject = () => {
 }
 
 const editProject = (project) => {
+  if (!canManageProject(project)) return false
   isEdit.value = true
   form.id = project.id
   form.name = project.name
@@ -249,6 +258,7 @@ const handleSubmit = async () => {
 }
 
 const deleteProject = async (project) => {
+  if (!canManageProject(project)) return false
   try {
     await ElMessageBox.confirm(t('project.deleteConfirm'), t('common.warning'), {
       confirmButtonText: t('common.confirm'),

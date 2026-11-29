@@ -11,7 +11,8 @@ from collections import Counter
 from datetime import timedelta
 
 from django.conf import settings
-from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Avg, Count, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
@@ -53,6 +54,176 @@ def _visible_rubrics(user):
     if not (user.is_staff or user.is_superuser):
         queryset = queryset.filter(is_default=True)
     return queryset
+
+
+MAX_JUDGE_EXPORT_ROWS = 10000
+MAX_JUDGE_EXPORT_CELL_CHARS = 32767
+
+
+def _judge_batch_broker_reachable(celery_app, timeout=2.0, batch_id=None):
+    try:
+        from kombu import Connection
+        url = getattr(celery_app.conf, 'broker_url', None) or getattr(
+            celery_app.connection(), 'as_uri', lambda: '',
+        )()
+        if not url or url.startswith(('memory', 'sqla')):
+            return True
+        transport_options = {
+            'connect_timeout': timeout,
+            'socket_timeout': timeout,
+            'socket_connect_timeout': timeout,
+            'retry_on_timeout': False,
+            'max_retries': 0,
+        }
+        with Connection(url, connect_timeout=timeout, transport_options=transport_options) as conn:
+            conn.ensure_connection(max_retries=0, timeout=timeout)
+        return True
+    except Exception as probe_error:
+        logger.info('[JudgeBatch#%s] Celery broker unavailable (%s)', batch_id, probe_error)
+        return False
+
+
+def _records_export_response(queryset, filename, *, limit=None):
+    limit = MAX_JUDGE_EXPORT_ROWS if limit is None else limit
+    rows = list(queryset[:limit + 1])
+    if len(rows) > limit:
+        return Response(
+            {'error': f'导出最多支持 {limit} 条记录，请缩小筛选范围。'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    for record in rows:
+        export_text_fields = (
+            ('request_id', record.request_id),
+            ('question', record.question),
+            ('answer', record.answer),
+            ('overall_label', record.overall_label),
+            ('gate_zone', record.gate_zone),
+            ('rubric', record.rubric.name if record.rubric_id else ''),
+        )
+        for field, value in export_text_fields:
+            if isinstance(value, str) and len(value) > MAX_JUDGE_EXPORT_CELL_CHARS:
+                return Response(
+                    {
+                        'error': (
+                            f'记录 {record.pk} 的字段 {field} 超过 Excel 单元格上限 '
+                            f'（{MAX_JUDGE_EXPORT_CELL_CHARS} 个字符）。'
+                        ),
+                        'record_id': record.pk,
+                        'field': field,
+                        'limit': MAX_JUDGE_EXPORT_CELL_CHARS,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+
+    workbook = Workbook(write_only=True)
+    worksheet = workbook.create_sheet(title='Judge Results')
+    worksheet.append([
+        'Record ID', 'Request ID', 'Question', 'Answer', 'Final Score',
+        'Rule Score', 'LLM Score', 'Label', 'Gate Zone', 'Vetoed',
+        'Latency (ms)', 'Rubric', 'Batch ID', 'Created At',
+    ])
+
+    for record in rows:
+        created_at = timezone.localtime(record.created_at).replace(tzinfo=None)
+        values = [
+            record.pk, record.request_id, record.question, record.answer,
+            record.final_score, record.rule_score, record.llm_score,
+            record.overall_label, record.gate_zone, record.vetoed,
+            record.latency_ms, record.rubric.name if record.rubric_id else '',
+            record.batch_id, created_at,
+        ]
+        cells = []
+        for value in values:
+            if isinstance(value, str):
+                cell = WriteOnlyCell(worksheet, value=value)
+                cell.data_type = 's'
+                cells.append(cell)
+            else:
+                cells.append(value)
+        worksheet.append(cells)
+
+    output = BytesIO()
+    workbook.save(output)
+    response = HttpResponse(
+        output.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response['X-Exported-Rows'] = str(len(rows))
+    return response
+
+
+def _revoke_batch_after_commit(task_id):
+    try:
+        from .tasks import score_batch_task
+        score_batch_task.AsyncResult(task_id).revoke(terminate=False)
+    except Exception:
+        logger.info('[JudgeBatch] best-effort revoke failed after cancellation: %s', task_id)
+
+
+def _dispatch_batch_after_commit(batch_id, planned_task_id):
+    from celery import current_app as celery_app
+    from .tasks import _mark_dispatch_acknowledged, score_batch_task
+
+    sync_fallback_msg = None
+
+    def run_fallback_in_thread(delay_err=None):
+        import threading
+        from django.db import close_old_connections
+
+        def worker():
+            close_old_connections()
+            logger.warning('[JudgeBatch#%s] 后台线程执行批量评分: %s', batch_id, delay_err)
+            orig_fn = score_batch_task.__wrapped__.__func__
+
+            class Request:
+                id = planned_task_id
+
+            class FakeSelf:
+                request = Request()
+
+                def update_state(self, **_kwargs):
+                    return None
+
+            try:
+                orig_fn(FakeSelf(), batch_id)
+            except Exception:
+                logger.exception('[JudgeBatch#%s] 后台线程执行失败', batch_id)
+            finally:
+                close_old_connections()
+
+        thread = threading.Thread(target=worker, daemon=True, name=f'judge-batch-{batch_id}')
+        thread.start()
+
+    if _judge_batch_broker_reachable(celery_app, timeout=2.0, batch_id=batch_id):
+        try:
+            async_result = score_batch_task.apply_async(
+                (batch_id,), retry=False, ignore_result=False, task_id=planned_task_id,
+            )
+            _mark_dispatch_acknowledged(
+                batch_id,
+                planned_task_id,
+                published_task_id=async_result.id or planned_task_id,
+            )
+        except Exception as delay_exc:
+            sync_fallback_msg = f'Celery 投递失败已切换后台执行: {delay_exc}'
+            run_fallback_in_thread(delay_err=str(delay_exc))
+    else:
+        sync_fallback_msg = 'Celery broker 不可达，已切换后台执行'
+        run_fallback_in_thread(delay_err='broker_unreachable')
+
+    if sync_fallback_msg:
+        JudgeBatch.objects.filter(
+            pk=batch_id,
+            celery_task_id=planned_task_id,
+            status='running',
+            worker_attempt_token='',
+        ).update(error_message=sync_fallback_msg)
 
 
 class RubricViewSet(viewsets.ModelViewSet):
@@ -106,6 +277,11 @@ class JudgeRecordViewSet(viewsets.ReadOnlyModelViewSet):
     ordering_fields = ['created_at', 'final_score', 'latency_ms']
     ordering = ['-created_at']
 
+    @action(detail=False, methods=['get'], url_path='export')
+    def export(self, request):
+        records = self.filter_queryset(self.get_queryset()).order_by('-created_at', '-pk')
+        return _records_export_response(records, 'llm-judge-history.xlsx')
+
     def get_queryset(self):
         qs = JudgeRecord.objects.select_related('rubric', 'batch').all()
         if self.request.user.is_staff or self.request.user.is_superuser:
@@ -147,10 +323,6 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
                 return Response({'error': f'第 {i+1} 条用例缺少 answer（答案）'},
                                 status=status.HTTP_400_BAD_REQUEST)
 
-        active_batches = self.get_queryset().filter(status__in=('pending', 'running', 'paused')).count()
-        if active_batches >= 2:
-            return Response({'error': '同时运行的批量评分任务已达到上限'}, status=status.HTTP_429_TOO_MANY_REQUESTS)
-
         rubric_id = data.get('rubric')
         visible_rubrics = set(_visible_rubrics(request.user).values_list('pk', flat=True))
         if rubric_id is not None and rubric_id not in visible_rubrics:
@@ -167,107 +339,45 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
             _visible_rubrics(request.user).filter(is_default=True).first()
         )
 
-        creator = None if isinstance(request.user, AnonymousUser) else request.user
-        batch = JudgeBatch.objects.create(
-            name=data.get('name') or f'批量评分 {timezone.now().strftime("%Y-%m-%d %H:%M")}',
-            rubric=rubric,
-            cases_data=data['cases'],
-            total=len(data['cases']),
-            status='running',   # 避免 delay 失败还显示「排队中」；实际是否入队由 celery_task_id/error_message 反映
-            is_paused=False,
-            results_buffer=[],
-            error_count=0,
-            created_by=creator,
-            started_at=timezone.now(),
-        )
-
-        from .tasks import score_batch_task, worker_lease_deadline, _mark_dispatch_acknowledged
-        from celery import current_app as _celery_app
-
-        sync_fallback_msg = None
+        from .tasks import worker_lease_deadline
         import uuid
+
         planned_task_id = f'judge-{uuid.uuid4().hex}'
         publisher_lease_at = timezone.now()
-        JudgeBatch.objects.filter(pk=batch.id, celery_task_id='').update(
-            celery_task_id=planned_task_id,
-            status='running',
-            worker_heartbeat_at=None,
-            worker_lease_expires_at=worker_lease_deadline(publisher_lease_at),
-        )
-        batch.celery_task_id = planned_task_id
-        batch.status = 'running'
-
-        def _broker_reachable(timeout: float = 2.0) -> bool:
-            '''用 kombu 自带连接探测，2s 内失败即视为 Celery/Broker 不可用，避免用户 HTTP 阻塞 50s。
-            '''
-            try:
-                from kombu import Connection as _KombuConn
-                url = getattr(_celery_app.conf, 'broker_url', None) or getattr(_celery_app.connection(), 'as_uri', lambda: '')()
-                if not url or url.startswith('memory') or url.startswith('sqla'):
-                    return True
-                transport_options = {'connect_timeout': timeout, 'socket_timeout': timeout,
-                                     'socket_connect_timeout': timeout,
-                                     'retry_on_timeout': False, 'max_retries': 0}
-                with _KombuConn(url, connect_timeout=timeout, transport_options=transport_options) as conn:
-                    conn.ensure_connection(max_retries=0, timeout=timeout)
-                return True
-            except Exception as prob_err:
-                logger.info(f'[JudgeBatch#{batch.id}] Celery broker 不可达（{prob_err}），切后台线程执行')
-                return False
-
-        def _run_fallback_in_thread(batch_id, delay_err=None):
-            '''在 daemon 线程里跑同步兜底，HTTP 立即返回，前端通过轮询看进度。
-            '''
-            import threading
-            from django.db import close_old_connections
-
-            def _worker():
-                close_old_connections()
-                logger.warning(f'[JudgeBatch#{batch_id}] 后台线程执行批量评分: {delay_err}')
-                orig_fn = score_batch_task.__wrapped__.__func__
-                class R: id = planned_task_id
-                class FakeS:
-                    request = R()
-                    def update_state(self, **kw): pass
-                try:
-                    orig_fn(FakeS(), batch_id)
-                except Exception as sync_exc:
-                    logger.exception(f'[JudgeBatch#{batch_id}] 后台线程执行失败')
-                    # score_batch_task persists failure only while its attempt token is current.
-                finally:
-                    close_old_connections()
-
-            t = threading.Thread(target=_worker, daemon=True, name=f'judge-batch-{batch_id}')
-            t.start()
-
-        if _broker_reachable(timeout=2.0):
-            # apply_async(retry=False)：不做 producer 级重试；立即失败就走 fallback
-            try:
-                async_result = score_batch_task.apply_async(
-                    (batch.id,), retry=False, ignore_result=False, task_id=planned_task_id,
+        with transaction.atomic():
+            # A stable actor row serializes count-and-create for this user's batches.
+            creator = get_user_model().objects.select_for_update().get(pk=request.user.pk)
+            active_batches = JudgeBatch.objects.filter(
+                created_by_id=creator.pk,
+                status__in=('pending', 'running', 'paused'),
+            ).count()
+            if active_batches >= 2:
+                return Response(
+                    {'error': '同时运行的批量评分任务已达到上限'},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
                 )
-                async_id = async_result.id or planned_task_id
-                _mark_dispatch_acknowledged(
-                    batch.id,
-                    planned_task_id,
-                    published_task_id=async_id,
-                )
-                batch.celery_task_id = async_id
-            except Exception as delay_exc:
-                sync_fallback_msg = f'Celery 投递失败已切换后台执行: {delay_exc}'
-                _run_fallback_in_thread(batch.id, delay_err=str(delay_exc))
-        else:
-            sync_fallback_msg = 'Celery broker 不可达，已切换后台执行'
-            _run_fallback_in_thread(batch.id, delay_err='broker_unreachable')
 
-        if sync_fallback_msg:
-            JudgeBatch.objects.filter(
-                pk=batch.id,
+            batch = JudgeBatch.objects.create(
+                name=data.get('name') or f'批量评分 {timezone.now().strftime("%Y-%m-%d %H:%M")}',
+                rubric=rubric,
+                cases_data=data['cases'],
+                total=len(data['cases']),
+                status='running',
+                is_paused=False,
+                results_buffer=[],
+                error_count=0,
+                created_by=creator,
+                started_at=timezone.now(),
+            )
+            JudgeBatch.objects.filter(pk=batch.pk, celery_task_id='').update(
                 celery_task_id=planned_task_id,
                 status='running',
-                worker_attempt_token='',
-            ).update(error_message=sync_fallback_msg)
-            batch.error_message = sync_fallback_msg
+                worker_heartbeat_at=None,
+                worker_lease_expires_at=worker_lease_deadline(publisher_lease_at),
+            )
+            transaction.on_commit(
+                lambda batch_id=batch.pk: _dispatch_batch_after_commit(batch_id, planned_task_id)
+            )
 
         batch.refresh_from_db()
         return Response(JudgeBatchSerializer(batch).data, status=status.HTTP_201_CREATED)
@@ -292,6 +402,15 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
         records = batch.records.all().order_by('id')
         return Response(JudgeRecordSerializer(records, many=True).data)
 
+    @action(detail=True, methods=['get'], url_path='export-results')
+    def export_results(self, request, pk=None):
+        batch = self.get_object()
+        records = batch.records.select_related('rubric', 'batch').order_by('id')
+        return _records_export_response(
+            records, f'llm-judge-batch-{batch.pk}.xlsx', limit=5000,
+        )
+
+
     @action(detail=True, methods=['post'], url_path='pause')
     def pause(self, request, pk=None):
         '''Pause: atomic conditional update is_paused=True + status=paused.
@@ -302,7 +421,7 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
             batch = self.get_queryset().select_for_update().filter(pk=pk).first()
             if not batch:
                 return Response({'error': 'batch not found'}, status=status.HTTP_404_NOT_FOUND)
-            if batch.status in ('completed', 'failed'):
+            if batch.status in ('completed', 'failed', 'cancelled'):
                 return Response({'error': f'status {batch.status} cannot be paused'}, status=status.HTTP_400_BAD_REQUEST)
             if batch.is_paused or batch.status == 'paused':
                 return Response(JudgeBatchSerializer(batch).data)
@@ -322,6 +441,45 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
                 batch.refresh_from_db()
         if rows == 1:
             return Response(JudgeBatchSerializer(batch).data)
+        batch.refresh_from_db()
+        return Response(JudgeBatchSerializer(batch).data)
+
+    @action(detail=True, methods=['post'], url_path='cancel')
+    def cancel(self, request, pk=None):
+        """Cancel a batch and fence every outstanding worker attempt."""
+        with transaction.atomic():
+            batch = self.get_queryset().select_for_update().filter(pk=pk).first()
+            if not batch:
+                return Response({'error': 'batch not found'}, status=status.HTTP_404_NOT_FOUND)
+            if batch.status == 'cancelled':
+                return Response(JudgeBatchSerializer(batch).data)
+            if batch.status == 'completed':
+                return Response(
+                    {'error': 'completed batches cannot be cancelled'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            task_id = batch.celery_task_id
+            rows = JudgeBatch.objects.filter(
+                pk=batch.pk,
+                status=batch.status,
+                celery_task_id=task_id,
+                worker_attempt_token=batch.worker_attempt_token,
+            ).update(
+                status='cancelled',
+                is_paused=False,
+                celery_task_id='',
+                worker_attempt_token='',
+                worker_heartbeat_at=None,
+                worker_lease_expires_at=None,
+                completed_at=timezone.now(),
+            )
+            if rows == 1:
+                batch.refresh_from_db()
+                if task_id:
+                    transaction.on_commit(
+                        lambda task_id=task_id: _revoke_batch_after_commit(task_id),
+                    )
         batch.refresh_from_db()
         return Response(JudgeBatchSerializer(batch).data)
 
@@ -399,22 +557,7 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
                             _close_old_conn()
                     _th.Thread(target=_worker, daemon=True, name=f'judge-resume-{batch_id}').start()
 
-                def _broker_reachable(timeout: float = 2.0) -> bool:
-                    try:
-                        from kombu import Connection as _KombuConn
-                        url = getattr(_celery_app.conf, 'broker_url', None) or getattr(_celery_app.connection(), 'as_uri', lambda: '')()
-                        if not url or url.startswith('memory') or url.startswith('sqla'):
-                            return True
-                        transport_options = {'connect_timeout': timeout, 'socket_timeout': timeout,
-                                             'socket_connect_timeout': timeout,
-                                             'retry_on_timeout': False, 'max_retries': 0}
-                        with _KombuConn(url, connect_timeout=timeout, transport_options=transport_options) as conn:
-                            conn.ensure_connection(max_retries=0, timeout=timeout)
-                        return True
-                    except Exception:
-                        return False
-
-                if _broker_reachable(timeout=2.0):
+                if _judge_batch_broker_reachable(_celery_app, timeout=2.0, batch_id=batch.id):
                     try:
                         async_result = score_batch_task.apply_async(
                             (batch.id,), retry=False, task_id=planned_resume_task_id,
@@ -460,8 +603,7 @@ class JudgeSingleView(APIView):
         from .service import JudgeService
         service = JudgeService()
         try:
-            user = request.user if not isinstance(request.user, AnonymousUser) else None
-            result = service.score_single(data, created_by=user)
+            result = service.score_single(data, created_by=request.user)
             return Response(result, status=status.HTTP_200_OK)
         except Exception as exc:
             logger.exception('[LLMJudge] 单条评分失败')
@@ -676,7 +818,7 @@ class KnowledgeBaseViewSet(viewsets.ModelViewSet):
             'metrics': d.get('metrics', []),
             'values': d.get('values', []),
         }
-        user = request.user if not isinstance(request.user, AnonymousUser) else None
+        user = request.user
         try:
             stats = import_parsed_kb(kb, parsed, user=user)
         except Exception as exc:
@@ -730,12 +872,10 @@ class KBMetricValueViewSet(viewsets.ModelViewSet):
     queryset = KBMetricValue.objects.select_related('company', 'period', 'metric').filter(company__kb__is_active=True).all()
 
     def perform_create(self, serializer):
-        user = self.request.user if not isinstance(self.request.user, AnonymousUser) else None
-        serializer.save(updated_by=user)
+        serializer.save(updated_by=self.request.user)
 
     def perform_update(self, serializer):
-        user = self.request.user if not isinstance(self.request.user, AnonymousUser) else None
-        serializer.save(updated_by=user)
+        serializer.save(updated_by=self.request.user)
 
 
 class BatchFileUploadView(APIView):

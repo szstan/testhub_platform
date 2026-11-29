@@ -77,7 +77,8 @@ def test_github_tests_as_code_sync_is_idempotent_and_records_source():
         repeated = sync_profile(profile)
 
     assert repeated.created == 0
-    assert repeated.updated == 1
+    assert repeated.updated == 0
+    assert repeated.skipped == 1
     assert TestCase.objects.filter(project=project, external_ref='checkout.login').count() == 1
 
 

@@ -39,6 +39,7 @@ export default {
     loadMessageFailed: '加载消息失败',
     sessionDeleted: '会话已删除',
     deleteSessionFailed: '删除会话失败',
+    retry: '重试发送',
     sendFailed: '发送失败，请重试',
     loadHistoryFailed: '加载历史失败'
   }

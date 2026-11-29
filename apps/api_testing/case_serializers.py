@@ -306,7 +306,7 @@ class ApiCaseExecutionSerializer(serializers.ModelSerializer):
         model = ApiCaseExecution
         fields = [
             'id', 'project', 'test_case', 'test_case_name', 'environment', 'environment_name',
-            'executed_by', 'status', 'start_time', 'end_time', 'duration', 'total_steps',
+            'executed_by', 'status', 'cancel_requested', 'start_time', 'end_time', 'duration', 'total_steps',
             'passed_steps', 'failed_steps', 'skipped_steps', 'results', 'error_message', 'created_at',
         ]
         read_only_fields = fields

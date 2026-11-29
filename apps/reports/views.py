@@ -1,12 +1,17 @@
+import csv
+from datetime import timedelta, datetime
+from io import StringIO
+
 from rest_framework import viewsets, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from django.db.models import Count, Sum, F, Avg, Q
+from django.db.models import Count, Sum, F, Avg, Q, IntegerField, Func
+from django.db.utils import NotSupportedError
 from django.db.models.functions import TruncDate, Length
+from django.http import HttpResponse
 from django.utils import timezone
-from datetime import timedelta, datetime
 from .models import TestReport, ReportTemplate
 from .serializers import TestReportSerializer, accessible_report_projects
 from apps.executions.models import TestPlan, TestRun, TestRunCase
@@ -17,6 +22,28 @@ from apps.requirement_analysis.models import RequirementAnalysis, GeneratedTestC
 
 def get_accessible_projects(user):
     return accessible_report_projects(user)
+
+
+class JsonArrayLength(Func):
+    output_field = IntegerField()
+    arity = 1
+
+    def as_sql(self, compiler, connection, **extra_context):
+        value_sql, params = compiler.compile(self.source_expressions[0])
+        if connection.vendor == 'sqlite':
+            return (
+                f"CASE WHEN JSON_TYPE({value_sql}) = 'array' "
+                f'THEN JSON_ARRAY_LENGTH({value_sql}) ELSE 0 END',
+                [*params, *params],
+            )
+        if connection.vendor == 'mysql':
+            return (
+                f"CASE WHEN JSON_TYPE({value_sql}) = 'ARRAY' "
+                f'THEN JSON_LENGTH({value_sql}) ELSE 0 END',
+                [*params, *params],
+            )
+        raise NotSupportedError('JSON array length is supported only on SQLite and MySQL')
+
 
 @extend_schema_view(
     list=extend_schema(operation_id='test_reports_list', responses=OpenApiTypes.OBJECT),
@@ -92,11 +119,9 @@ class TestReportViewSet(viewsets.ModelViewSet):
             total_passed += run['case_passed']
         pass_rate = round(100 * total_passed / total_executed, 1) if total_executed else 0
 
-        defects_count = sum(
-            len(defects) for defects in TestRunCase.objects.filter(test_run__in=runs_qs)
-            .exclude(defects=[]).values_list('defects', flat=True).iterator()
-            if isinstance(defects, list)
-        )
+        defects_count = TestRunCase.objects.filter(test_run__in=runs_qs).aggregate(
+            total=Sum(JsonArrayLength('defects'), default=0),
+        )['total']
         
         return Response({
             'active_plans': total_plans,
@@ -294,6 +319,103 @@ class TestReportViewSet(viewsets.ModelViewSet):
             'requirement_coverage': coverage_rate,
             'saved_hours': saved_hours
         })
+
+    @action(detail=False, methods=['get'])
+    def export(self, request):
+        """Export a bounded, project-scoped report as a downloadable CSV."""
+        raw_days = request.query_params.get('days', '7')
+        if not str(raw_days).isascii() or not str(raw_days).isdecimal() or len(str(raw_days)) > 3:
+            return Response({'days': 'must be an integer from 1 to 366'}, status=400)
+        days = int(raw_days)
+        if not 1 <= days <= 366:
+            return Response({'days': 'must be an integer from 1 to 366'}, status=400)
+
+        projects = get_accessible_projects(request.user)
+        project_id = request.query_params.get('project')
+        project_name = 'All accessible projects'
+        if project_id not in (None, ''):
+            if not str(project_id).isascii() or not str(project_id).isdecimal() or len(str(project_id)) > 19:
+                return Response({'project': 'must be a valid project ID'}, status=400)
+            if not 1 <= int(project_id) <= 2**63 - 1:
+                return Response({'project': 'must be a valid project ID'}, status=400)
+            project = projects.filter(pk=int(project_id)).first()
+            if project is None:
+                return Response({'detail': 'Project does not exist or is not accessible'}, status=404)
+            projects = projects.filter(pk=project.pk)
+            project_name = project.name
+
+        local_now = timezone.localtime(timezone.now())
+        end_date = local_now.date() + timedelta(days=1)
+        start_date = end_date - timedelta(days=days)
+        current_tz = timezone.get_current_timezone()
+        start_at = timezone.make_aware(datetime.combine(start_date, datetime.min.time()), current_tz)
+        end_at = timezone.make_aware(datetime.combine(end_date, datetime.min.time()), current_tz)
+        executed_cases = TestRunCase.objects.filter(
+            test_run__project__in=projects,
+            executed_at__gte=start_at,
+            executed_at__lt=end_at,
+            status__in=['passed', 'failed', 'blocked', 'retest'],
+        )
+
+        output = StringIO(newline='')
+        writer = csv.writer(output)
+
+        def write_row(*values):
+            safe_values = []
+            for value in values:
+                if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
+                    value = "'" + value
+                safe_values.append(value)
+            writer.writerow(safe_values)
+
+        write_row('section', 'metric', 'value')
+        write_row('filter', 'project_id', project_id or '')
+        write_row('filter', 'project_name', project_name)
+        write_row('filter', 'days', days)
+        write_row('summary', 'active_plans', TestPlan.objects.filter(
+            is_active=True, projects__in=projects,
+        ).distinct().count())
+        write_row('summary', 'total_cases', TestCase.objects.filter(project__in=projects).count())
+
+        statuses = dict(executed_cases.order_by().values('status').annotate(total=Count('pk')).values_list('status', 'total'))
+        for status_value, _label in TestRunCase.STATUS_CHOICES:
+            write_row('status', status_value, statuses.get(status_value, 0))
+        total_evaluated = sum(statuses.get(value, 0) for value in ('passed', 'failed', 'blocked', 'retest'))
+        pass_rate = round(statuses.get('passed', 0) * 100 / total_evaluated, 1) if total_evaluated else 0
+        write_row('summary', 'pass_rate_percent', pass_rate)
+        defects_count = executed_cases.aggregate(total=Sum(JsonArrayLength('defects'), default=0))['total'] or 0
+        write_row('summary', 'defect_references', defects_count)
+
+        daily_rows = list(executed_cases.order_by().annotate(
+            day=TruncDate('executed_at', tzinfo=current_tz),
+        ).values('day').annotate(total=Count('pk')))
+        daily_counts = {row['day'].isoformat(): row['total'] for row in daily_rows if row['day'] is not None}
+        if any(row['day'] is None for row in daily_rows):
+            windows = {}
+            for offset in range(days):
+                day = start_date + timedelta(days=offset)
+                day_start = timezone.make_aware(datetime.combine(day, datetime.min.time()), current_tz)
+                day_end = timezone.make_aware(datetime.combine(day + timedelta(days=1), datetime.min.time()), current_tz)
+                windows[f'd{offset}'] = Count('pk', filter=Q(executed_at__gte=day_start, executed_at__lt=day_end))
+            counts = executed_cases.aggregate(**windows)
+            daily_counts = {
+                (start_date + timedelta(days=offset)).isoformat(): counts[f'd{offset}']
+                for offset in range(days)
+            }
+        for offset in range(days):
+            day = start_date + timedelta(days=offset)
+            write_row('trend', day.isoformat(), daily_counts.get(day.isoformat(), 0))
+
+        failed = executed_cases.filter(status='failed').order_by().values(
+            'testcase__title',
+        ).annotate(fail_count=Count('pk')).order_by('-fail_count', 'testcase__title')[:10]
+        for row in failed:
+            write_row('failed_case', str(row['testcase__title'] or ''), row['fail_count'])
+
+        filename = f"testhub-report-{timezone.localdate():%Y%m%d}.csv"
+        response = HttpResponse('\ufeff' + output.getvalue(), content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
 
     @action(detail=False, methods=['get'])
     def team_workload(self, request):

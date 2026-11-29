@@ -70,6 +70,7 @@ export default {
   timeStart: '开始时间',
   timeEnd: '结束时间',
   approve: '批准',
+  awaitingIndependentApproval: '等待其他管理员批准',
   reject: '拒绝',
   pending: '待确认',
   statusPending: '待确认',

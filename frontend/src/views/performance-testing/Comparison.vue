@@ -217,6 +217,8 @@
                width="480px" destroy-on-close>
       <el-alert :title="t('performanceTesting.comparison.saveDialogTip')" type="info"
                 :closable="false" show-icon class="save-tip" />
+      <el-alert :title="t('performanceTesting.comparisonReport.limitsHint')" type="info"
+                :closable="false" show-icon class="save-tip" />
       <el-form label-width="90px">
         <el-form-item :label="t('performanceTesting.comparisonReport.reportTitle')">
           <el-input v-model="saveForm.title"

@@ -1,0 +1,5 @@
+# Install after the platform runtime requirements when running regression tests.
+pytest>=8.0,<9
+pytest-django>=4.8,<5
+# Runs Redis Lua security-boundary tests without a real Redis server.
+fakeredis[lua]==2.41.0

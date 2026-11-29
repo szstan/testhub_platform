@@ -265,7 +265,7 @@ class ApiCaseExecution(models.Model):
     """Durable history for one asynchronous API test case run."""
     STATUS_CHOICES = [
         ('PENDING', '待执行'), ('RUNNING', '执行中'),
-        ('COMPLETED', '已完成'), ('FAILED', '失败'),
+        ('COMPLETED', '已完成'), ('FAILED', '失败'), ('CANCELLED', '已取消'),
     ]
 
     project = models.ForeignKey(ApiProject, on_delete=models.CASCADE, related_name='case_executions')
@@ -275,6 +275,9 @@ class ApiCaseExecution(models.Model):
     environment = models.ForeignKey(Environment, on_delete=models.SET_NULL, null=True, blank=True)
     executed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='api_case_executions')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    cancel_requested = models.BooleanField(default=False)
+    worker_token = models.CharField(max_length=64, blank=True, default='')
+    request_acceptance_count = models.PositiveIntegerField(default=0)
     start_time = models.DateTimeField(null=True, blank=True)
     heartbeat_at = models.DateTimeField(null=True, blank=True)
     end_time = models.DateTimeField(null=True, blank=True)
@@ -503,6 +506,7 @@ class TaskExecutionLog(models.Model):
     end_time = models.DateTimeField(null=True, blank=True, verbose_name='结束时间')
     duration = models.FloatField(null=True, blank=True, verbose_name='执行时长(秒)')
     result = models.JSONField(default=dict, verbose_name='执行结果')
+    request_acceptance_count = models.PositiveIntegerField(default=0)
     error_message = models.TextField(blank=True, verbose_name='错误信息')
     executed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, verbose_name='执行者')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')

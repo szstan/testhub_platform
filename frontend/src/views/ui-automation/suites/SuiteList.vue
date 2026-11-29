@@ -24,6 +24,14 @@
       </el-button>
     </el-alert>
 
+    <el-alert
+      class="suite-script-capability"
+      type="info"
+      :closable="false"
+      show-icon
+      :title="$t('uiAutomation.suite.scriptCapability')"
+    />
+
     <div class="card-container">
       <div class="filter-bar">
         <el-row :gutter="20">

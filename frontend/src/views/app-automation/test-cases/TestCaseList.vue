@@ -47,7 +47,7 @@
                 filterable
                 style="width: 100%"
                 :loading="devicesLoading"
-                :disabled="executionSubmitting"
+                :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0"
               >
                 <el-option
                   v-for="device in availableDevices"
@@ -98,6 +98,28 @@
           </el-col>
         </el-row>
         <el-alert
+          v-if="devicesLoadError"
+          class="device-load-alert"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="$t('appAutomation.testCase.deviceLoadFailed')"
+        >
+          <template #default>
+            <el-button link type="primary" :loading="devicesLoading" @click="loadDevices">
+              {{ $t('appAutomation.testCase.retryDeviceLoad') }}
+            </el-button>
+          </template>
+        </el-alert>
+        <el-alert
+          v-else-if="devicesLoadAttempted && !devicesLoading && availableDevices.length === 0"
+          class="device-load-alert"
+          type="info"
+          :closable="false"
+          show-icon
+          :title="$t('appAutomation.testCase.noDevicesAvailable')"
+        />
+        <el-alert
           v-if="selectedExecutionDevice?.lease_requires_token"
           class="device-lease-warning"
           type="warning"
@@ -111,7 +133,7 @@
     <!-- 批量操作栏 -->
     <div v-if="selectedCases.length > 0" class="batch-bar">
       <span>{{ $t('appAutomation.testCase.selectedCasesCount', { count: selectedCases.length }) }}</span>
-      <el-button type="success" size="small" :disabled="executionSubmitting" @click="batchRun">
+      <el-button type="success" size="small" :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="batchRun">
         {{ $t('appAutomation.testCase.batchRun') }}
       </el-button>
       <el-button size="small" :disabled="executionSubmitting" @click="clearSelection">
@@ -142,10 +164,10 @@
       </el-table-column>
       <el-table-column :label="$t('appAutomation.common.operation')" width="200">
         <template #default="{ row }">
-          <el-button link type="success" size="small" :disabled="executionSubmitting" @click="runCase(row)">
+          <el-button link type="success" size="small" :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runCase(row)">
             {{ $t('appAutomation.common.run') }}
           </el-button>
-          <el-button link type="primary" size="small" :disabled="executionSubmitting" @click="openDatasetDialog(row)">
+          <el-button link type="primary" size="small" :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="openDatasetDialog(row)">
             {{ $t('appAutomation.sceneData.runWithData') }}
           </el-button>
           <el-button link type="primary" size="small" @click="editCase(row)">
@@ -280,7 +302,7 @@
       </el-form>
       <template #footer>
         <el-button :disabled="executionSubmitting" @click="datasetDialogOpen = false">{{ $t('appAutomation.common.cancel') }}</el-button>
-        <el-button type="primary" :loading="executionSubmitting" :disabled="!selectedDatasetId" @click="runDatasetCase">
+        <el-button type="primary" :loading="executionSubmitting" :disabled="!selectedDatasetId || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runDatasetCase">
           {{ $t('appAutomation.common.run') }}
         </el-button>
       </template>
@@ -328,6 +350,8 @@ const { t } = useI18n()
 // 响应式数据
 const loading = ref(false)
 const devicesLoading = ref(false)
+const devicesLoadError = ref(false)
+const devicesLoadAttempted = ref(false)
 const executionsLoading = ref(false)
 const executionSubmitting = ref(false)
 const stoppingExecutionIds = ref(new Set())
@@ -388,10 +412,16 @@ const loadProjectList = async () => {
 // 加载设备列表
 const loadDevices = async () => {
   devicesLoading.value = true
+  devicesLoadError.value = false
+  devicesLoadAttempted.value = true
   try {
-    availableDevices.value = normalizeAppDeviceList(await getAllAppDevices())
-  } catch {
+    const devices = normalizeAppDeviceList(await getAllAppDevices())
+    availableDevices.value = devices
+    if (!devices.length) form.value.deviceId = null
+  } catch (error) {
     availableDevices.value = []
+    form.value.deviceId = null
+    devicesLoadError.value = true
   } finally {
     devicesLoading.value = false
   }
@@ -563,7 +593,7 @@ const stopTest = async (execution) => {
 
 // Dataset execution uses the same device lease and account-switch fences as ordinary execution.
 const openDatasetDialog = async (testCase) => {
-  if (executionSubmitting.value) return
+  if (executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   const identity = captureExecutionIdentity()
   const deviceId = form.value.deviceId
   const projectId = typeof testCase.project === 'object' ? testCase.project?.id : testCase.project
@@ -601,7 +631,7 @@ const openDatasetDialog = async (testCase) => {
 
 const runDatasetCase = async () => {
   const context = datasetRunContext.value
-  if (executionSubmitting.value || !context || !selectedDatasetId.value) return
+  if (executionSubmitting.value || !context || !selectedDatasetId.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   if (!isExecutionIdentityCurrent(context.identity) || String(form.value.deviceId) !== String(context.deviceId)) {
     ElMessage.error(t('appAutomation.device.messages.executionUserChanged'))
     datasetDialogOpen.value = false
@@ -643,7 +673,7 @@ const runDatasetCase = async () => {
 
 // 运行测试用例
 const runCase = async (testCase) => {
-  if (executionSubmitting.value) return
+  if (executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   const selectedDeviceId = form.value.deviceId
   const executionIdentity = captureExecutionIdentity()
   const executionUserId = executionIdentity.userId
@@ -926,7 +956,7 @@ const clearSelection = () => {
 }
 
 const batchRun = async () => {
-  if (executionSubmitting.value) return
+  if (executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   const selectedDeviceId = form.value.deviceId
   const executionIdentity = captureExecutionIdentity()
   const executionUserId = executionIdentity.userId

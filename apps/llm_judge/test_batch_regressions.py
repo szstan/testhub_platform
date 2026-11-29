@@ -91,7 +91,7 @@ def test_batch_rejects_case_rubric_hidden_from_regular_user():
     assert JudgeBatch.objects.count() == 0
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_batch_staff_can_use_active_non_default_case_rubric():
     staff = User.objects.create_user(username='batch-rubric-staff', password='pass', is_staff=True)
     default = Rubric.objects.create(name='batch-selected-default', is_default=True)

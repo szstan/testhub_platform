@@ -210,6 +210,7 @@ export default {
     neverRun: 'Never run',
     execute: 'Run',
     debug: 'Debug',
+    scriptDebugUnsupported: 'Step debugging is unavailable for uploaded scripts. Run preflight and review the selected JMX before execution.',
     duplicate: 'Duplicate',
     duplicateName: 'New scenario name',
     duplicateSuffix: '{name} copy',
@@ -535,6 +536,7 @@ export default {
   comparisonReport: {
     title: 'Comparison Reports',
     subtitle: 'Persist multi-round comparison snapshots with AI regression analysis',
+    limitsHint: 'Compare 2–5 executions from one project. A comparison supports up to 2,000 step statistics, 5,000 matrix cells and a 2 MiB snapshot. Reduce the selection if a limit is reached.',
     reportTitle: 'Report Title',
     titlePlaceholder: 'Leave empty to auto-generate a title',
     aiAnalyze: 'Also generate AI comparison analysis',

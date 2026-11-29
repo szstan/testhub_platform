@@ -5,7 +5,7 @@ import pytest
 
 from apps.projects.models import Project, ProjectMember
 from apps.testcases.models import TestCase, TestCaseSyncProfile
-from apps.testcases.sync import TestCaseSyncError, sync_profile
+from apps.testcases.sync import TestCaseSyncError, _SyncProfileFenceError, sync_profile
 from apps.testcases.tasks import sync_testcase_profile
 from apps.users.models import User
 
@@ -86,6 +86,61 @@ def test_worker_terminal_write_cannot_overwrite_a_newer_claim(sync_fixture, rais
     assert profile.sync_task_id == 'new-claim'
     assert profile.sync_result == {'newer': True}
     assert profile.sync_error == ''
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('fence_change', ['replaced', 'deleted'])
+def test_task_superseded_sync_fence_is_a_successful_noop(sync_fixture, fence_change):
+    _owner, actor, _project, profile = sync_fixture
+    profile.sync_status = 'queued'
+    profile.sync_task_id = 'old-claim'
+    profile.save(update_fields=['sync_status', 'sync_task_id'])
+    profile_id = profile.pk
+
+    def supersede_claim(*_args, **_kwargs):
+        if fence_change == 'deleted':
+            TestCaseSyncProfile.objects.filter(pk=profile_id).delete()
+        else:
+            TestCaseSyncProfile.objects.filter(pk=profile_id).update(
+                sync_status='queued', sync_task_id='new-claim',
+                sync_result={'newer': True}, sync_error='',
+            )
+        raise _SyncProfileFenceError('sync claim is obsolete')
+
+    with patch('apps.testcases.sync.sync_profile', side_effect=supersede_claim):
+        result = sync_testcase_profile.apply(
+            args=(profile_id, actor.pk), task_id='old-claim', throw=True,
+        )
+
+    assert result.successful()
+    assert result.result is None
+    if fence_change == 'deleted':
+        assert not TestCaseSyncProfile.objects.filter(pk=profile_id).exists()
+    else:
+        profile.refresh_from_db()
+        assert profile.sync_task_id == 'new-claim'
+        assert profile.sync_status == 'queued'
+        assert profile.sync_result == {'newer': True}
+        assert profile.sync_error == ''
+
+
+@pytest.mark.django_db
+def test_task_current_sync_fence_error_remains_visible(sync_fixture):
+    _owner, actor, _project, profile = sync_fixture
+    profile.sync_status = 'queued'
+    profile.sync_task_id = 'active-claim'
+    profile.save(update_fields=['sync_status', 'sync_task_id'])
+
+    with patch('apps.testcases.sync.sync_profile', side_effect=_SyncProfileFenceError('permission revoked')):
+        with pytest.raises(_SyncProfileFenceError, match='permission revoked'):
+            sync_testcase_profile.apply(
+                args=(profile.pk, actor.pk), task_id='active-claim', throw=True,
+            )
+
+    profile.refresh_from_db()
+    assert profile.sync_task_id == 'active-claim'
+    assert profile.sync_status == 'failed'
+    assert profile.sync_error == 'permission revoked'
 
 
 @pytest.mark.django_db

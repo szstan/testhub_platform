@@ -3,12 +3,16 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters
-from django.db import models
+from django.db import models, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import PermissionDenied
-from apps.projects.access import user_can_write_project
+from apps.projects.access import user_can_write_project, writable_projects
 from .models import Project, ProjectMember, ProjectEnvironment
 from .serializers import ProjectSerializer, ProjectCreateSerializer, ProjectMemberSerializer, ProjectEnvironmentSerializer
+
+
+def _can_manage_project(user, project):
+    return bool(user.is_staff or user.is_superuser or project.owner_id == user.pk)
 
 
 def accessible_projects(user):
@@ -38,9 +42,13 @@ class ProjectListCreateView(generics.ListCreateAPIView):
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def get_all_projects(request):
-    """获取所有项目列表，用于下拉选择等场景"""
-    projects = accessible_projects(request.user).values('id', 'name', 'description', 'status')
-    return Response(list(projects))
+    """获取所有可读项目及当前用户的写入能力，供下拉选择使用。"""
+    projects = accessible_projects(request.user)
+    writable_ids = set(writable_projects(request.user, projects).values_list('pk', flat=True))
+    rows = list(projects.values('id', 'name', 'description', 'status'))
+    for row in rows:
+        row['can_write'] = row['id'] in writable_ids
+    return Response(rows)
 
 class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Project.objects.all()
@@ -68,18 +76,17 @@ class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
+@transaction.atomic
 def add_project_member(request, project_id):
-    try:
-        project = Project.objects.get(id=project_id)
-        if project.owner != request.user:
-            return Response({'error': '无权限添加成员'}, status=status.HTTP_403_FORBIDDEN)
-        
-        serializer = ProjectMemberSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        serializer.save(project=project)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-    except Project.DoesNotExist:
-        return Response({'error': '项目不存在'}, status=status.HTTP_404_NOT_FOUND)
+    project = get_object_or_404(Project.objects.select_for_update(), pk=project_id)
+    if not _can_manage_project(request.user, project):
+        raise PermissionDenied('无权限添加成员')
+    serializer = ProjectMemberSerializer(
+        data=request.data, context={'request': request, 'project': project},
+    )
+    serializer.is_valid(raise_exception=True)
+    serializer.save(project=project)
+    return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
@@ -89,7 +96,7 @@ def get_project_members(request, project_id):
         project = Project.objects.get(id=project_id)
         
         # 检查用户是否有权限查看项目成员
-        if not (project.owner == request.user or 
+        if not (_can_manage_project(request.user, project) or
                 ProjectMember.objects.filter(project=project, user=request.user).exists()):
             return Response({'error': '无权限查看项目成员'}, status=status.HTTP_403_FORBIDDEN)
         
@@ -124,17 +131,14 @@ def get_project_members(request, project_id):
 
 @api_view(['DELETE'])
 @permission_classes([permissions.IsAuthenticated])
+@transaction.atomic
 def remove_project_member(request, project_id, member_id):
-    try:
-        project = Project.objects.get(id=project_id)
-        if project.owner != request.user:
-            return Response({'error': '无权限删除成员'}, status=status.HTTP_403_FORBIDDEN)
-        
-        member = ProjectMember.objects.get(id=member_id, project=project)
-        member.delete()
-        return Response({'message': '成员删除成功'})
-    except (Project.DoesNotExist, ProjectMember.DoesNotExist):
-        return Response({'error': '项目或成员不存在'}, status=status.HTTP_404_NOT_FOUND)
+    project = get_object_or_404(Project.objects.select_for_update(), pk=project_id)
+    if not _can_manage_project(request.user, project):
+        raise PermissionDenied('无权限删除成员')
+    member = get_object_or_404(ProjectMember, pk=member_id, project=project)
+    member.delete()
+    return Response({'message': '成员删除成功'})
 
 class ProjectEnvironmentListCreateView(generics.ListCreateAPIView):
     serializer_class = ProjectEnvironmentSerializer
@@ -144,8 +148,12 @@ class ProjectEnvironmentListCreateView(generics.ListCreateAPIView):
         project = get_object_or_404(accessible_projects(self.request.user), pk=self.kwargs['project_id'])
         return ProjectEnvironment.objects.filter(project=project)
     
+    @transaction.atomic
     def perform_create(self, serializer):
-        project = get_object_or_404(accessible_projects(self.request.user), pk=self.kwargs['project_id'])
+        visible = get_object_or_404(accessible_projects(self.request.user), pk=self.kwargs['project_id'])
+        project = get_object_or_404(Project.objects.select_for_update(), pk=visible.pk)
         if not user_can_write_project(self.request.user, project):
             raise PermissionDenied('没有权限修改该项目')
+        if serializer.validated_data.get('is_default'):
+            ProjectEnvironment.objects.filter(project=project, is_default=True).update(is_default=False)
         serializer.save(project=project)

@@ -1,5 +1,6 @@
 from rest_framework import serializers
-from apps.projects.access import user_can_write_project
+from apps.projects.access import user_can_write_project, writable_projects
+from apps.projects.models import Project
 from .models import TestCase, TestCaseStep, TestCaseAttachment, TestCaseComment, TestCaseImportRecord, TestCaseSyncProfile
 from apps.users.serializers import UserDirectorySerializer
 from apps.versions.serializers import VersionSimpleSerializer
@@ -24,9 +25,27 @@ class TestCaseCommentSerializer(serializers.ModelSerializer):
         model = TestCaseComment
         fields = '__all__'
 
+class TestCaseAttachmentUploadSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TestCaseAttachment
+        fields = ('name', 'file')
+        extra_kwargs = {'name': {'required': False, 'allow_blank': True}}
+
+
+class TestCaseCommentCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TestCaseComment
+        fields = ('content',)
+
+
 class ProjectSimpleSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
+    can_write = serializers.SerializerMethodField()
+
+    def get_can_write(self, obj):
+        request = self.context.get('request')
+        return bool(request and user_can_write_project(request.user, obj))
 
 class TestCaseSerializer(serializers.ModelSerializer):
     author = UserDirectorySerializer(read_only=True)
@@ -46,6 +65,28 @@ class TestCaseSerializer(serializers.ModelSerializer):
         versions = obj.versions.filter(projects__id=obj.project_id).distinct()
         return VersionSimpleSerializer(versions, many=True, context=self.context).data
 
+class TestCaseListBatchSerializer(serializers.ListSerializer):
+    permission_context_key = '_testcase_list_writable_project_ids'
+
+    def to_representation(self, data):
+        iterable = data.all() if hasattr(data, 'all') else data
+        instances = list(iterable)
+        project_ids = {
+            instance.project_id for instance in instances
+            if instance.project_id is not None
+        }
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if project_ids and user and getattr(user, 'is_authenticated', False):
+            writable_ids = set(writable_projects(
+                user, Project.objects.filter(pk__in=project_ids),
+            ).values_list('pk', flat=True))
+        else:
+            writable_ids = set()
+        self.child.context[self.permission_context_key] = writable_ids
+        return super().to_representation(instances)
+
+
 class TestCaseListSerializer(serializers.ModelSerializer):
     author = serializers.SerializerMethodField()
     assignee = serializers.SerializerMethodField()
@@ -60,7 +101,8 @@ class TestCaseListSerializer(serializers.ModelSerializer):
             'author', 'assignee', 'project', 'versions', 'tags', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
-    
+        list_serializer_class = TestCaseListBatchSerializer
+
     def get_author(self, obj):
         return {'id': obj.author.id, 'username': obj.author.username} if obj.author else None
     
@@ -68,7 +110,18 @@ class TestCaseListSerializer(serializers.ModelSerializer):
         return {'id': obj.assignee.id, 'username': obj.assignee.username} if obj.assignee else None
     
     def get_project(self, obj):
-        return {'id': obj.project.id, 'name': obj.project.name} if obj.project else None
+        request = self.context.get('request')
+        writable_ids = self.context.get(TestCaseListBatchSerializer.permission_context_key)
+        can_write = (
+            obj.project_id in writable_ids
+            if writable_ids is not None
+            else bool(request and user_can_write_project(request.user, obj.project))
+        )
+        return {
+            'id': obj.project.id,
+            'name': obj.project.name,
+            'can_write': can_write,
+        } if obj.project else None
     
     def get_versions(self, obj):
         return [
@@ -177,13 +230,15 @@ class TestCaseImportRecordDetailSerializer(TestCaseImportRecordListSerializer):
 
 class TestCaseSyncProfileSerializer(serializers.ModelSerializer):
     created_by = UserDirectorySerializer(read_only=True)
+    credential_bound_by = UserDirectorySerializer(read_only=True)
     secret_configured = serializers.SerializerMethodField()
 
     class Meta:
         model = TestCaseSyncProfile
         fields = '__all__'
         read_only_fields = (
-            'id', 'created_by', 'last_commit_sha', 'last_sync_at', 'created_at',
+            'id', 'created_by', 'credential_bound_by', 'credential_binding_fingerprint',
+            'last_commit_sha', 'last_sync_at', 'created_at',
             'updated_at', 'secret_configured', 'sync_status', 'sync_task_id',
             'sync_result', 'sync_error',
         )

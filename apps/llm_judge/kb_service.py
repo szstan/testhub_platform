@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 import re
 import logging
+import os
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -104,7 +106,19 @@ def export_kb_to_json(kb_id: Optional[int] = None) -> Path:
     out_dir = Path(getattr(settings, 'JUDGE_KB_DIR', Path(settings.MEDIA_ROOT) / 'judge_kb'))
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / 'financial_kb.json'
-    out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    tmp_path = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix='.financial_kb-', suffix='.tmp', dir=str(out_dir))
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            json.dump(data, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_path, out_path)
+    except Exception:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
     logger.info(f'[KB] 已导出 KB#{kb.id}({kb.name}) -> {out_path}')
     return out_path
 

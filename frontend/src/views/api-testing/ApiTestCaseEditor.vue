@@ -153,6 +153,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { useUserStore } from '@/stores/user'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/utils/api'
 import {
@@ -162,6 +163,7 @@ import {
   updateApiTestCase
 } from '@/api/api-test-cases'
 import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
+import { apiCaseExecutionFingerprint, apiCaseExecutionRetryFingerprint, createApiCasePendingIdentityStore } from '@/utils/api-case-pending-identity.mjs'
 import AssertionEditor from './components/AssertionEditor.vue'
 import ApiCaseRunPanel from './components/ApiCaseRunPanel.vue'
 import ApiCaseExecutionHistory from './components/ApiCaseExecutionHistory.vue'
@@ -169,6 +171,8 @@ import ApiCaseExecutionHistory from './components/ApiCaseExecutionHistory.vue'
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
+const pendingIdentityStore = createApiCasePendingIdentityStore()
 const projects = ref([])
 const environments = ref([])
 const requests = ref([])
@@ -207,7 +211,7 @@ let initVersion = 0
 let optionsVersion = 0
 let linkedCasesVersion = 0
 let projectSwitchVersion = 0
-let retryAttempt = null
+let executionVersion = 0
 let currentProjectId = null
 
 const priorities = [
@@ -553,7 +557,6 @@ async function saveCase() {
       if (!alive) return
       caseRecord.value = data?.id ? data : { ...caseRecord.value, ...payload }
       savedSnapshot.value = submittedSnapshot
-      retryAttempt = null
       ElMessage.success(tx('saveSucceeded', '用例已保存'))
     } else {
       const data = responseData(await createApiTestCase(payload))
@@ -572,32 +575,99 @@ async function saveCase() {
 function idempotencyKey() {
   return globalThis.crypto?.randomUUID?.() || `api-case-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
+
+function currentActorId() {
+  return userStore.user?.id == null ? '' : String(userStore.user.id)
+}
+
+function executionScopeIsCurrent(scope) {
+  const record = caseRecord.value
+  const recordProject = record?.project?.id ?? record?.project_id ?? record?.project
+  const routeCaseId = route.params?.id == null ? '' : String(route.params.id)
+  return alive && scope.version === executionVersion && currentActorId() === scope.actorId &&
+    String(record?.id ?? '') === scope.caseId && String(recordProject ?? '') === scope.projectId &&
+    String(form.project ?? '') === scope.projectId && routeCaseId === scope.routeCaseId &&
+    (!scope.routeCaseId || scope.routeCaseId === scope.caseId)
+}
+
 async function runCase() {
   if (!canRun.value) return
-  let variables
-  try { variables = parseJsonObject(variablesText.value, tx('initialVariablesLabel', '初始变量')) || {} } catch (error) { pageError.value = error.message; return }
-  const caseId = caseRecord.value.id
-  const environment = form.environment ?? caseRecord.value.environment ?? null
-  const fingerprint = `${caseId}:${environment ?? ''}:${JSON.stringify(variables)}:${savedSnapshot.value}`
-  const key = retryAttempt?.fingerprint === fingerprint ? retryAttempt.key : idempotencyKey()
-  const payload = { variables, idempotency_key: key }
-  if (form.environment != null) payload.environment_id = Number(form.environment)
+  const actorId = currentActorId()
+  const caseId = caseRecord.value?.id == null ? '' : String(caseRecord.value.id)
+  const recordProject = caseRecord.value?.project?.id ?? caseRecord.value?.project_id ?? caseRecord.value?.project
+  const projectId = recordProject == null ? '' : String(recordProject)
+  const routeCaseId = route.params?.id == null ? '' : String(route.params.id)
+  if (!actorId || !caseId || !projectId || (routeCaseId && routeCaseId !== caseId)) {
+    pageError.value = tx('executionIdentityUnavailable', '无法安全跟踪本次执行，请刷新用例并确认当前账户具有项目访问权限。')
+    return
+  }
+
+  const scope = { actorId, caseId, projectId, routeCaseId, version: ++executionVersion }
+  const submittedSnapshot = stateSnapshot()
   running.value = true
   pageError.value = ''
   try {
-    currentExecution.value = responseData(await executeApiTestCase(caseId, payload))
-    if (!alive) return
-    retryAttempt = null
-    showRunPanel.value = true
+    const variables = parseJsonObject(variablesText.value, tx('initialVariablesLabel', '初始变量')) || {}
+    const selectedEnvironment = form.environment == null || form.environment === '' ? null : Number(form.environment)
+    const context = responseData(await getApiTestCase(caseId))
+    if (!executionScopeIsCurrent(scope)) return
+    if (String(context?.id ?? '') !== caseId) {
+      throw new Error(tx('executionIdentityUnavailable', '无法安全跟踪本次执行，请刷新用例并确认当前账户具有项目访问权限。'))
+    }
+    const contextProject = context?.project_id ?? context?.project?.id ?? context?.project
+    if (String(contextProject ?? '') !== projectId) {
+      throw new Error(tx('executionContextChanged', '用例执行配置已变化，请刷新用例后再执行。'))
+    }
+
+    const fingerprint = await apiCaseExecutionFingerprint(context)
+    if (!executionScopeIsCurrent(scope)) return
+    const loadedFingerprint = await apiCaseExecutionFingerprint(caseRecord.value)
+    if (!fingerprint || !loadedFingerprint) {
+      throw new Error(tx('executionIdentityUnavailable', '无法安全跟踪本次执行，请刷新用例并确认当前账户具有项目访问权限。'))
+    }
+    if (fingerprint !== loadedFingerprint) {
+      throw new Error(tx('executionContextChanged', '用例执行配置已变化，请刷新用例后再执行。'))
+    }
+    if (stateSnapshot() !== submittedSnapshot) {
+      throw new Error(tx('executionDraftChanged', '执行设置在准备过程中发生变化，请检查后重试。'))
+    }
+
+    const contextEnvironment = context?.environment?.id ?? context?.environment ?? null
+    const environmentIdentity = selectedEnvironment ?? contextEnvironment
+    const retryFingerprint = await apiCaseExecutionRetryFingerprint(fingerprint, { environmentId: environmentIdentity, variables })
+    if (!executionScopeIsCurrent(scope)) return
+    if (stateSnapshot() !== submittedSnapshot) {
+      throw new Error(tx('executionDraftChanged', '执行设置在准备过程中发生变化，请检查后重试。'))
+    }
+    if (!retryFingerprint) {
+      throw new Error(tx('executionIdentityUnavailable', '无法安全跟踪本次执行，请刷新用例并确认当前账户具有项目访问权限。'))
+    }
+
+    const identity = { actorId, projectId, caseId, fingerprint: retryFingerprint }
+    const key = pendingIdentityStore.get(identity) || pendingIdentityStore.remember(identity, idempotencyKey())
+    if (!key) throw new Error(tx('executionIdentityUnavailable', '无法安全跟踪本次执行，请刷新用例并确认当前账户具有项目访问权限。'))
+    if (!executionScopeIsCurrent(scope) || stateSnapshot() !== submittedSnapshot) return
+
+    const payload = { variables, idempotency_key: key, execution_fingerprint: fingerprint }
+    if (selectedEnvironment != null) payload.environment_id = selectedEnvironment
+    try {
+      const execution = responseData(await executeApiTestCase(context.id, payload))
+      pendingIdentityStore.forget(identity, key)
+      if (!executionScopeIsCurrent(scope)) return
+      currentExecution.value = execution
+      showRunPanel.value = true
+    } catch (error) {
+      const status = Number(error?.response?.status)
+      const uncertain = !status || status >= 500 || status === 408
+      if (!uncertain) pendingIdentityStore.forget(identity, key)
+      if (!executionScopeIsCurrent(scope)) return
+      pageError.value = uncertain ? `${errorText(error)} ${tx('refreshBeforeRetry', '执行状态未知，请先检查历史再重试。')}` : errorText(error)
+      showHistory.value = uncertain
+    }
   } catch (error) {
-    if (!alive) return
-    const status = Number(error?.response?.status)
-    const uncertain = !status || status >= 500 || status === 408
-    retryAttempt = uncertain ? { fingerprint, key } : null
-    pageError.value = uncertain ? `${errorText(error)} ${tx('refreshBeforeRetry', '执行状态未知，请先检查历史再重试。')}` : errorText(error)
-    showHistory.value = uncertain
+    if (executionScopeIsCurrent(scope)) pageError.value = errorText(error)
   } finally {
-    if (alive) running.value = false
+    if (alive && scope.version === executionVersion) running.value = false
   }
 }
 function openHistory() { showRunPanel.value = false; showHistory.value = true }

@@ -22,6 +22,9 @@
         </el-select>
         <el-checkbox v-model="filters.vetoed_only" @change="loadData">{{ $t('llmJudge.history.filterVetoed') }}</el-checkbox>
         <el-button type="primary" @click="loadData">{{ $t('llmJudge.history.search') }}</el-button>
+        <el-button :loading="exporting" :disabled="loading" @click="exportData">
+          {{ $t('llmJudge.history.export') }}
+        </el-button>
       </div>
 
       <!-- 表格 -->
@@ -135,11 +138,14 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
-import { getRecordList } from '@/api/llm-judge'
+import { getRecordList, exportJudgeRecords } from '@/api/llm-judge'
+import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
+import { getBlobApiErrorMessage } from '@/utils/blob-error-message.mjs'
 
 const { t } = useI18n()
 const loading = ref(false)
+const exporting = ref(false)
 const records = ref([])
 const total = ref(0)
 const page = ref(1)
@@ -157,19 +163,35 @@ const filters = reactive({
   vetoed_only: false
 })
 
+const recordFilterParams = () => {
+  const params = {}
+  if (filters.search) params.search = filters.search
+  if (filters.overall_label) params.overall_label = filters.overall_label
+  if (filters.gate_zone) params.gate_zone = filters.gate_zone
+  if (filters.vetoed_only) params.vetoed = true
+  return params
+}
+
 const loadData = async () => {
   loading.value = true
   try {
-    const params = { page: page.value, page_size: pageSize.value }
-    if (filters.search) params.search = filters.search
-    if (filters.overall_label) params.overall_label = filters.overall_label
-    if (filters.gate_zone) params.gate_zone = filters.gate_zone
-    if (filters.vetoed_only) params.vetoed = true
+    const params = { ...recordFilterParams(), page: page.value, page_size: pageSize.value }
     const res = await getRecordList(params)
     records.value = res.data.results || res.data
     total.value = res.data.count || records.value.length
   } catch (e) { /* ignore */ } finally {
     loading.value = false
+  }
+}
+
+const exportData = async () => {
+  exporting.value = true
+  try {
+    await exportJudgeRecords(recordFilterParams())
+  } catch (error) {
+    ElMessage.error(await getBlobApiErrorMessage(error, error?.message || t('llmJudge.history.exportFailed')))
+  } finally {
+    exporting.value = false
   }
 }
 

@@ -6,7 +6,7 @@
         <el-button :icon="Refresh" @click="fetchSuites" :loading="loading">
           {{ $t('testSuite.refresh') }}
         </el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreateDialog" :disabled="projects.length === 0">
+        <el-button type="primary" :icon="Plus" @click="openCreateDialog" :disabled="writableProjects.length === 0">
           {{ $t('testSuite.newSuite') }}
         </el-button>
       </div>
@@ -20,8 +20,8 @@
               v-model="searchText"
               clearable
               :placeholder="$t('testSuite.searchPlaceholder')"
-              @keyup.enter="fetchSuites"
-              @clear="fetchSuites"
+              @keyup.enter="applyFilters"
+              @clear="applyFilters"
             >
               <template #prefix>
                 <el-icon><Search /></el-icon>
@@ -34,7 +34,7 @@
               clearable
               filterable
               :placeholder="$t('testSuite.projectFilter')"
-              @change="fetchSuites"
+              @change="applyFilters"
             >
               <el-option
                 v-for="project in projects"
@@ -84,13 +84,13 @@
         </el-table-column>
         <el-table-column :label="$t('testSuite.actions')" width="230" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" :icon="List" @click="openCasesDialog(row)">
+            <el-button v-if="row.project?.can_write" link type="primary" :icon="List" @click="openCasesDialog(row)">
               {{ $t('testSuite.manageCases') }}
             </el-button>
-            <el-button link :icon="Edit" @click="openEditDialog(row)">
+            <el-button v-if="row.project?.can_write" link :icon="Edit" @click="openEditDialog(row)">
               {{ $t('common.edit') }}
             </el-button>
-            <el-button link type="danger" :icon="Delete" @click="deleteSuite(row)">
+            <el-button v-if="row.project?.can_write" link type="danger" :icon="Delete" @click="deleteSuite(row)">
               {{ $t('common.delete') }}
             </el-button>
           </template>
@@ -120,8 +120,9 @@
     >
       <el-form ref="suiteFormRef" :model="suiteForm" :rules="suiteRules" label-width="100px">
         <el-form-item :label="$t('testSuite.project')" prop="project_id">
-          <el-select v-model="suiteForm.project_id" filterable :placeholder="$t('testSuite.selectProject')" :disabled="Boolean(editingSuite)">
-            <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
+          <el-select v-model="suiteForm.project_id" filterable :placeholder="$t('testSuite.selectProject')" :disabled="Boolean(editingSuite)" @change="onFormProjectChange">
+            <el-option v-for="project in writableProjects" :key="project.id" :label="project.name" :value="project.id" />
+
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('testSuite.name')" prop="name">
@@ -148,7 +149,7 @@
       </el-form>
       <template #footer>
         <el-button @click="suiteDialogVisible = false">{{ $t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitSuite">
+        <el-button type="primary" :loading="submitting" :disabled="casesLoading" @click="submitSuite">
           {{ editingSuite ? $t('common.update') : $t('common.create') }}
         </el-button>
       </template>
@@ -179,7 +180,7 @@
       <el-alert :title="$t('testSuite.orderHint')" type="info" :closable="false" show-icon />
       <template #footer>
         <el-button @click="casesDialogVisible = false">{{ $t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="savingCases" :icon="Sort" @click="saveCases">
+        <el-button type="primary" :loading="savingCases" :disabled="casesLoading" :icon="Sort" @click="saveCases">
           {{ $t('common.save') }}
         </el-button>
       </template>
@@ -194,6 +195,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, List, Plus, Refresh, Search, Sort } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import api from '@/utils/api'
+import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
 import {
   addTestSuiteCases,
   createTestSuite,
@@ -227,6 +229,7 @@ const projectFilter = ref('')
 const currentPage = ref(1)
 const pageSize = 20
 const total = ref(0)
+const writableProjects = computed(() => projects.value.filter(project => project.can_write))
 
 const suiteForm = reactive({
   project_id: '',
@@ -245,8 +248,7 @@ const unwrapResults = (data) => data?.results ?? data ?? []
 const fetchProjects = async () => {
   projectsLoading.value = true
   try {
-    const response = await api.get('/projects/', { params: { page_size: 100 } })
-    projects.value = unwrapResults(response.data)
+    projects.value = await fetchAllApiPages(api.get, '/projects/', { ordering: 'id' })
   } catch (error) {
     ElMessage.error(t('testSuite.loadProjectsFailed'))
   } finally {
@@ -266,33 +268,55 @@ const fetchSuites = async () => {
     suites.value = unwrapResults(response.data)
     total.value = response.data?.count ?? suites.value.length
   } catch (error) {
+    if (error.response?.status === 404 && currentPage.value > 1) {
+      currentPage.value = 1
+      await fetchSuites()
+      return
+    }
+    suites.value = []
+    total.value = 0
     ElMessage.error(t('testSuite.loadFailed'))
   } finally {
     loading.value = false
   }
 }
 
+const applyFilters = () => {
+  currentPage.value = 1
+  return fetchSuites()
+}
+
+let casesRequest = 0
+
 const loadCasesForProject = async (projectId, target) => {
+  const request = ++casesRequest
+  target.value = []
   if (!projectId) {
-    target.value = []
+    casesLoading.value = false
     return
   }
   casesLoading.value = true
   try {
-    const response = await api.get('/testcases/', {
-      params: { project: projectId, page_size: 100, ordering: 'title' }
+    const rows = await fetchAllApiPages(api.get, '/testcases/', {
+      project: projectId, ordering: 'title,id'
     })
-    target.value = unwrapResults(response.data)
-  } catch (error) {
-    ElMessage.error(t('testSuite.loadCasesFailed'))
+    if (request === casesRequest) target.value = rows
+  } catch {
+    if (request === casesRequest) ElMessage.error(t('testSuite.loadCasesFailed'))
   } finally {
-    casesLoading.value = false
+    if (request === casesRequest) casesLoading.value = false
   }
 }
 
 const loadFormCases = () => loadCasesForProject(suiteForm.project_id, formCases)
+const onFormProjectChange = () => {
+  suiteForm.test_case_ids = []
+  return loadFormCases()
+}
 
 const resetSuiteForm = () => {
+  casesRequest += 1
+  casesLoading.value = false
   suiteForm.project_id = ''
   suiteForm.name = ''
   suiteForm.description = ''
@@ -306,8 +330,8 @@ const openCreateDialog = async () => {
   resetSuiteForm()
   suiteDialogVisible.value = true
   if (projects.value.length === 0) await fetchProjects()
-  if (!suiteForm.project_id && projects.value.length > 0) {
-    suiteForm.project_id = projects.value[0].id
+  if (!suiteForm.project_id && writableProjects.value.length > 0) {
+    suiteForm.project_id = writableProjects.value[0].id
     await loadFormCases()
   }
 }
@@ -325,7 +349,7 @@ const openEditDialog = async (suite) => {
 }
 
 const submitSuite = async () => {
-  if (!suiteFormRef.value) return
+  if (!suiteFormRef.value || casesLoading.value) return
   try {
     await suiteFormRef.value.validate()
   } catch (error) {
@@ -358,28 +382,37 @@ const submitSuite = async () => {
 }
 
 const openCasesDialog = async (suite) => {
+  const request = ++casesRequest
   selectedSuite.value = suite
+  caseOptions.value = []
+  currentCaseIds.value = []
+  selectedCaseIds.value = []
   casesDialogVisible.value = true
   casesLoading.value = true
   try {
-    const [caseResponse, suiteCaseResponse] = await Promise.all([
-      api.get('/testcases/', { params: { project: suite.project?.id, page_size: 100, ordering: 'title' } }),
+    const [options, suiteCaseResponse] = await Promise.all([
+      fetchAllApiPages(api.get, '/testcases/', {
+        project: suite.project?.id || suite.project_id, ordering: 'title,id'
+      }),
       listTestSuiteCases(suite.id)
     ])
-    caseOptions.value = unwrapResults(caseResponse.data)
+    if (request !== casesRequest) return
+    caseOptions.value = options
     const rows = unwrapResults(suiteCaseResponse.data)
     currentCaseIds.value = rows.map(row => Number(row.testcase_id)).filter(Number.isInteger)
     selectedCaseIds.value = [...currentCaseIds.value]
-  } catch (error) {
-    ElMessage.error(t('testSuite.loadCasesFailed'))
-    casesDialogVisible.value = false
+  } catch {
+    if (request === casesRequest) {
+      ElMessage.error(t('testSuite.loadCasesFailed'))
+      casesDialogVisible.value = false
+    }
   } finally {
-    casesLoading.value = false
+    if (request === casesRequest) casesLoading.value = false
   }
 }
 
 const saveCases = async () => {
-  if (!selectedSuite.value) return
+  if (!selectedSuite.value || casesLoading.value) return
   const desiredIds = selectedCaseIds.value.map(Number)
   const currentIds = currentCaseIds.value.map(Number)
   const additions = desiredIds.filter(id => !currentIds.includes(id))

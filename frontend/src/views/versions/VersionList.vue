@@ -229,7 +229,7 @@ const fetchVersions = async () => {
 
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
+    const response = await api.get('/projects/all/')
     projects.value = response.data.results || response.data || []
   } catch (error) {
     ElMessage.error(t('version.fetchProjectsFailed'))

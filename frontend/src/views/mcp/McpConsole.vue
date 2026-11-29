@@ -109,7 +109,10 @@
           <el-table-column :label="$t('common.actions')" width="140" fixed="right">
             <template #default="{ row }">
               <template v-if="row.status === 'pending'">
-                <el-button link type="success" size="small" @click="doApprove(row)">{{ $t('mcp.approve') }}</el-button>
+                <template v-if="row.can_approve">
+                  <el-button link type="success" size="small" @click="doApprove(row)">{{ $t('mcp.approve') }}</el-button>
+                </template>
+                <span v-else class="approval-hint">{{ $t('mcp.awaitingIndependentApproval') }}</span>
                 <el-button link type="danger" size="small" @click="doReject(row)">{{ $t('mcp.reject') }}</el-button>
               </template>
               <span v-else class="mono">{{ formatResult(row.result) }}</span>

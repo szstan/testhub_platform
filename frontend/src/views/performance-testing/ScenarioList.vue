@@ -46,7 +46,7 @@
       <el-table-column :label="t('performanceTesting.common.createdBy')" width="110" prop="created_by_name" />
       <el-table-column :label="t('performanceTesting.common.actions')" width="260" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" type="primary" :disabled="row.enabled === false" @click="openExecute(row)">{{ t('performanceTesting.scenario.execute') }}</el-button>
+          <el-button size="small" type="primary" :disabled="row.enabled === false || preflighting || executing" @click="openExecute(row)">{{ t('performanceTesting.scenario.execute') }}</el-button>
           <el-button size="small" @click="goEdit(row)">{{ t('performanceTesting.common.edit') }}</el-button>
           <el-dropdown @command="(c) => onMore(c, row)">
             <el-button size="small">{{ t('performanceTesting.common.more') }}<el-icon><ArrowDown /></el-icon></el-button>
@@ -68,8 +68,9 @@
     </div>
 
     <!-- 执行确认 -->
-    <el-dialog v-model="execDialog" :title="t('performanceTesting.execute.title')" width="520px">
+    <el-dialog v-model="execDialog" :title="t('performanceTesting.execute.title')" width="520px" :close-on-click-modal="!executing" :close-on-press-escape="!executing" :show-close="!executing">
       <el-alert :title="t('performanceTesting.execute.confirmTip')" type="warning" :closable="false" show-icon class="tip" />
+      <div v-loading="preflighting" class="preflight-loading">
       <div v-if="preflight" class="preflight">
         <div :class="['pf-banner', preflight.ok ? 'ok' : 'fail']">
           {{ preflight.ok ? t('performanceTesting.execute.preflightPassed') : t('performanceTesting.execute.preflightFailed') }}
@@ -82,11 +83,17 @@
           <div class="pf-title">{{ t('performanceTesting.execute.warnings') }}</div>
           <ul class="pf-list warn"><li v-for="(w, i) in preflight.warnings" :key="i">{{ w }}</li></ul>
         </template>
+        <el-descriptions v-if="preflight.estimated" :column="1" size="small" border>
+          <el-descriptions-item :label="t('performanceTesting.execute.estimatedPeak')">{{ preflight.estimated.peak_concurrency }}</el-descriptions-item>
+          <el-descriptions-item :label="t('performanceTesting.execute.estimatedDuration')">{{ preflight.estimated.planned_duration }}s</el-descriptions-item>
+          <el-descriptions-item :label="t('performanceTesting.execute.estimatedRequests')">{{ preflight.estimated.estimated_requests }}</el-descriptions-item>
+        </el-descriptions>
+      </div>
       </div>
       <el-checkbox v-model="jumpToMonitor" class="jump">{{ t('performanceTesting.execute.jumpToMonitor') }}</el-checkbox>
       <template #footer>
-        <el-button @click="execDialog = false">{{ t('performanceTesting.common.cancel') }}</el-button>
-        <el-button type="primary" :loading="executing" :disabled="preflight && !preflight.ok" @click="confirmExecute">{{ t('performanceTesting.execute.start') }}</el-button>
+        <el-button :disabled="executing" @click="execDialog = false">{{ t('performanceTesting.common.cancel') }}</el-button>
+        <el-button type="primary" :loading="executing" :disabled="preflighting || !preflight?.ok" @click="confirmExecute">{{ t('performanceTesting.execute.start') }}</el-button>
       </template>
     </el-dialog>
 
@@ -134,10 +141,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, ArrowDown, Loading } from '@element-plus/icons-vue'
 import {
   getPerfProjects, getPerfScenarios, duplicatePerfScenario, deletePerfScenario,
-  executePerfScenario, debugPerfScenario, setBaselineFromExecution
+  preflightPerfScenario, executePerfScenario, debugPerfScenario, setBaselineFromExecution
 } from '@/api/performance-testing'
 import { statusTagType, slaTagType } from './shared'
-import { normalizeExecuteResult, normalizePreflight } from './executeResult.mjs'
+import { normalizePreflight } from './executeResult.mjs'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -153,6 +160,8 @@ const total = ref(0)
 const execDialog = ref(false)
 const execTarget = ref(null)
 const preflight = ref(null)
+const preflighting = ref(false)
+let preflightGeneration = 0
 const jumpToMonitor = ref(true)
 const executing = ref(false)
 
@@ -200,29 +209,33 @@ function openCreate() {
 function goEdit(row) { router.push(`/performance-testing/scenarios/${row.id}`) }
 
 async function openExecute(row) {
+  if (executing.value) return
+  const generation = ++preflightGeneration
   execTarget.value = row
   preflight.value = null
+  preflighting.value = true
   execDialog.value = true
   try {
-    const res = await executePerfScenario(row.id, {})
-    // 直接拿到了 execution 说明 preflight 通过；否则返回 preflight 详情
-    preflight.value = normalizeExecuteResult(res)
-    if (res.data.execution) {
-      finishExecute(res.data.execution)
-    }
+    const res = await preflightPerfScenario(row.id, {})
+    if (generation !== preflightGeneration || !execDialog.value) return
+    preflight.value = normalizePreflight(res.data)
   } catch (e) {
+    if (generation !== preflightGeneration || !execDialog.value) return
     const data = e?.response?.data || {}
     preflight.value = {
       ...normalizePreflight(data.preflight),
+      ok: false,
       errors: (data.preflight?.errors?.length)
         ? data.preflight.errors
         : [data.error || '检查失败'],
     }
+  } finally {
+    if (generation === preflightGeneration) preflighting.value = false
   }
 }
 
 async function confirmExecute() {
-  if (!execTarget.value) return
+  if (!execDialog.value || !execTarget.value || executing.value || preflighting.value || !preflight.value?.ok) return
   executing.value = true
   try {
     const res = await executePerfScenario(execTarget.value.id, {})

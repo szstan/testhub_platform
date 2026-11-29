@@ -8,11 +8,13 @@ from contextvars import ContextVar
 from datetime import timedelta
 from types import SimpleNamespace
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
+from .access import accessible_projects
 from .execution_summary import INTERNAL_CASE_EXECUTION_ERROR
-from .models import TestCaseExecution
+from .models import TestCase, TestCaseExecution
 from .worker_lease import (
     ExecutionWorkerLeaseHeartbeat,
     WorkbenchWorkerLeaseLost,
@@ -172,6 +174,33 @@ def execute_case_execution(execution_id, claim_token, worker_nonce=None):
     ).start()
     context_token = _current_worker_heartbeat.set(heartbeat)
     try:
+        actor = get_user_model().objects.filter(
+            pk=execution.created_by_id,
+            is_active=True,
+        ).first() if execution.created_by_id else None
+        test_case = TestCase.objects.filter(pk=execution.test_case_id).only('project_id').first()
+        authorized = bool(
+            actor is not None
+            and test_case is not None
+            and test_case.project_id == execution.project_id
+            and accessible_projects(actor).filter(pk=test_case.project_id).exists()
+        )
+        if not authorized:
+            message = '执行用户已停用或已失去用例项目访问权限，执行已拒绝。'
+            persist_case_result(
+                execution.pk,
+                claim_token,
+                status='error',
+                fields={
+                    'error_message': message,
+                    'execution_logs': message,
+                    'finished_at': timezone.now(),
+                },
+                failure_stage='authorization',
+                worker_nonce=nonce,
+            )
+            return False
+
         snapshot = execution.request_snapshot or {}
         if not isinstance(snapshot.get('config'), dict) or not isinstance(snapshot.get('steps'), list):
             persist_case_result(
@@ -196,7 +225,7 @@ def execute_case_execution(execution_id, claim_token, worker_nonce=None):
 
         request = SimpleNamespace(
             data=dict(snapshot['config']),
-            user=execution.created_by,
+            user=actor,
             _ui_async_worker=True,
             _ui_execution=execution,
             _ui_dispatch_claim=str(claim_token),

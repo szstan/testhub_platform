@@ -23,6 +23,7 @@
     </div>
 
     <el-card shadow="never">
+      <el-alert :title="t('performanceTesting.comparisonReport.limitsHint')" type="info" :closable="false" show-icon />
       <el-table :data="reports" v-loading="loading" stripe>
         <el-table-column prop="title" :label="t('performanceTesting.comparisonReport.reportTitle')"
                          min-width="240" show-overflow-tooltip />

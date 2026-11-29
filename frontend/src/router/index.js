@@ -50,7 +50,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'requirement-analysis'
+                redirect: '/ai-generation/requirement-analysis'
             },
             {
                 path: 'requirement-analysis',
@@ -216,7 +216,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'dashboard'
+                redirect: '/api-testing/dashboard'
             },
             {
                 path: 'dashboard',
@@ -297,7 +297,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'dashboard'
+                redirect: '/ui-automation/dashboard'
             },
             {
                 path: 'dashboard',
@@ -313,6 +313,11 @@ const routes = [
                 path: 'elements-enhanced',
                 name: 'UiElementsEnhanced',
                 component: () => import('@/views/ui-automation/elements/ElementManagerEnhanced.vue')
+            },
+            {
+                path: 'page-objects',
+                name: 'UiPageObjects',
+                component: () => import('@/views/ui-automation/page-objects/PageObjectManager.vue')
             },
             {
                 path: 'test-cases',
@@ -368,7 +373,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'testing'
+                redirect: '/ai-intelligent-mode/testing'
             },
             {
                 path: 'testing',
@@ -394,7 +399,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'dashboard'
+                redirect: '/defects/dashboard'
             },
             {
                 path: 'dashboard',
@@ -445,12 +450,13 @@ const routes = [
                 children: [
                     {
                         path: '',
-                        redirect: 'ai-model'
+                        redirect: '/configuration/scheduled-task'
                     },
                     {
                         path: 'ai-model',
                         name: 'ConfigAIModel',
-                        component: () => import('@/views/requirement-analysis/AIModelConfig.vue')
+                        component: () => import('@/views/requirement-analysis/AIModelConfig.vue'),
+                        meta: { requiresAdmin: true }
                     },
                     {
                         path: 'prompt-config',
@@ -500,7 +506,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'dashboard'
+                redirect: '/llm-judge/dashboard'
             },
             {
                 path: 'dashboard',
@@ -543,7 +549,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'dashboard'
+                redirect: '/app-automation/dashboard'
             },
             {
                 path: 'dashboard',
@@ -615,7 +621,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'dashboard'
+                redirect: '/monitor/dashboard'
             },
             {
                 path: 'dashboard',
@@ -651,7 +657,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'dashboard'
+                redirect: '/performance-testing/dashboard'
             },
             {
                 path: 'dashboard',
@@ -712,7 +718,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'dashboard'
+                redirect: '/quality-intelligence/dashboard'
             },
             {
                 path: 'dashboard',
@@ -758,7 +764,7 @@ const routes = [
         children: [
             {
                 path: '',
-                redirect: 'console'
+                redirect: '/mcp/console'
             },
             {
                 path: 'console',

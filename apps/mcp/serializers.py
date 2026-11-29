@@ -14,12 +14,23 @@ class McpCallLogSerializer(serializers.ModelSerializer):
 
 class McpPendingConfirmSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', read_only=True, default='')
+    can_approve = serializers.SerializerMethodField()
 
     class Meta:
         model = McpPendingConfirm
         fields = ['id', 'username', 'tool_name', 'preview', 'arguments',
                   'status', 'awaiting_human', 'result', 'expires_at',
-                  'created_at', 'updated_at']
+                  'created_at', 'updated_at', 'can_approve']
+
+    def get_can_approve(self, instance):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        return bool(
+            user and user.is_authenticated
+            and (user.is_staff or user.is_superuser)
+            and instance.user_id != user.pk
+            and instance.status == 'pending'
+        )
 
     def to_representation(self, instance):
         from .actions import _mask_value_tree

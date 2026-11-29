@@ -223,11 +223,9 @@ class AIService:
                 "risk_analysis": result.get("risk_analysis", {})
             }
             
-        except Exception as e:
-            logger.error(f"先进需求分析失败: {e}")
-            logger.info("使用备用分析方法")
-            # fallback到原来的分析逻辑
-            return await AIService._fallback_analyze_requirements(text, document_title)
+        except Exception:
+            logger.exception("先进需求分析失败")
+            raise
     
     @staticmethod
     async def _fallback_analyze_requirements(text: str, document_title: str = "") -> Dict[str, Any]:

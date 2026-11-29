@@ -7,11 +7,13 @@ import uuid
 from contextvars import ContextVar
 from datetime import timedelta
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
 from apps.core.scheduler import ScheduleClaimLost
 
+from .access import accessible_projects
 from .execution_summary import INTERNAL_SUITE_EXECUTION_ERROR
 from .models import TestExecution, TestSuite
 from .worker_lease import (
@@ -154,6 +156,67 @@ def _check_environment(engine, browser):
     return SeleniumTestEngine.check_execution_environment(browser)
 
 
+def _positive_snapshot_id(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str) and value.isdecimal():
+        parsed = int(value)
+    else:
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _load_suite_context(execution_id):
+    execution = TestExecution.objects.filter(pk=execution_id).first()
+    if execution is None:
+        return None, None, None, None
+    suite = TestSuite.objects.select_related('project').filter(pk=execution.test_suite_id).first()
+    actor = None
+    if execution.executed_by_id:
+        actor = get_user_model().objects.filter(
+            pk=execution.executed_by_id,
+            is_active=True,
+        ).first()
+    return execution, suite, actor, execution.request_snapshot
+
+
+def _suite_snapshot_matches_project(execution, suite, snapshot):
+    if execution.project_id != suite.project_id:
+        return False
+
+    has_suite_snapshot = 'suite' in snapshot
+    if has_suite_snapshot:
+        suite_source = snapshot['suite']
+        if (
+            not isinstance(suite_source, dict)
+            or _positive_snapshot_id(suite_source.get('id')) != suite.pk
+            or _positive_snapshot_id(suite_source.get('project_id')) != execution.project_id
+        ):
+            return False
+
+    for case_source in snapshot['cases']:
+        if not isinstance(case_source, dict):
+            return False
+        if 'project_id' in case_source:
+            if _positive_snapshot_id(case_source['project_id']) != execution.project_id:
+                return False
+        elif has_suite_snapshot:
+            return False
+    return True
+
+
+def _suite_context_is_authorized(execution, suite, actor, snapshot):
+    return bool(
+        execution is not None
+        and suite is not None
+        and actor is not None
+        and _suite_snapshot_matches_project(execution, suite, snapshot)
+        and accessible_projects(actor).filter(pk=execution.project_id).exists()
+    )
+
+
 def execute_suite_execution(execution_id, claim_token, worker_nonce=None):
     nonce = uuid.UUID(str(worker_nonce)) if worker_nonce is not None else uuid.uuid4()
     execution = _claim_execution(execution_id, claim_token, nonce)
@@ -165,14 +228,44 @@ def execute_suite_execution(execution_id, claim_token, worker_nonce=None):
     ).start()
     context_token = _current_suite_worker_nonce.set(str(nonce))
     try:
-        snapshot = execution.request_snapshot or {}
-        if not isinstance(snapshot.get('config'), dict) or not isinstance(snapshot.get('cases'), list):
+        def check_worker_ownership():
+            heartbeat.raise_if_lost()
+            _cancel_check(execution_id, claim_token, nonce)
+
+        check_worker_ownership()
+        execution, suite, actor, snapshot = _load_suite_context(execution_id)
+        if suite is None or actor is None:
+            _finish_suite(
+                execution_id,
+                claim_token,
+                status='FAILED',
+                message='执行用户已停用或已失去套件项目访问权限，执行已拒绝。',
+                failure_stage='authorization',
+                worker_nonce=nonce,
+            )
+            return False
+
+        if (
+            not isinstance(snapshot, dict)
+            or not isinstance(snapshot.get('config'), dict)
+            or not isinstance(snapshot.get('cases'), list)
+        ):
             _finish_suite(
                 execution_id,
                 claim_token,
                 status='FAILED',
                 message='执行快照不完整，无法安全启动套件。',
                 failure_stage='preflight',
+                worker_nonce=nonce,
+            )
+            return False
+        if not _suite_context_is_authorized(execution, suite, actor, snapshot):
+            _finish_suite(
+                execution_id,
+                claim_token,
+                status='FAILED',
+                message='执行记录、套件与冻结快照的项目来源不一致或权限已撤销，执行已拒绝。',
+                failure_stage='authorization',
                 worker_nonce=nonce,
             )
             return False
@@ -190,19 +283,68 @@ def execute_suite_execution(execution_id, claim_token, worker_nonce=None):
             )
             return False
 
-        suite = TestSuite.objects.select_related('project').get(pk=execution.test_suite_id)
-        from .test_executor import TestExecutor
+        check_worker_ownership()
+        current_execution, current_suite, current_actor, current_snapshot = _load_suite_context(execution_id)
+        if current_suite is None or current_actor is None:
+            _finish_suite(
+                execution_id,
+                claim_token,
+                status='FAILED',
+                message='执行用户已停用或已失去套件项目访问权限，执行已拒绝。',
+                failure_stage='authorization',
+                worker_nonce=nonce,
+            )
+            return False
+        if (
+            not isinstance(current_snapshot, dict)
+            or not isinstance(current_snapshot.get('config'), dict)
+            or not isinstance(current_snapshot.get('cases'), list)
+        ):
+            _finish_suite(
+                execution_id,
+                claim_token,
+                status='FAILED',
+                message='执行快照不完整，无法安全启动套件。',
+                failure_stage='preflight',
+                worker_nonce=nonce,
+            )
+            return False
+        if not _suite_context_is_authorized(
+            current_execution, current_suite, current_actor, current_snapshot,
+        ):
+            _finish_suite(
+                execution_id,
+                claim_token,
+                status='FAILED',
+                message='执行记录、套件与冻结快照的项目来源不一致或权限已撤销，执行已拒绝。',
+                failure_stage='authorization',
+                worker_nonce=nonce,
+            )
+            return False
+        if current_snapshot != snapshot:
+            _finish_suite(
+                execution_id,
+                claim_token,
+                status='FAILED',
+                message='执行期间冻结快照发生变化，执行已拒绝。',
+                failure_stage='preflight',
+                worker_nonce=nonce,
+            )
+            return False
 
-        def check_worker_ownership():
-            heartbeat.raise_if_lost()
-            _cancel_check(execution_id, claim_token, nonce)
+        execution = current_execution
+        suite = current_suite
+        actor = current_actor
+        execution._ui_dispatch_claim = str(claim_token)
+        execution._ui_worker_nonce = str(nonce)
+        from .test_executor import TestExecutor
 
         executor = TestExecutor(
             test_suite=suite,
             engine=options['engine'],
             browser=options['browser'],
             headless=options['headless'],
-            executed_by=execution.executed_by,
+            executed_by=actor,
             execution=execution,
             cancel_check=check_worker_ownership,
             case_snapshots=snapshot['cases'],

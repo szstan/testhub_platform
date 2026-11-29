@@ -87,3 +87,26 @@ test('generic analytics paths redact authorization-code query parameters too', a
   assert.equal(events[0].target_path, '/callback')
   assert.equal(JSON.stringify(events[0]).includes(secret), false)
 })
+
+test('first-party module page views use stable module identifiers', async () => {
+  const { tracker, events } = await loadTracker()
+  const routes = [
+    ['/login', 'auth'],
+    ['/register', 'auth'],
+    ['/defects/dashboard', 'defects'],
+    ['/llm-judge/dashboard', 'llm_judge'],
+    ['/performance-testing/dashboard', 'performance_testing'],
+    ['/monitor/dashboard', 'monitor'],
+    ['/mcp/console', 'mcp'],
+    ['/docs-center', 'docs_center'],
+    ['/ai-generation/assistant', 'assistant'],
+    ['/quality-intelligence/runs/25', 'quality_intelligence'],
+    ['/unmapped-route', 'other'],
+  ]
+
+  for (const [path, module] of routes) {
+    await tracker.trackPageView({ path, fullPath: path, name: module })
+  }
+
+  assert.deepEqual(events.map(event => [event.page_path, event.module]), routes)
+})

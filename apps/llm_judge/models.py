@@ -224,6 +224,7 @@ class JudgeBatch(models.Model):
         ('completed', '已完成'),
         ('failed', '失败'),
         ('partial', '部分成功'),
+        ('cancelled', '已取消'),
     )
     ZONE_CHOICES = JudgeRecord.ZONE_CHOICES
 

@@ -611,6 +611,14 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
         调试模式让用户在正式加压前先确认脚本本身是通的。
         """
         scenario = self.get_object()
+        script_ref, err = resolve_script_ref(scenario, request.data.get('script_ref'))
+        if err:
+            return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
+        if (script_ref or {}).get('mode') == 'script':
+            return Response(
+                {'error': '上传脚本暂不支持单步调试，请使用执行前检查并核对所选 JMX。'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         steps = list(scenario.steps.filter(enabled=True).order_by('order'))
         if not steps:
             return Response({'error': '场景没有启用的步骤'},
@@ -972,19 +980,16 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
     @action(detail=False, methods=['get'])
     def compare(self, request):
         """多执行对比：?ids=1,2,3。返回汇总差异 + 各自时序曲线。"""
+        from .services.compare_report import build_snapshot, parse_comparison_ids
+
         raw_ids = (request.query_params.get('ids') or '').strip()
-        ids = list(dict.fromkeys(
-            int(value) for value in raw_ids.split(',') if value.strip().isdigit()))
-        if len(ids) < 2:
-            return Response({'error': '至少选择 2 次执行进行对比'},
-                            status=status.HTTP_400_BAD_REQUEST)
-        if len(ids) > 5:
-            return Response({'error': '一次最多对比 5 次执行'},
-                            status=status.HTTP_400_BAD_REQUEST)
+        if len(raw_ids) > 100:
+            raise ValidationError({'error': '一次最多对比 5 个有效执行 ID'})
+        ids = parse_comparison_ids(raw_ids.split(','))
 
         executions = list(scope_by_project(
             PerfExecution.objects.filter(id__in=ids), request.user, 'project'
-        ).select_related('scenario'))
+        ).select_related('scenario').defer('load_snapshot'))
         if len(executions) < len(ids):
             return Response({'error': '所选执行记录不存在或无权访问'},
                             status=status.HTTP_404_NOT_FOUND)
@@ -994,7 +999,6 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
         # 保持用户传入的顺序，第一条作为对比基准
         executions.sort(key=lambda e: ids.index(e.id))
 
-        from .services.compare_report import build_snapshot
         return Response(build_snapshot(executions))
 
     @action(detail=False, methods=['get'])
@@ -1752,20 +1756,14 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
 
     @extend_schema(operation_id='perf_comparison_reports_create')
     def create(self, request):
-        raw_ids = request.data.get('execution_ids') or []
-        ids = list(dict.fromkeys(int(i) for i in raw_ids
-                                 if str(i).lstrip('-').isdigit()))
-        if len(ids) < 2:
-            return Response({'error': '至少选择 2 次执行进行对比'},
-                            status=status.HTTP_400_BAD_REQUEST)
-        if len(ids) > 5:
-            return Response({'error': '一次最多对比 5 次执行'},
-                            status=status.HTTP_400_BAD_REQUEST)
+        from .services.compare_report import build_snapshot, parse_comparison_ids
+
+        ids = parse_comparison_ids(request.data.get('execution_ids') or [])
 
         project_id = request.data.get('project_id')
         executions = list(scope_by_project(
             PerfExecution.objects.filter(id__in=ids), request.user, 'project'
-        ).select_related('scenario'))
+        ).select_related('scenario').defer('load_snapshot'))
 
         if len(executions) < len(ids):
             return Response({'error': '所选执行记录不存在或无权访问'},
@@ -1788,7 +1786,6 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
                 return Response({'error': '基准执行必须在所选列表中'},
                                 status=status.HTTP_400_BAD_REQUEST)
 
-        from .services.compare_report import build_snapshot
         snapshot = build_snapshot(executions, reference_execution_id=reference_id)
 
         title = (request.data.get('title') or '').strip()

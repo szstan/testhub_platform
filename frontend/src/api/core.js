@@ -35,7 +35,7 @@ export function createUnifiedNotificationConfig(data) {
 export function updateUnifiedNotificationConfig(id, data) {
   return request({
     url: `/core/notification-configs/${id}/`,
-    method: 'put',
+    method: 'patch',
     data
   })
 }

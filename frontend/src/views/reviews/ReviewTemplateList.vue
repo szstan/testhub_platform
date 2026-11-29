@@ -127,7 +127,12 @@
           </el-col>
           <el-col :span="12">
             <el-form-item :label="$t('reviewTemplate.associatedProject')" prop="project">
-              <el-select v-model="templateForm.project" :placeholder="$t('reviewTemplate.selectProject')" @change="onProjectChange">
+              <el-select
+                v-model="templateForm.project"
+                multiple
+                :placeholder="$t('reviewTemplate.selectProject')"
+                @change="onProjectChange"
+              >
                 <el-option
                   v-for="project in projects"
                   :key="project.id"
@@ -212,6 +217,7 @@ const { t } = useI18n()
 const templates = ref([])
 const projects = ref([])
 const projectUsers = ref([])
+let reviewerRequestId = 0
 const loading = ref(false)
 const templateDialogVisible = ref(false)
 const templateFormRef = ref()
@@ -226,7 +232,7 @@ const filters = reactive({
 const templateForm = reactive({
   name: '',
   description: '',
-  project: '',
+  project: [],
   checklist: [''],
   default_reviewers: []
 })
@@ -262,14 +268,28 @@ const fetchProjects = async () => {
   }
 }
 
-const fetchProjectUsers = async () => {
-  try {
-    const response = await api.get('/auth/users/')
-    projectUsers.value = response.data.results || response.data || []
-  } catch (error) {
-    console.error('获取用户列表失败:', error)
-    ElMessage.error(t('reviewTemplate.fetchUsersFailed'))
+const fetchEligibleReviewers = async (projectIds) => {
+  const requestId = ++reviewerRequestId
+  const ids = [...new Set((projectIds || []).map(String).filter(Boolean))]
+  if (!ids.length) {
     projectUsers.value = []
+    return false
+  }
+
+  try {
+    const response = await api.get('/reviews/reviews/eligible-reviewers/', {
+      params: { projects: ids.join(',') }
+    })
+    if (requestId !== reviewerRequestId) return false
+    projectUsers.value = Array.isArray(response.data) ? response.data : response.data?.results || []
+    return true
+  } catch (error) {
+    if (requestId === reviewerRequestId) {
+      console.error('Fetch eligible reviewers failed:', error)
+      ElMessage.error(t('reviewTemplate.fetchUsersFailed'))
+      projectUsers.value = []
+    }
+    return false
   }
 }
 
@@ -279,25 +299,22 @@ const createTemplate = () => {
   templateDialogVisible.value = true
 }
 
-const editTemplate = (template) => {
+const editTemplate = async (template) => {
   isEdit.value = true
   editingTemplateId.value = template.id
-  
+
   templateForm.name = template.name
   templateForm.description = template.description
-  // 处理project字段：如果是数组，取第一个ID；如果是单个对象，取其ID
-  if (Array.isArray(template.project) && template.project.length > 0) {
-    templateForm.project = template.project[0].id
-  } else if (template.project && template.project.id) {
-    templateForm.project = template.project.id
-  } else {
-    templateForm.project = ''
-  }
-  templateForm.checklist = template.checklist.length ? [...template.checklist] : ['']
-  templateForm.default_reviewers = template.default_reviewers.map(u => u.id)
-  
-  // 用户列表已经在页面加载时获取，不需要重新获取
+  templateForm.project = (Array.isArray(template.project) ? template.project : template.project ? [template.project] : [])
+    .map(project => project.id)
+  templateForm.checklist = template.checklist?.length ? [...template.checklist] : ['']
+  templateForm.default_reviewers = (template.default_reviewers || []).map(user => user.id)
+
   templateDialogVisible.value = true
+  await fetchEligibleReviewers(templateForm.project)
+  const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
+  templateForm.default_reviewers = templateForm.default_reviewers
+    .filter(id => eligibleIds.has(String(id)))
 }
 
 const useTemplate = (template) => {
@@ -318,8 +335,7 @@ const saveTemplate = async () => {
     const data = {
       ...templateForm,
       checklist: templateForm.checklist.filter(item => item.trim()),
-      // 将project转换为数组格式，因为后端期望的是列表
-      project: templateForm.project ? [templateForm.project] : []
+      project: templateForm.project.map(Number)
     }
 
     if (isEdit.value) {
@@ -354,7 +370,7 @@ const deleteTemplate = async (id) => {
 const resetTemplateForm = () => {
   templateForm.name = ''
   templateForm.description = ''
-  templateForm.project = ''
+  templateForm.project = []
   templateForm.checklist = ['']
   templateForm.default_reviewers = []
   editingTemplateId.value = null
@@ -370,11 +386,11 @@ const removeChecklistItem = (index) => {
   }
 }
 
-const onProjectChange = (projectId) => {
-  if (projectId) {
-    // 清空默认评审人选择
-    templateForm.default_reviewers = []
-  }
+const onProjectChange = async (projectIds) => {
+  await fetchEligibleReviewers(projectIds)
+  const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
+  templateForm.default_reviewers = templateForm.default_reviewers
+    .filter(id => eligibleIds.has(String(id)))
 }
 
 const formatDate = (dateString) => {
@@ -385,7 +401,6 @@ const formatDate = (dateString) => {
 onMounted(() => {
   fetchTemplates()
   fetchProjects()
-  fetchProjectUsers() // 页面加载时就获取所有用户
 })
 </script>
 

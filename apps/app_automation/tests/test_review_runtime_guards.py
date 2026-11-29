@@ -45,7 +45,7 @@ def test_project_creation_binds_owner_and_admin_can_manage_unrelated_project():
 
 
 @pytest.mark.django_db
-def test_dashboard_counts_current_and_legacy_results_without_changing_denominator():
+def test_dashboard_counts_current_and_legacy_results_with_evaluated_denominator():
     user = User.objects.create_user(username='app-dashboard-count-owner')
     outsider = User.objects.create_user(username='app-dashboard-count-outsider')
     for status, result in [
@@ -60,7 +60,11 @@ def test_dashboard_counts_current_and_legacy_results_without_changing_denominato
     response = client.get('/api/app-automation/dashboard/statistics/')
     assert response.status_code == 200, response.data
     assert response.data['data']['executions'] == {
-        'total': 9, 'success': 2, 'failed': 3, 'pass_rate': 22.22,
+        'total': 9,
+        'success': 2,
+        'failed': 3,
+        'evaluated_count': 5,
+        'pass_rate': 40.0,
     }
 
 

@@ -193,6 +193,13 @@
                 {{ $t('apiTesting.interface.send') }}
               </el-button>
             </div>
+            <el-alert
+              v-if="selectedRequest.request_type === 'WEBSOCKET' && hasWebSocketCustomHeaders"
+              :title="$t('apiTesting.interface.webSocketHeadersUnsupported')"
+              type="warning"
+              :closable="false"
+              show-icon
+            />
 
             <div class="request-meta">
               <el-input
@@ -982,7 +989,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, markRaw, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Folder, Document, MagicStick, Search, Close, CopyDocument, Delete } from '@element-plus/icons-vue'
 import api from '@/utils/api'
@@ -991,6 +998,7 @@ import { escapeHtml } from '@/utils/safe-html'
 import KeyValueEditor from './components/KeyValueEditor.vue'
 import DataFactorySelector from '@/components/DataFactorySelector.vue'
 import { RequestModelParser } from '@/utils/requestModel'
+import { buildWebSocketUrl, hasConfiguredWebSocketHeaders, prepareWebSocketMessage } from '@/utils/api-testing-websocket.mjs'
 import { getVariableFunctions } from '@/api/data-factory'
 import { CodeGenerator } from '@/utils/codeGenerator'
 import { debounce } from 'lodash-es'
@@ -1063,6 +1071,36 @@ const websocketMessages = ref([]) // WebSocket消息历史记录
 const websocketMessageType = ref('text')
 const websocketMessageContent = ref('')
 const websocketBinaryFile = ref(null)
+const hasWebSocketCustomHeaders = computed(() => hasConfiguredWebSocketHeaders(selectedRequest.value?.headers))
+
+const disconnectWebSocket = () => {
+  const connection = websocketConnection.value
+  websocketConnection.value = null
+  websocketConnectionStatus.value = 'disconnected'
+  if (connection) {
+    connection.onopen = null
+    connection.onmessage = null
+    connection.onclose = null
+    connection.onerror = null
+    connection.close()
+  }
+}
+
+watch([
+  selectedProject,
+  selectedEnvironment,
+  () => selectedRequest.value?.id ?? selectedRequest.value,
+  () => selectedRequest.value?.url,
+  () => selectedRequest.value?.request_type,
+  () => JSON.stringify([
+    selectedRequest.value?.params,
+    selectedRequest.value?.headers,
+    environments.value.find(item => Number(item.id) === Number(selectedEnvironment.value))?.variables,
+  ]),
+], () => {
+  disconnectWebSocket()
+  websocketMessages.value = []
+}, { flush: 'sync' })
 
 // JSONPath提取相关
 const showJsonPathExtractor = ref(false)
@@ -2309,6 +2347,9 @@ const parseAndImportCurl = async () => {
         bodyType.value = 'x-www-form-urlencoded'
         formUrlEncoded.value = requestModel.body.urlencoded || []
       }
+    } else {
+      resetBodyState()
+      selectedRequest.value.body = { type: 'none', data: null }
     }
 
     showCurlImportDialog.value = false
@@ -2451,65 +2492,75 @@ const toggleWebSocketConnection = async () => {
     return
   }
 
+  if (websocketConnectionStatus.value === 'connecting') return
+
   if (websocketConnectionStatus.value === 'connected') {
-    // 关闭连接
     if (websocketConnection.value) {
       websocketConnection.value.close()
       websocketConnection.value = null
     }
     websocketConnectionStatus.value = 'disconnected'
     ElMessage.success('WebSocket连接已关闭')
-  } else {
-    // 建立连接
-    try {
-      websocketConnectionStatus.value = 'connecting'
-      const wsUrl = selectedRequest.value.url.replace('http://', 'ws://').replace('https://', 'wss://')
+    return
+  }
 
-      websocketConnection.value = new WebSocket(wsUrl)
+  if (hasWebSocketCustomHeaders.value) {
+    ElMessage.warning(t('apiTesting.interface.webSocketHeadersUnsupported'))
+    return
+  }
 
-      websocketConnection.value.onopen = () => {
-        websocketConnectionStatus.value = 'connected'
-        ElMessage.success('WebSocket连接成功')
-        websocketMessages.value.push({
-          type: 'connected',
-          content: 'WebSocket连接成功',
-          timestamp: new Date().toLocaleString()
-        })
-      }
+  try {
+    const environment = environments.value.find(item => Number(item.id) === Number(selectedEnvironment.value))
+    const wsUrl = buildWebSocketUrl(selectedRequest.value.url, selectedRequest.value.params, environment?.variables || {})
+    const connection = markRaw(new WebSocket(wsUrl))
+    websocketConnection.value = connection
+    websocketConnectionStatus.value = 'connecting'
 
-      websocketConnection.value.onmessage = (event) => {
-        websocketMessages.value.push({
-          type: 'received',
-          content: event.data,
-          timestamp: new Date().toLocaleString()
-        })
-      }
-
-      websocketConnection.value.onclose = () => {
-        websocketConnectionStatus.value = 'disconnected'
-        websocketConnection.value = null
-        websocketMessages.value.push({
-          type: 'info',
-          content: 'WebSocket连接已关闭',
-          timestamp: new Date().toLocaleString()
-        })
-      }
-
-      websocketConnection.value.onerror = (error) => {
-        websocketConnectionStatus.value = 'disconnected'
-        websocketConnection.value = null
-        ElMessage.error('WebSocket连接失败')
-        websocketMessages.value.push({
-          type: 'error',
-          content: `WebSocket连接失败: ${error.message}`,
-          timestamp: new Date().toLocaleString()
-        })
-      }
-    } catch (error) {
-      websocketConnectionStatus.value = 'disconnected'
-      ElMessage.error('WebSocket连接失败')
-      console.error('WebSocket连接失败:', error)
+    connection.onopen = () => {
+      if (websocketConnection.value !== connection) return
+      websocketConnectionStatus.value = 'connected'
+      ElMessage.success('WebSocket连接成功')
+      websocketMessages.value.push({
+        type: 'connected',
+        content: 'WebSocket连接成功',
+        timestamp: new Date().toLocaleString()
+      })
     }
+
+    connection.onmessage = (event) => {
+      if (websocketConnection.value !== connection) return
+      websocketMessages.value.push({
+        type: 'received',
+        content: event.data,
+        timestamp: new Date().toLocaleString()
+      })
+    }
+
+    connection.onclose = () => {
+      if (websocketConnection.value !== connection) return
+      websocketConnectionStatus.value = 'disconnected'
+      websocketConnection.value = null
+      websocketMessages.value.push({
+        type: 'info',
+        content: 'WebSocket连接已关闭',
+        timestamp: new Date().toLocaleString()
+      })
+    }
+
+    connection.onerror = () => {
+      if (websocketConnection.value !== connection) return
+      websocketConnectionStatus.value = 'disconnected'
+      websocketConnection.value = null
+      ElMessage.error('WebSocket连接失败')
+      websocketMessages.value.push({
+        type: 'error',
+        content: 'WebSocket连接失败',
+        timestamp: new Date().toLocaleString()
+      })
+    }
+  } catch {
+    websocketConnectionStatus.value = 'disconnected'
+    ElMessage.error(t('apiTesting.interface.webSocketUrlInvalid'))
   }
 }
 
@@ -2519,31 +2570,27 @@ const sendWebSocketMessage = () => {
     return
   }
 
-  if (websocketMessageType.value === 'binary' && !websocketBinaryFile.value) {
-    ElMessage.warning('请选择要发送的二进制文件')
-    return
-  }
-
   try {
-    let message = websocketMessageContent.value
-    if (websocketMessageType.value === 'json') {
-
-      message = JSON.parse(message)
-    }
-
-    websocketConnection.value.send(message)
+    const message = prepareWebSocketMessage(
+      websocketMessageType.value,
+      websocketMessageContent.value,
+      websocketBinaryFile.value
+    )
+    websocketConnection.value.send(message.payload)
     websocketMessages.value.push({
       type: 'sent',
-      content: websocketMessageContent.value,
+      content: message.display,
       timestamp: new Date().toLocaleString()
     })
 
-    if (websocketMessageType.value !== 'binary') {
-      websocketMessageContent.value = ''
-    }
+    if (websocketMessageType.value !== 'binary') websocketMessageContent.value = ''
   } catch (error) {
-    ElMessage.error('发送消息失败')
-    console.error('发送消息失败:', error)
+    const messageKey = error.message === 'invalid-websocket-json'
+      ? 'apiTesting.interface.invalidWebSocketJson'
+      : error.message === 'missing-websocket-file'
+        ? 'apiTesting.interface.selectWebSocketFile'
+        : 'apiTesting.interface.webSocketSendFailed'
+    ElMessage.error(t(messageKey))
   }
 }
 
@@ -2884,15 +2931,7 @@ onBeforeUnmount(() => {
   // 移除全局点击事件监听器
   document.removeEventListener('click', handleGlobalClick)
   document.removeEventListener('contextmenu', handleGlobalClick)
-  if (websocketConnection.value) {
-    websocketConnection.value.onopen = null
-    websocketConnection.value.onmessage = null
-    websocketConnection.value.onclose = null
-    websocketConnection.value.onerror = null
-    websocketConnection.value.close()
-    websocketConnection.value = null
-  }
-  websocketConnectionStatus.value = 'disconnected'
+  disconnectWebSocket()
 })
 
 // 处理全局点击事件，隐藏右键菜单

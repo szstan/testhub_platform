@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from apps.projects.models import Project
+from apps.projects.access import user_can_write_project
 from apps.users.serializers import UserDirectorySerializer
 from apps.testcases.models import TestCase
 
@@ -8,9 +9,15 @@ from .models import TestSuite, TestSuiteCase
 
 
 class ProjectSummarySerializer(serializers.ModelSerializer):
+    can_write = serializers.SerializerMethodField()
+
     class Meta:
         model = Project
-        fields = ('id', 'name')
+        fields = ('id', 'name', 'can_write')
+
+    def get_can_write(self, obj):
+        request = self.context.get('request')
+        return bool(request and user_can_write_project(request.user, obj))
 
 
 class TestCaseSummarySerializer(serializers.ModelSerializer):

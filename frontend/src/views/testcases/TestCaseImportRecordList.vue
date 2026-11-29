@@ -135,6 +135,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import api from '@/utils/api'
+import { getBlobApiErrorMessage } from '@/utils/blob-error-message.mjs'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -245,7 +246,7 @@ const downloadFailureReport = async (record) => {
     })
     downloadBlob(response.data, `${record.import_no}_failed_rows.xlsx`)
   } catch (error) {
-    ElMessage.error(t('testcase.downloadFailureReportFailed'))
+    ElMessage.error(await getBlobApiErrorMessage(error, t('testcase.downloadFailureReportFailed')))
   }
 }
 

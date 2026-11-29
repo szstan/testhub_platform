@@ -9,6 +9,14 @@
       </div>
     </div>
 
+    <el-alert
+      class="script-capability"
+      type="info"
+      :closable="false"
+      show-icon
+      :title="$t('uiAutomation.scriptEditor.authoringOnly')"
+    />
+
     <div class="main-content">
       <!-- 左侧:���素库(页面树形式) -->
       <div class="left-panel">
@@ -78,6 +86,10 @@
               <el-icon><Delete /></el-icon>
               {{ $t('uiAutomation.scriptEditor.clear') }}
             </el-button>
+            <el-button size="small" @click="exportScript">
+              <el-icon><Download /></el-icon>
+              {{ $t('uiAutomation.scriptEditor.exportScript') }}
+            </el-button>
             <el-button size="small" type="primary" @click="saveScript" :loading="saving">
               <el-icon><Check /></el-icon>
               {{ $t('uiAutomation.scriptEditor.saveScript') }}
@@ -108,7 +120,7 @@
       <div class="right-panel">
         <el-tabs v-model="rightActiveTab" type="border-card">
           <!-- 执行日志 -->
-          <el-tab-pane :label="$t('uiAutomation.scriptEditor.executionLogs')" name="logs">
+          <el-tab-pane :label="$t('uiAutomation.scriptEditor.authoringActivity')" name="logs">
             <div class="panel-content">
               <div class="log-controls">
                 <el-button size="small" @click="clearLogs">
@@ -176,7 +188,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  Search, Plus, View, Document, Check, Delete, Operation, Folder
+  Search, Plus, View, Document, Check, Delete, Operation, Folder, Download
 } from '@element-plus/icons-vue'
 
 import {
@@ -186,6 +198,7 @@ import {
   getElementGroupTree,
   validateElementLocator
 } from '@/api/ui_automation'
+import { downloadScriptFile } from '@/utils/script-download.mjs'
 
 // i18n
 const { t } = useI18n()
@@ -500,6 +513,14 @@ const formatCode = () => {
 const clearCode = () => {
   scriptContent.value = ''
   addLog('info', t('uiAutomation.scriptEditor.messages.codeCleared'))
+}
+
+const exportScript = () => {
+  downloadScriptFile({
+    name: 'ui-automation-script',
+    language: scriptLanguage.value,
+    content: scriptContent.value,
+  })
 }
 
 const clearLogs = () => {

@@ -4,7 +4,9 @@
 """
 import io
 import random
+import secrets
 import string
+from django.conf import settings
 import uuid
 import base64
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -16,7 +18,7 @@ def generate_captcha_code(length=4):
     chars = string.ascii_uppercase + string.digits
     # 剔除容易混淆的字符
     chars = chars.replace('O', '').replace('0', '').replace('I', '').replace('1', '').replace('L', '')
-    return ''.join(random.choices(chars, k=length))
+    return ''.join(secrets.choice(chars) for _ in range(length))
 
 
 def create_captcha_image(code):
@@ -79,15 +81,44 @@ def create_captcha(ttl=300):
     return {'token': token, 'image': image}
 
 
+_VALIDATE_CAPTCHA_LUA = """
+local stored = redis.call('GET', KEYS[1])
+if not stored then return 0 end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl <= 0 then
+    redis.call('DEL', KEYS[1], KEYS[2])
+    return 0
+end
+local attempts = redis.call('INCR', KEYS[2])
+if attempts == 1 then redis.call('PEXPIRE', KEYS[2], ttl) end
+local limit = tonumber(ARGV[2])
+if attempts > limit then
+    redis.call('DEL', KEYS[1], KEYS[2])
+    return 0
+end
+if string.upper(stored) == ARGV[1] then
+    redis.call('DEL', KEYS[1], KEYS[2])
+    return 1
+end
+if attempts >= limit then redis.call('DEL', KEYS[1], KEYS[2]) end
+return 0
+"""
+
+
 def validate_captcha(token, code):
-    """校验图形验证码，校验成功后删除"""
-    redis_client = get_redis()
-    key = f"captcha:{token}"
-    stored_code = redis_client.get(key)
-    if stored_code is None:
+    """Atomically bound guesses and consume a successful token exactly once."""
+    if (
+        not isinstance(token, str) or not token or len(token) > 128
+        or not isinstance(code, str) or not code or len(code) > 16
+    ):
         return False
-    stored_code = stored_code.decode('utf-8') if isinstance(stored_code, bytes) else stored_code
-    if stored_code.upper() == code.upper():
-        redis_client.delete(key)
-        return True
-    return False
+    try:
+        limit = min(max(int(getattr(settings, 'CAPTCHA_MAX_ATTEMPTS', 5)), 1), 10)
+    except (TypeError, ValueError):
+        limit = 5
+    redis_client = get_redis()
+    key = f'captcha:{token}'
+    result = redis_client.eval(
+        _VALIDATE_CAPTCHA_LUA, 2, key, f'captcha-attempts:{token}', code.upper(), limit,
+    )
+    return result == 1

@@ -36,9 +36,11 @@
             <span v-if="!opt.available" class="engine-na">{{ t('performanceTesting.engine.unavailable') }}</span>
           </el-option>
         </el-select>
-        <el-button :icon="Tools" :loading="debugging" @click="handleDebug">
-          {{ t('performanceTesting.scenario.debug') }}
-        </el-button>
+        <el-tooltip :disabled="!isScriptMode" :content="t('performanceTesting.scenario.scriptDebugUnsupported')">
+          <span><el-button :icon="Tools" :loading="debugging" :disabled="isScriptMode" @click="handleDebug">
+            {{ t('performanceTesting.scenario.debug') }}
+          </el-button></span>
+        </el-tooltip>
         <el-button type="primary" :icon="Check" :loading="saving" @click="handleSave()">
           {{ t('performanceTesting.common.save') }}
         </el-button>
@@ -1213,6 +1215,10 @@ async function handleSave(silent = false) {
 }
 
 async function handleDebug() {
+  if (isScriptMode.value) {
+    ElMessage.warning(t('performanceTesting.scenario.scriptDebugUnsupported'))
+    return
+  }
   if (dirty.value || isNew.value) {
     const ok = await handleSave(true)
     if (!ok) return
@@ -1221,7 +1227,7 @@ async function handleDebug() {
   debugging.value = true
   debugResult.value = null
   try {
-    const { data } = await debugPerfScenario(scenarioId.value, {})
+    const { data } = await debugPerfScenario(scenarioId.value, { script_ref: buildScriptRef() })
     debugResult.value = data
   } catch (e) {
     ElMessage.error(apiError(e, t('performanceTesting.scenario.debug')))

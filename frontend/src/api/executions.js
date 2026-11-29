@@ -1,17 +1,21 @@
 import api from '@/utils/api'
 
 export const listExecutionSourceBindings = (params = {}) => api.get('/executions/source-bindings/', { params })
+export const listExecutionSourceCatalog = (params = {}) => api.get('/executions/source-bindings/catalog/', { params })
+export const getExecutionSourceCatalogItem = ({ source_type, source_project_id, source_id }) => api.get('/executions/source-bindings/catalog/', {
+  params: { source_type, source_project_id, source_id },
+})
 export const createExecutionSourceBinding = (data) => api.post('/executions/source-bindings/', data)
 export const updateExecutionSourceBinding = (id, data) => api.patch(`/executions/source-bindings/${id}/`, data)
 export const disableExecutionSourceBinding = (id) => api.post(`/executions/source-bindings/${id}/disable/`)
 export const getExecutionMetrics = (params = {}) => api.get('/executions/metrics/', { params })
 export const getExecutionEvidenceExplorer = (params = {}) => api.get('/executions/evidence-explorer/', { params })
 export const listExecutionJobs = (params = {}) => api.get('/executions/jobs/', { params })
-export const createExecutionJob = (data) => api.post('/executions/jobs/', data)
+export const createExecutionJob = (data, config = {}) => api.post('/executions/jobs/', data, config)
 export const importExecutionResults = (formData) => api.post('/executions/import-results/', formData, { headers: { 'Content-Type': 'multipart/form-data' } })
 export const compareExecutionJobs = (jobId, baselineJobId) => api.post(`/executions/jobs/${jobId}/compare/`, { baseline_job_id: baselineJobId })
 export const evaluateExecutionReleaseGate = (jobId, data = {}) => api.post(`/executions/jobs/${jobId}/release-gate/`, data)
-export const getExecutionJobTimeline = (id) => api.get(`/executions/jobs/${id}/timeline/`)
+export const getExecutionJobTimeline = (id, config = {}) => api.get(`/executions/jobs/${id}/timeline/`, config)
 export const cancelExecutionJob = (id, reason = '') => api.post(`/executions/jobs/${id}/cancel/`, { reason })
 export const retryExecutionJob = (id, reason = '') => api.post(`/executions/jobs/${id}/retry/`, { reason })
 export const listExecutionRetryPolicies = (params = {}) => api.get('/executions/retry-policies/', { params })
@@ -23,7 +27,7 @@ export const listExecutionAISuggestions = (params = {}) => api.get('/executions/
 export const approveExecutionAISuggestion = (id, note = '') => api.post(`/executions/ai-suggestions/${id}/approve/`, { note })
 export const rejectExecutionAISuggestion = (id, note = '') => api.post(`/executions/ai-suggestions/${id}/reject/`, { note })
 export const listExecutionAISuggestionAudits = (params = {}) => api.get('/executions/ai-suggestion-audits/', { params })
-export const dispatchExecutionJob = (id, worker = '') => api.post(`/executions/jobs/${id}/dispatch/`, { worker })
+export const dispatchExecutionJob = (id, worker = '', config = {}) => api.post(`/executions/jobs/${id}/dispatch/`, { worker }, config)
 export const listExecutionBuilds = (params = {}) => api.get('/executions/builds/', { params })
 export const getExecutionCoverage = (project, version = '') => api.get('/executions/builds/coverage/', { params: { project, version: version || undefined } })
 export const listExecutionProfiles = (params = {}) => api.get('/executions/profiles/', { params })

@@ -104,7 +104,7 @@ function statusType(status) {
 }
 function statusLabel(status) {
   const key = `executionStatus.${String(status || 'PENDING').toLowerCase()}`
-  const fallback = ({ PENDING: '等待中', RUNNING: '执行中', COMPLETED: '已完成', FAILED: '失败' })[status] || String(status || '等待中')
+  const fallback = ({ PENDING: '等待中', RUNNING: '执行中', COMPLETED: '已完成', FAILED: '失败', CANCELLED: '已取消' })[status] || String(status || '等待中')
   return tx(key, fallback)
 }
 function formatDuration(value) {

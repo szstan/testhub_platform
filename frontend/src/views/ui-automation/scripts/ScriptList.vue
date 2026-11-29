@@ -13,6 +13,14 @@
       </div>
     </div>
 
+    <el-alert
+      class="script-capability"
+      type="info"
+      :closable="false"
+      show-icon
+      :title="$t('uiAutomation.script.capabilityNotice')"
+    />
+
     <div class="main-content">
       <el-table :data="scripts" stripe style="width: 100%">
         <el-table-column type="index" :label="$t('uiAutomation.script.index')" width="60" />
@@ -41,11 +49,15 @@
             {{ formatTime(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column :label="$t('uiAutomation.script.operationColumn')" width="280" fixed="right">
+        <el-table-column :label="$t('uiAutomation.script.operationColumn')" width="340" fixed="right">
           <template #default="{ row }">
             <el-button size="small" text @click="viewScript(row)">
               <el-icon><View /></el-icon>
               {{ $t('uiAutomation.script.viewDetail') }}
+            </el-button>
+            <el-button size="small" text @click="exportScript(row)">
+              <el-icon><Download /></el-icon>
+              {{ $t('uiAutomation.script.export') }}
             </el-button>
             <el-button size="small" text @click="editScript(row)">
               <el-icon><Edit /></el-icon>
@@ -96,6 +108,10 @@
       </div>
       <template #footer>
         <el-button @click="showDetailDialog = false">{{ $t('uiAutomation.script.close') }}</el-button>
+        <el-button @click="exportScript(currentScript)">
+          <el-icon><Download /></el-icon>
+          {{ $t('uiAutomation.script.export') }}
+        </el-button>
         <el-button type="primary" @click="editScript(currentScript)">{{ $t('uiAutomation.script.editScript') }}</el-button>
       </template>
     </el-dialog>
@@ -146,7 +162,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, View, Edit, Delete, EditPen } from '@element-plus/icons-vue'
+import { Plus, View, Edit, Delete, EditPen, Download } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
@@ -156,6 +172,7 @@ import {
   updateTestScript,
   deleteTestScript
 } from '@/api/ui_automation'
+import { downloadScriptFile } from '@/utils/script-download.mjs'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -250,6 +267,10 @@ const goToScriptEditor = () => {
 const viewScript = (script) => {
   currentScript.value = script
   showDetailDialog.value = true
+}
+
+const exportScript = script => {
+  if (script) downloadScriptFile(script)
 }
 
 // 编辑脚本

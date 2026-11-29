@@ -84,13 +84,22 @@ function sanitizeSimpleObject(source) {
 
 function resolveModule(path = '') {
   if (!path) return 'unknown'
+  if (path === '/login' || path === '/register') return 'auth'
   if (path === '/home') return 'home'
+  if (path === '/ai-generation/assistant') return 'assistant'
   if (path.startsWith('/ai-generation')) return 'ai_generation'
   if (path.startsWith('/api-testing')) return 'api_testing'
   if (path.startsWith('/ui-automation')) return 'ui_automation'
   if (path.startsWith('/app-automation')) return 'app_automation'
   if (path.startsWith('/ai-intelligent-mode')) return 'ai_intelligent_mode'
+  if (path.startsWith('/defects')) return 'defects'
+  if (path.startsWith('/llm-judge')) return 'llm_judge'
+  if (path.startsWith('/performance-testing')) return 'performance_testing'
+  if (path.startsWith('/monitor')) return 'monitor'
+  if (path.startsWith('/mcp')) return 'mcp'
+  if (path.startsWith('/docs-center')) return 'docs_center'
   if (path.startsWith('/data-factory')) return 'data_factory'
+  if (path.startsWith('/quality-intelligence')) return 'quality_intelligence'
   if (path.startsWith('/configuration')) return 'configuration'
   return 'other'
 }

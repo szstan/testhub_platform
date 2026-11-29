@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from django.db import close_old_connections
+from django.db import close_old_connections, connection
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -294,7 +294,7 @@ def test_duplicate_delivery_with_same_task_id_claims_one_worker_attempt():
     assert JudgeRecord.objects.filter(batch=batch).count() == 1
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_batch_create_does_not_reopen_completed_batch_after_eager_dispatch():
     user = User.objects.create_user(username='eager-batch-owner')
     Rubric.objects.create(name='Eager dispatch rubric', is_default=True)
@@ -316,6 +316,7 @@ def test_batch_create_does_not_reopen_completed_batch_after_eager_dispatch():
             return _summary()
 
     def eager_dispatch(args, **kwargs):
+        assert not connection.in_atomic_block
         eager_result.update(_run_batch(args[0], kwargs['task_id']))
         return SimpleNamespace(id=kwargs['task_id'])
 
@@ -337,7 +338,7 @@ def test_batch_create_does_not_reopen_completed_batch_after_eager_dispatch():
     assert 'worker_attempt_token' not in response.data
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_batch_resume_does_not_reopen_completed_batch_after_eager_dispatch():
     user = User.objects.create_user(username='eager-resume-owner')
     rubric = Rubric.objects.create(name='Eager resume rubric', is_default=True)
@@ -385,7 +386,7 @@ def test_batch_resume_does_not_reopen_completed_batch_after_eager_dispatch():
     assert response.data['status'] == 'completed'
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_old_fallback_exception_cannot_overwrite_new_worker_attempt(monkeypatch):
     user = User.objects.create_user(username='fallback-fence-owner')
     Rubric.objects.create(name='Fallback fence rubric', is_default=True)
@@ -403,13 +404,14 @@ def test_old_fallback_exception_cannot_overwrite_new_worker_attempt(monkeypatch)
             self.target = target
 
         def start(self):
+            assert not connection.in_atomic_block
             deferred_threads.append(self)
 
     monkeypatch.setattr('apps.llm_judge.tasks.score_batch_task', fake_task)
     monkeypatch.setattr('threading.Thread', DeferredThread)
     monkeypatch.setattr('django.db.close_old_connections', lambda: None)
 
-    with patch('kombu.Connection', side_effect=RuntimeError('broker unavailable')):
+    with patch('apps.llm_judge.views._judge_batch_broker_reachable', return_value=False):
         response = client.post('/api/llm-judge/batches/', {
             'cases': [{'question': 'fallback question', 'answer': 'answer'}],
         }, format='json')

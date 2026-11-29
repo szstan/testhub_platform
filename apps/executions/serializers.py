@@ -40,6 +40,7 @@ from .models import (
 )
 from apps.projects.models import Project
 from apps.projects.access import user_can_write_project
+from apps.defects.models import Defect
 from apps.testcases.models import TestCase
 from apps.users.serializers import UserSimpleSerializer
 from apps.versions.models import Version
@@ -85,17 +86,18 @@ class ExecutionSourceBindingSerializer(serializers.ModelSerializer):
     source_reference = serializers.SerializerMethodField()
     route_configured = serializers.SerializerMethodField()
     executor_status = serializers.SerializerMethodField()
+    can_write = serializers.SerializerMethodField()
 
     class Meta:
         model = ExecutionSourceBinding
         fields = (
             'id', 'project', 'source_type', 'source_id', 'source_project_id',
             'metadata', 'enabled', 'created_by', 'created_at', 'updated_at',
-            'source_reference', 'route_configured', 'executor_status',
+            'source_reference', 'route_configured', 'executor_status', 'can_write',
         )
         read_only_fields = (
             'id', 'created_by', 'created_at', 'updated_at',
-            'source_reference', 'route_configured', 'executor_status',
+            'source_reference', 'route_configured', 'executor_status', 'can_write',
         )
 
     def validate(self, attrs):
@@ -108,7 +110,7 @@ class ExecutionSourceBindingSerializer(serializers.ModelSerializer):
             attrs.get('source_project_id', getattr(self.instance, 'source_project_id', '')) or ''
         ).strip()
         metadata = attrs.get('metadata', getattr(self.instance, 'metadata', {}) or {})
-        if project is None or not is_active_actor(user) or not accessible_execution_projects(user).filter(pk=project.pk).exists():
+        if project is None or not is_active_actor(user) or not user_can_write_project(user, project):
             raise PermissionDenied('没有权限管理该项目的执行 source binding')
         if not source_project_id:
             raise serializers.ValidationError({'source_project_id': 'source_project_id 不能为空'})
@@ -152,6 +154,13 @@ class ExecutionSourceBindingSerializer(serializers.ModelSerializer):
         attrs['source_id'] = reference.canonical
         attrs['source_project_id'] = source_project_id
         return attrs
+
+    def get_can_write(self, obj):
+        request = self.context.get('request')
+        writable_ids = self.context.get('writable_project_ids')
+        if writable_ids is not None:
+            return obj.project_id in writable_ids
+        return bool(request and user_can_write_project(request.user, obj.project))
 
     def get_source_reference(self, obj):
         try:
@@ -495,6 +504,7 @@ class ExecutionJobSerializer(serializers.ModelSerializer):
     execution_supported = serializers.SerializerMethodField()
     source_binding_status = serializers.SerializerMethodField(required=False)
     attempts_count = serializers.SerializerMethodField()
+    can_write = serializers.SerializerMethodField()
 
     class Meta:
         model = ExecutionJob
@@ -506,14 +516,14 @@ class ExecutionJobSerializer(serializers.ModelSerializer):
             'error_type', 'error_message', 'idempotency_key',
             'queued_at', 'started_at', 'finished_at', 'cancelled_at',
             'created_at', 'updated_at', 'executor_status',
-            'execution_supported', 'source_binding_status', 'attempts_count',
+            'execution_supported', 'source_binding_status', 'attempts_count', 'can_write',
         )
         read_only_fields = (
             'id', 'dataset_snapshot', 'variants', 'status', 'cancel_reason', 'attempt', 'worker', 'requested_by',
             'result', 'final_result', 'final_attempt', 'final_status', 'quality_gate_result', 'retry_policy_snapshot', 'finalized_at',
             'error_type', 'error_message', 'queued_at', 'started_at',
             'finished_at', 'cancelled_at', 'created_at', 'updated_at',
-            'executor_status', 'execution_supported', 'source_binding_status', 'attempts_count',
+            'executor_status', 'execution_supported', 'source_binding_status', 'attempts_count', 'can_write',
         )
         extra_kwargs = {
             'idempotency_key': {'required': False, 'allow_blank': False},
@@ -572,13 +582,19 @@ class ExecutionJobSerializer(serializers.ModelSerializer):
             return obj._attempts_count
         return obj.attempts.count()
 
+    def get_can_write(self, obj):
+        request = self.context.get('request')
+        writable_ids = self.context.get('writable_project_ids')
+        if writable_ids is not None:
+            return obj.project_id in writable_ids
+        return bool(request and user_can_write_project(request.user, obj.project))
+
     def validate(self, attrs):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
-        project = attrs.get('project')
-        if project is not None and user is not None:
-            if not accessible_execution_projects(user).filter(pk=project.pk).exists():
-                raise PermissionDenied('没有权限访问该项目')
+        project = attrs.get('project', getattr(self.instance, 'project', None))
+        if project is not None and not user_can_write_project(user, project):
+            raise PermissionDenied('没有权限访问该项目')
 
         dataset = attrs.get('dataset')
         if dataset is not None:
@@ -732,7 +748,7 @@ class TestRunCaseSimpleSerializer(serializers.ModelSerializer):
     testcase = serializers.StringRelatedField()
     class Meta:
         model = TestRunCase
-        fields = ('id', 'testcase', 'status')
+        fields = ('id', 'testcase', 'status', 'actual_result', 'comments', 'defects', 'elapsed_time')
 
 class TestRunCaseDetailSerializer(serializers.ModelSerializer):
     testcase = serializers.StringRelatedField()
@@ -748,11 +764,17 @@ class TestRunCaseDetailSerializer(serializers.ModelSerializer):
 class TestRunSerializer(serializers.ModelSerializer):
     run_cases = TestRunCaseSimpleSerializer(many=True, read_only=True)
     progress = serializers.SerializerMethodField()
+    project_id = serializers.IntegerField(read_only=True)
+    can_write = serializers.SerializerMethodField()
 
     class Meta:
         model = TestRun
-        fields = ('id', 'name', 'status', 'assignee', 'progress', 'run_cases')
-    
+        fields = ('id', 'name', 'project_id', 'can_write', 'status', 'assignee', 'progress', 'run_cases')
+
+    def get_can_write(self, obj):
+        request = self.context.get('request')
+        return bool(request and user_can_write_project(request.user, obj.project))
+
     def get_progress(self, obj):
         return obj.progress_stats
 
@@ -806,4 +828,28 @@ class TestRunCaseSerializer(serializers.ModelSerializer):
         _ensure_project_access(user, getattr(test_run, 'project', None), '没有权限管理该执行任务用例')
         if user is not None and not user_can_write_project(user, getattr(test_run, 'project', None)):
             raise PermissionDenied('没有权限修改该执行任务用例')
+        if 'defects' in attrs:
+            defect_ids = attrs['defects']
+            if not isinstance(defect_ids, list) or len(defect_ids) > 100:
+                raise serializers.ValidationError({'defects': '缺陷必须是最多 100 个 ID 的列表'})
+            normalized_ids = []
+            for defect_id in defect_ids:
+                valid_string_id = (
+                    isinstance(defect_id, str) and len(defect_id) <= 19
+                    and defect_id.isascii() and defect_id.isdecimal()
+                )
+                if isinstance(defect_id, bool) or not (isinstance(defect_id, int) or valid_string_id):
+                    raise serializers.ValidationError({'defects': '缺陷 ID 必须是有效整数'})
+                normalized_id = int(defect_id)
+                if not 1 <= normalized_id <= 2**63 - 1:
+                    raise serializers.ValidationError({'defects': '缺陷 ID 必须是有效的正整数'})
+                normalized_ids.append(normalized_id)
+            if len(set(normalized_ids)) != len(normalized_ids):
+                raise serializers.ValidationError({'defects': '缺陷 ID 不能重复'})
+            valid_ids = set(Defect.objects.filter(
+                project_id=getattr(test_run, 'project_id', None), pk__in=normalized_ids,
+            ).values_list('pk', flat=True))
+            if valid_ids != set(normalized_ids):
+                raise serializers.ValidationError({'defects': '关联缺陷必须属于执行任务所在项目'})
+            attrs['defects'] = normalized_ids
         return attrs

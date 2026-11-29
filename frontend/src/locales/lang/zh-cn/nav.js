@@ -63,6 +63,7 @@ export default {
 
     // UI自动化
     elementManagement: '元素管理',
+    pageObjectManagement: '页面对象管理',
     caseManagement: '用例管理',
     scriptGeneration: '脚本生成',
     scriptList: '脚本列表',

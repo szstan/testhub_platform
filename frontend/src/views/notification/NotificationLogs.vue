@@ -37,9 +37,11 @@
               @change="handleSearch"
           >
             <el-option :label="$t('notification.logs.statusOptions.all')" value=""/>
-            <el-option :label="$t('notification.logs.statusOptions.success')" value="SUCCESS"/>
-            <el-option :label="$t('notification.logs.statusOptions.failed')" value="FAILED"/>
-            <el-option :label="$t('notification.logs.statusOptions.retrying')" value="RETRYING"/>
+            <el-option :label="$t('notification.logs.statusOptions.pending')" value="pending"/>
+            <el-option :label="$t('notification.logs.statusOptions.sending')" value="sending"/>
+            <el-option :label="$t('notification.logs.statusOptions.success')" value="success"/>
+            <el-option :label="$t('notification.logs.statusOptions.failed')" value="failed"/>
+            <el-option :label="$t('notification.logs.statusOptions.cancelled')" value="cancelled"/>
           </el-select>
         </el-col>
         <el-col :span="6">

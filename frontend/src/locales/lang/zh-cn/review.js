@@ -73,6 +73,7 @@ export default {
     back: '返回',
     edit: '编辑',
     submitReview: '提交评审',
+    createFollowUp: '创建后续评审',
 
     // Basic Info Card
     basicInfo: '基本信息',
@@ -88,6 +89,8 @@ export default {
     none: '无',
     createdAt: '创建时间',
     reviewDescription: '评审描述',
+    previousRound: '上一轮评审',
+    followUpRounds: '后续评审轮次',
 
     // Progress Card
     reviewProgress: '评审进度',
@@ -174,13 +177,18 @@ export default {
     submitFailed: '评审提交失败',
     addCommentSuccess: '意见添加成功',
     addCommentFailed: '意见添加失败',
-    commentRequired: '请输入意见内容'
+    commentRequired: '请输入意见内容',
+    testcaseRequired: '用例意见必须选择相关测试用例'
   },
 
   // Review Form Page
   reviewForm: {
     createTitle: '新建评审',
     editTitle: '编辑评审',
+    followUpTitle: '创建后续评审',
+    followUpTitleValue: '重新评审：{title}',
+    followUpOf: '这是关联“{title}”的新一轮评审，上一轮及其分配记录将保持不变。',
+    followUpUnavailable: '无法基于此评审创建后续轮次。',
     back: '返回',
     save: '保存',
 
@@ -237,7 +245,7 @@ export default {
     updateSuccess: '评审更新成功',
     saveFailed: '保存失败',
     fetchProjectsFailed: '获取项目列表失败',
-    fetchUsersFailed: '获取用户列表失败',
+    fetchUsersFailed: '获取项目中可评审成员失败',
     fetchTestcasesFailed: '获取用例列表失败',
     fetchTemplatesFailed: '获取模板列表失败',
     fetchReviewFailed: '获取评审数据失败'
@@ -298,6 +306,6 @@ export default {
     updateFailed: '模板更新失败',
     fetchListFailed: '获取模板列表失败',
     fetchProjectsFailed: '获取项目列表失败',
-    fetchUsersFailed: '获取用户列表失败'
+    fetchUsersFailed: '获取项目中可评审成员失败'
   }
 }

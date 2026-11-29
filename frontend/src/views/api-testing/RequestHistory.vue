@@ -17,7 +17,7 @@
         >
           {{ $t('apiTesting.history.batchDelete') }}
         </el-button>
-        <el-button @click="clearHistory" type="danger" plain>
+        <el-button :disabled="total === 0 || loading || clearing" :loading="clearing" @click="clearHistory" type="danger" plain>
           {{ $t('apiTesting.history.clearHistory') }}
         </el-button>
       </div>
@@ -166,11 +166,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onBeforeUnmount, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import api from '@/utils/api'
-import { deleteRequestHistory, batchDeleteRequestHistory } from '@/api/api-testing'
+import { deleteRequestHistory, batchDeleteRequestHistory, clearRequestHistory } from '@/api/api-testing'
 import dayjs from 'dayjs'
 import HistoryTable from './components/HistoryTable.vue'
 
@@ -179,6 +179,9 @@ const activeTab = ref('HTTP')
 const httpHistory = ref([])
 const websocketHistory = ref([])
 const loading = ref(false)
+const clearing = ref(false)
+let alive = true
+onBeforeUnmount(() => { alive = false })
 const searchText = ref('')
 const currentPage = ref(1)
 const pageSize = ref(20)
@@ -305,9 +308,13 @@ const retryRequest = async (history) => {
 }
 
 const clearHistory = async () => {
+  if (clearing.value || !alive) return
+  const requestType = activeTab.value
+  const typeName = requestType === 'HTTP' ? t('apiTesting.history.httpRequest') : t('apiTesting.history.websocketRequest')
+  clearing.value = true
   try {
     await ElMessageBox.confirm(
-      t('apiTesting.history.confirmClearHistory'),
+      t('apiTesting.history.confirmClearHistory', { type: typeName }),
       t('apiTesting.messages.confirm.clearTitle'),
       {
         confirmButtonText: t('apiTesting.common.confirm'),
@@ -316,14 +323,28 @@ const clearHistory = async () => {
       }
     )
 
-    // 这里需要后端提供批量删除接口
-    // 目前先用批量删除当前页的方式模拟，或者需要后端增加清空接口
-    // 暂时提示未实现
-    ElMessage.warning(t('apiTesting.history.clearNotImplemented'))
+    if (!alive) return
+    const response = await clearRequestHistory(requestType)
+    if (!alive) return
+    const result = response?.data ?? response
+    selectedIds.value = []
+    currentPage.value = 1
+    await loadHistory()
+
+    const deleted = Number(result?.deleted_count || 0)
+    const remaining = Number(result?.remaining_count || 0)
+    if (remaining > 0) {
+      ElMessage.warning(t('apiTesting.history.clearPartial', { deleted, remaining, type: typeName }))
+    } else {
+      ElMessage.success(t('apiTesting.history.clearSucceeded', { count: deleted, type: typeName }))
+    }
   } catch (error) {
     if (error !== 'cancel') {
+      ElMessage.error(t('apiTesting.history.clearFailed'))
       console.error(error)
     }
+  } finally {
+    clearing.value = false
   }
 }
 

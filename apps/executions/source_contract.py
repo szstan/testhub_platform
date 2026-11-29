@@ -47,6 +47,20 @@ def parse_source_id(source_type: str, source_id: str) -> SourceReference:
     )
 
 
+def reject_unsupported_transport(reference: SourceReference, source=None) -> None:
+    """Reject API requests that the unified HTTP adapter cannot execute."""
+    if reference.source_type != 'api' or reference.kind != 'request':
+        return
+    is_websocket = getattr(source, 'request_type', None) == 'WEBSOCKET'
+    if not is_websocket:
+        from apps.api_testing.models import ApiRequest
+        is_websocket = ApiRequest.objects.filter(
+            pk=reference.object_id, request_type='WEBSOCKET',
+        ).exists()
+    if is_websocket:
+        raise SourceBindingError('WebSocket API requests are not supported by the HTTP execution adapter')
+
+
 def is_active_actor(user) -> bool:
     if user is None or not getattr(user, 'is_authenticated', False) or getattr(user, 'pk', None) is None:
         return False
@@ -141,11 +155,13 @@ def resolve_native_source(reference: SourceReference, source_project_id, actor):
         raise SourceBindingError('native source project does not match source_project_id')
     if not _native_project_accessible(reference.source_type, actor, project):
         raise SourceBindingAccessError('execution actor cannot access the native source project')
+    reject_unsupported_transport(reference, source=source)
     return source
 
 
 def resolve_source_binding(job: ExecutionJob) -> tuple[SourceReference, ExecutionSourceBinding]:
     reference = parse_source_id(job.source_type, job.source_id)
+    reject_unsupported_transport(reference)
     binding = ExecutionSourceBinding.objects.filter(
         project_id=job.project_id,
         source_type=reference.source_type,
@@ -162,5 +178,5 @@ def resolve_source_binding(job: ExecutionJob) -> tuple[SourceReference, Executio
 __all__ = [
     'SourceBindingAccessError', 'SourceBindingError', 'SourceReference',
     'is_active_actor', 'is_privileged_actor', 'parse_source_id',
-    'resolve_native_source', 'resolve_source_binding',
+    'reject_unsupported_transport', 'resolve_native_source', 'resolve_source_binding',
 ]

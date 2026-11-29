@@ -129,7 +129,10 @@
       :close-on-click-modal="false"
       @close="resetTaskForm"
     >
-      <el-form :model="taskForm" label-width="120px">
+      <el-alert v-if="resourceOptionsError" :title="resourceOptionsError" type="error" :closable="false" show-icon>
+        <el-button link type="primary" @click="loadResourceOptions">{{ $t('apiTesting.common.refresh') }}</el-button>
+      </el-alert>
+      <el-form :model="taskForm" :disabled="resourceOptionsLoading" label-width="120px">
         <el-form-item :label="$t('apiTesting.scheduledTask.taskName')" required>
           <el-input v-model="taskForm.name" :placeholder="$t('apiTesting.scheduledTask.inputTaskName')" />
         </el-form-item>
@@ -260,7 +263,7 @@
 
       <template #footer>
         <el-button @click="showCreateDialog = false">{{ $t('apiTesting.common.cancel') }}</el-button>
-        <el-button type="primary" @click="submitTaskForm" :loading="submitting">
+        <el-button type="primary" @click="submitTaskForm" :loading="submitting" :disabled="resourceOptionsLoading || !resourceOptionsReady || !!resourceOptionsError">
           {{ editingTask ? $t('apiTesting.common.update') : $t('apiTesting.common.create') }}
         </el-button>
       </template>
@@ -304,12 +307,9 @@ import {
   updateScheduledTask,
   deleteScheduledTask,
   runScheduledTask,
-  getExecutionLogs,
-  getTestSuites,
-  getApiRequests,
-  getEnvironments,
-  getUsers
+  getExecutionLogs
 } from '@/api/api-testing.js'
+import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
 
 const { t } = useI18n()
 
@@ -344,6 +344,9 @@ const users = ref([]) // 添加用户列表
 const loading = ref(false)
 const logsLoading = ref(false)
 const submitting = ref(false)
+const resourceOptionsLoading = ref(false)
+const resourceOptionsReady = ref(false)
+const resourceOptionsError = ref('')
 const showCreateDialog = ref(false)
 const showLogsDialog = ref(false)
 const editingTask = ref(null)
@@ -380,13 +383,7 @@ const taskForm = reactive({
 })
 
 // 生命周期
-onMounted(() => {
-  loadTasks()
-  loadTestSuites()
-  loadApiRequests()
-  loadEnvironments()
-  loadUsers() // 加载用户列表
-})
+onMounted(() => loadTasks())
 
 // 加载任务列表
 const loadTasks = async () => {
@@ -407,57 +404,48 @@ const loadTasks = async () => {
   }
 }
 
-// 加载测试套件
-const loadTestSuites = async () => {
+// Resource collections are published together, so a later-page error cannot
+// leave a partial selector looking complete.
+const loadResourceOptions = async () => {
+  if (resourceOptionsLoading.value) return false
+  resourceOptionsLoading.value = true
+  resourceOptionsReady.value = false
+  resourceOptionsError.value = ''
   try {
-    const response = await getTestSuites()
-    testSuites.value = response.data.results
-  } catch (error) {
-    console.error('加载测试套件失败:', error)
-  }
-}
-
-// 加载API请求
-const loadApiRequests = async () => {
-  try {
-    const response = await getApiRequests()
-    apiRequests.value = response.data.results
-  } catch (error) {
-    console.error('加载API请求失败:', error)
-  }
-}
-
-// 加载环境
-const loadEnvironments = async () => {
-  try {
-    const response = await getEnvironments()
-    environments.value = response.data.results
-  } catch (error) {
-    console.error('加载环境失败:', error)
-  }
-}
-
-// 加载用户列表
-const loadUsers = async () => {
-  try {
-    const response = await getUsers()
-    // 处理分页数据结构
-    const usersData = response.data.results || response.data
-    users.value = usersData.map(user => ({
+    const [suites, requests, envs, people] = await Promise.all([
+      fetchAllApiPages(api.get, '/api-testing/test-suites/', {}),
+      fetchAllApiPages(api.get, '/api-testing/requests/', {}),
+      fetchAllApiPages(api.get, '/api-testing/environments/', {}),
+      fetchAllApiPages(api.get, '/api-testing/users/', {})
+    ])
+    testSuites.value = suites
+    apiRequests.value = requests
+    environments.value = envs
+    users.value = people.map(user => ({
       ...user,
-      display_name: user.first_name ? `${user.first_name}（${user.email}）` : `${user.username}（${user.email}）`
+      display_name: `${user.first_name || user.username}${user.email ? `（${user.email}）` : ''}`
     }))
-  } catch (error) {
-    console.error('加载用户列表失败:', error)
+    resourceOptionsReady.value = true
+    return true
+  } catch {
+    testSuites.value = []
+    apiRequests.value = []
+    environments.value = []
+    users.value = []
+    resourceOptionsError.value = t('apiTesting.messages.error.loadFailed')
+    return false
+  } finally {
+    resourceOptionsLoading.value = false
   }
 }
 
 // 新建按钮点击
-const handleCreateClick = () => {
+const handleCreateClick = async () => {
   console.log('新建按钮点击')
   editingTask.value = null
   resetTaskForm()
   showCreateDialog.value = true
+  if (!resourceOptionsReady.value) await loadResourceOptions()
 }
 
 // 重置表单
@@ -492,6 +480,7 @@ const resetFilters = () => {
 
 // 提交任务表单
 const submitTaskForm = async () => {
+  if (submitting.value || resourceOptionsLoading.value || !resourceOptionsReady.value) return
   submitting.value = true
   try {
     // 准备提交数据，确保格式正确
@@ -620,7 +609,7 @@ const handleTaskAction = (command, task) => {
 }
 
 // 编辑任务
-const editTask = (task) => {
+const editTask = async (task) => {
   editingTask.value = task
   Object.assign(taskForm, {
     name: task.name,
@@ -645,6 +634,7 @@ const editTask = (task) => {
     taskForm_environment: taskForm.environment
   })
   showCreateDialog.value = true
+  if (!resourceOptionsReady.value) await loadResourceOptions()
 }
 
 // 暂停任务

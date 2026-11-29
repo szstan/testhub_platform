@@ -13,7 +13,7 @@
     <div class="filter-bar">
       <el-form :inline="true" :model="filters" class="filter-form">
         <el-form-item :label="$t('reviewList.project')">
-          <el-select v-model="filters.project" :placeholder="$t('reviewList.selectProject')" clearable @change="fetchReviews">
+          <el-select v-model="filters.project" :placeholder="$t('reviewList.selectProject')" clearable @change="onProjectFilterChange">
             <el-option
               v-for="project in projects"
               :key="project.id"
@@ -23,7 +23,7 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('reviewList.status')">
-          <el-select v-model="filters.status" :placeholder="$t('reviewList.selectStatus')" clearable @change="fetchReviews">
+          <el-select v-model="filters.status" :placeholder="$t('reviewList.selectStatus')" clearable @change="applyFilters">
             <el-option :label="$t('reviewList.statusPending')" value="pending" />
             <el-option :label="$t('reviewList.statusInProgress')" value="in_progress" />
             <el-option :label="$t('reviewList.statusApproved')" value="approved" />
@@ -32,7 +32,7 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('reviewList.reviewer')">
-          <el-select v-model="filters.reviewer" :placeholder="$t('reviewList.selectReviewer')" clearable @change="fetchReviews">
+          <el-select v-model="filters.reviewer" :placeholder="$t('reviewList.selectReviewer')" clearable @change="applyFilters">
             <el-option
               v-for="user in users"
               :key="user.id"
@@ -115,7 +115,7 @@
           :total="pagination.total"
           :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="fetchReviews"
+          @size-change="onPageSizeChange"
           @current-change="fetchReviews"
         />
       </div>
@@ -167,6 +167,7 @@ const users = ref([])
 const loading = ref(false)
 const reviewDialogVisible = ref(false)
 const currentReview = ref(null)
+let reviewerRequestId = 0
 
 const filters = reactive({
   project: '',
@@ -196,8 +197,8 @@ const fetchReviews = async () => {
     Object.keys(params).forEach(key => params[key] === '' && delete params[key])
 
     const response = await api.get('/reviews/reviews/', { params })
-    reviews.value = response.data.results
-    pagination.total = response.data.count
+    reviews.value = response.data.results || []
+    pagination.total = response.data.count || 0
   } catch (error) {
     ElMessage.error(t('reviewList.fetchListFailed'))
   } finally {
@@ -214,13 +215,41 @@ const fetchProjects = async () => {
   }
 }
 
-const fetchUsers = async () => {
+const fetchEligibleReviewers = async (projectId = filters.project) => {
+  const requestId = ++reviewerRequestId
+  if (!projectId) users.value = []
   try {
-    const response = await api.get('/auth/users/')
-    users.value = response.data.results || response.data || []
+    const params = projectId ? { projects: String(projectId) } : {}
+    const response = await api.get('/reviews/reviews/eligible-reviewers/', { params })
+    if (requestId !== reviewerRequestId) return false
+    users.value = Array.isArray(response.data) ? response.data : response.data?.results || []
+    return true
   } catch (error) {
-    console.error('获取用户列表失败:', error)
+    if (requestId === reviewerRequestId) {
+      console.error('Fetch eligible reviewers failed:', error)
+      users.value = []
+    }
+    return false
   }
+}
+
+const applyFilters = () => {
+  pagination.page = 1
+  return fetchReviews()
+}
+
+const onProjectFilterChange = async () => {
+  pagination.page = 1
+  await fetchEligibleReviewers(filters.project)
+  if (filters.reviewer && !users.value.some(user => String(user.id) === String(filters.reviewer))) {
+    filters.reviewer = ''
+  }
+  await fetchReviews()
+}
+
+const onPageSizeChange = () => {
+  pagination.page = 1
+  return fetchReviews()
 }
 
 const createReview = () => {
@@ -236,6 +265,7 @@ const editReview = (id) => {
 }
 
 const submitReview = (review) => {
+  if (!canReview(review)) return
   currentReview.value = review
   reviewForm.status = 'approved'
   reviewForm.comment = ''
@@ -243,11 +273,13 @@ const submitReview = (review) => {
 }
 
 const confirmSubmitReview = async () => {
+  if (!currentReview.value || !canReview(currentReview.value)) return
   try {
     await api.post(`/reviews/reviews/${currentReview.value.id}/submit_review/`, reviewForm)
     ElMessage.success(t('reviewList.submitSuccess'))
     reviewDialogVisible.value = false
-    fetchReviews()
+    pagination.page = 1
+    await fetchReviews()
   } catch (error) {
     ElMessage.error(t('reviewList.submitFailed'))
   }
@@ -257,7 +289,9 @@ const deleteReview = async (id) => {
   try {
     await api.delete(`/reviews/reviews/${id}/`)
     ElMessage.success(t('reviewList.deleteSuccess'))
-    fetchReviews()
+    pagination.total = Math.max(0, pagination.total - 1)
+    pagination.page = Math.min(pagination.page, Math.max(1, Math.ceil(pagination.total / pagination.size)))
+    await fetchReviews()
   } catch (error) {
     ElMessage.error(t('reviewList.deleteFailed'))
   }
@@ -310,16 +344,23 @@ const getProgressColor = (review) => {
   return '#f56c6c'
 }
 
+const canWriteReview = (review) => {
+  return Array.isArray(review?.projects) && review.projects.length > 0 &&
+    review.projects.every(project => project.can_write === true)
+}
+
 const canReview = (review) => {
-  return review.assignments?.some(a => a.reviewer.id === userStore.user?.id && a.status === 'pending')
+  return canWriteReview(review) && review.assignments?.some(a =>
+    a.reviewer.id === userStore.user?.id && a.status === 'pending'
+  )
 }
 
 const canEdit = (review) => {
-  return review.creator.id === userStore.user?.id && ['pending', 'in_progress'].includes(review.status)
+  return canWriteReview(review) && review.creator?.id === userStore.user?.id && ['pending', 'in_progress'].includes(review.status)
 }
 
 const canDelete = (review) => {
-  return review.creator.id === userStore.user?.id && review.status === 'pending'
+  return canWriteReview(review) && review.creator?.id === userStore.user?.id && review.status === 'pending'
 }
 
 const formatDate = (dateString) => {
@@ -329,7 +370,7 @@ const formatDate = (dateString) => {
 onMounted(() => {
   fetchReviews()
   fetchProjects()
-  fetchUsers()
+  fetchEligibleReviewers()
 })
 </script>
 

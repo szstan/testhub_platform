@@ -1,12 +1,15 @@
 <template>
   <div class="dashboard-container">
+    <el-alert v-if="statsError" :title="statsError" type="error" :closable="false" show-icon>
+      <el-button :loading="statsLoading" @click="loadStats">{{ $t('apiTesting.dashboard.retry') }}</el-button>
+    </el-alert>
     <!-- 数据概览 -->
-    <div class="stats-section overview-grid">
+    <div v-loading="statsLoading" class="stats-section overview-grid">
       <el-card v-for="card in statsCards" :key="card.path" shadow="hover" class="stat-card">
         <button type="button" class="stat-content stat-navigation" @click="router.push(card.path)">
           <div class="stat-icon" :class="card.color"><el-icon><component :is="card.icon" /></el-icon></div>
           <div class="stat-info">
-            <div class="stat-value">{{ card.value }}</div>
+            <div class="stat-value">{{ card.value ?? '—' }}</div>
             <div class="stat-label">{{ card.label }}</div>
           </div>
         </button>
@@ -21,6 +24,9 @@
         <div v-if="loading" class="loading-container">
           <el-empty :description="$t('apiTesting.dashboard.loading')" />
         </div>
+        <el-alert v-else-if="logsError" :title="logsError" type="error" :closable="false" show-icon>
+          <el-button :loading="loading" @click="loadLogs">{{ $t('apiTesting.dashboard.retry') }}</el-button>
+        </el-alert>
         <div v-else-if="operationLogs.length === 0" class="activities-list">
           <el-empty :description="$t('apiTesting.dashboard.noLogs')" />
         </div>
@@ -160,11 +166,11 @@ import {
 const { t } = useI18n()
 
 // 统计数据
-const projectCount = ref(0)
-const interfaceCount = ref(0)
-const suiteCount = ref(0)
-const historyCount = ref(0)
-const caseCount = ref(0)
+const projectCount = ref(null)
+const interfaceCount = ref(null)
+const suiteCount = ref(null)
+const historyCount = ref(null)
+const caseCount = ref(null)
 const statsCards = computed(() => [
   { path: '/api-testing/projects', label: t('apiTesting.dashboard.apiProjects'), value: projectCount.value, icon: Folder, color: 'bg-blue' },
   { path: '/api-testing/interfaces', label: t('apiTesting.dashboard.interfaceCount'), value: interfaceCount.value, icon: Link, color: 'bg-green' },
@@ -174,36 +180,46 @@ const statsCards = computed(() => [
 ])
 
 const loading = ref(false)
+const statsLoading = ref(false)
+const statsError = ref('')
+const logsError = ref('')
 const operationLogs = ref([])
 
-// 加载数据
-const loadDashboardData = async () => {
-  loading.value = true
+const loadStats = async () => {
+  if (statsLoading.value) return
+  statsLoading.value = true
+  statsError.value = ''
   try {
-    // 并行加载统计数据和操作日志
-    const [statsRes, logsRes] = await Promise.all([
-      getDashboardStats(),
-      getOperationLogs({ page_size: 20, ordering: '-created_at' })
-    ])
+    const { data: stats } = await getDashboardStats()
+    projectCount.value = stats.project_count ?? 0
+    interfaceCount.value = stats.interface_count ?? 0
+    suiteCount.value = stats.suite_count ?? 0
+    historyCount.value = stats.history_count ?? 0
+    caseCount.value = stats.case_count ?? 0
+  } catch {
+    statsError.value = t('apiTesting.dashboard.statsLoadFailed')
+  } finally {
+    statsLoading.value = false
+  }
+}
 
-    // 更新统计数据
-    const stats = statsRes.data
-    projectCount.value = stats.project_count || 0
-    interfaceCount.value = stats.interface_count || 0
-    suiteCount.value = stats.suite_count || 0
-    historyCount.value = stats.history_count || 0
-    caseCount.value = stats.case_count || 0
-    
-    // 更新操作日志
-    operationLogs.value = logsRes.data.results || []
-
-  } catch (error) {
-    // ElMessage.error('加载仪表板数据失败')
-    console.error('加载仪表板数据失败:', error)
+const loadLogs = async () => {
+  if (loading.value) return
+  loading.value = true
+  logsError.value = ''
+  try {
+    const { data } = await getOperationLogs({ page_size: 20, ordering: '-created_at' })
+    const rows = Array.isArray(data) ? data : data?.results
+    if (!Array.isArray(rows)) throw new Error('Invalid operation logs response')
+    operationLogs.value = rows
+  } catch {
+    logsError.value = t('apiTesting.dashboard.logsLoadFailed')
   } finally {
     loading.value = false
   }
 }
+
+const loadDashboardData = () => Promise.all([loadStats(), loadLogs()])
 
 // 导航到各功能页面
 const goToProjects = () => {

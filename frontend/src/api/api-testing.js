@@ -157,6 +157,14 @@ export function batchDeleteRequestHistory(ids) {
   })
 }
 
+export function clearRequestHistory(requestType) {
+  return request({
+    url: '/api-testing/histories/clear/',
+    method: 'post',
+    data: { request_type: requestType }
+  })
+}
+
 // 获取用户列表
 export function getUsers(params) {
   return request({

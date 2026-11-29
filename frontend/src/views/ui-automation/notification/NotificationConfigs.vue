@@ -14,7 +14,10 @@
     </div>
 
     <!-- Tab切换 -->
-    <div class="content-wrapper">
+    <el-alert v-if="!isAdmin" type="warning" :closable="false" show-icon>
+      {{ $t('uiAutomation.notification.configs.adminOnly') }}
+    </el-alert>
+    <div v-else class="content-wrapper">
       <el-tabs v-model="activeTab" class="notification-tabs">
 
         <!-- 飞书机器人Tab -->
@@ -25,6 +28,7 @@
                   ref="feishuFormRef"
                   :model="webhookBots.feishu"
                   label-position="top"
+                  :rules="webhookRules"
                   class="config-form"
               >
                 <el-row :gutter="20">
@@ -42,11 +46,18 @@
                     </el-form-item>
                   </el-col>
                   <el-col :span="24">
-                    <el-form-item :label="$t('uiAutomation.notification.configs.webhookUrl')">
+                    <el-form-item :label="$t('uiAutomation.notification.configs.webhookUrl')" prop="webhook_url">
                       <el-input
                           v-model="webhookBots.feishu.webhook_url"
-                          :placeholder="$t('uiAutomation.notification.configs.webhookPlaceholder')"
+                          :disabled="webhookBots.feishu.clear_webhook_url"
+                          :placeholder="$t('uiAutomation.notification.configs.webhookReplacePlaceholder')"
                       />
+                      <div class="form-item-hint">
+                        {{ webhookBots.feishu.webhook_url_configured ? $t('uiAutomation.notification.configs.webhookConfigured') : $t('uiAutomation.notification.configs.webhookNotConfigured') }}
+                      </div>
+                      <el-checkbox v-if="webhookBots.feishu.webhook_url_configured" v-model="webhookBots.feishu.clear_webhook_url">
+                        {{ $t('uiAutomation.notification.configs.clearWebhookUrl') }}
+                      </el-checkbox>
                       <div class="form-item-hint">
                         {{ $t('uiAutomation.notification.configs.feishuUrlHint') }}
                       </div>
@@ -78,6 +89,7 @@
                   ref="wechatFormRef"
                   :model="webhookBots.wechat"
                   label-position="top"
+                  :rules="webhookRules"
                   class="config-form"
               >
                 <el-row :gutter="20">
@@ -95,11 +107,18 @@
                     </el-form-item>
                   </el-col>
                   <el-col :span="24">
-                    <el-form-item :label="$t('uiAutomation.notification.configs.webhookUrl')">
+                    <el-form-item :label="$t('uiAutomation.notification.configs.webhookUrl')" prop="webhook_url">
                       <el-input
                           v-model="webhookBots.wechat.webhook_url"
-                          :placeholder="$t('uiAutomation.notification.configs.webhookPlaceholder')"
+                          :disabled="webhookBots.wechat.clear_webhook_url"
+                          :placeholder="$t('uiAutomation.notification.configs.webhookReplacePlaceholder')"
                       />
+                      <div class="form-item-hint">
+                        {{ webhookBots.wechat.webhook_url_configured ? $t('uiAutomation.notification.configs.webhookConfigured') : $t('uiAutomation.notification.configs.webhookNotConfigured') }}
+                      </div>
+                      <el-checkbox v-if="webhookBots.wechat.webhook_url_configured" v-model="webhookBots.wechat.clear_webhook_url">
+                        {{ $t('uiAutomation.notification.configs.clearWebhookUrl') }}
+                      </el-checkbox>
                       <div class="form-item-hint">
                         {{ $t('uiAutomation.notification.configs.wechatUrlHint') }}
                       </div>
@@ -131,6 +150,7 @@
                   ref="dingtalkFormRef"
                   :model="webhookBots.dingtalk"
                   label-position="top"
+                  :rules="webhookRules"
                   class="config-form"
               >
                 <el-row :gutter="20">
@@ -148,24 +168,38 @@
                     </el-form-item>
                   </el-col>
                   <el-col :span="24">
-                    <el-form-item :label="$t('uiAutomation.notification.configs.webhookUrl')">
+                    <el-form-item :label="$t('uiAutomation.notification.configs.webhookUrl')" prop="webhook_url">
                       <el-input
                           v-model="webhookBots.dingtalk.webhook_url"
-                          :placeholder="$t('uiAutomation.notification.configs.webhookPlaceholder')"
+                          :disabled="webhookBots.dingtalk.clear_webhook_url"
+                          :placeholder="$t('uiAutomation.notification.configs.webhookReplacePlaceholder')"
                       />
+                      <div class="form-item-hint">
+                        {{ webhookBots.dingtalk.webhook_url_configured ? $t('uiAutomation.notification.configs.webhookConfigured') : $t('uiAutomation.notification.configs.webhookNotConfigured') }}
+                      </div>
+                      <el-checkbox v-if="webhookBots.dingtalk.webhook_url_configured" v-model="webhookBots.dingtalk.clear_webhook_url">
+                        {{ $t('uiAutomation.notification.configs.clearWebhookUrl') }}
+                      </el-checkbox>
                       <div class="form-item-hint">
                         {{ $t('uiAutomation.notification.configs.dingtalkUrlHint') }}
                       </div>
                     </el-form-item>
                   </el-col>
                   <el-col :span="24">
-                    <el-form-item :label="$t('uiAutomation.notification.configs.signatureSecret')">
+                    <el-form-item :label="$t('uiAutomation.notification.configs.signatureSecret')" prop="secret">
                       <el-input
                           v-model="webhookBots.dingtalk.secret"
-                          :placeholder="$t('uiAutomation.notification.configs.signatureSecretPlaceholder')"
+                          :disabled="webhookBots.dingtalk.clear_secret"
+                          :placeholder="$t('uiAutomation.notification.configs.secretReplacePlaceholder')"
                           type="password"
                           show-password
                       />
+                      <div class="form-item-hint">
+                        {{ webhookBots.dingtalk.secret_configured ? $t('uiAutomation.notification.configs.secretConfigured') : $t('uiAutomation.notification.configs.secretNotConfigured') }}
+                      </div>
+                      <el-checkbox v-if="webhookBots.dingtalk.secret_configured" v-model="webhookBots.dingtalk.clear_secret">
+                        {{ $t('uiAutomation.notification.configs.clearSecret') }}
+                      </el-checkbox>
                       <div class="form-item-hint">
                         {{ $t('uiAutomation.notification.configs.signatureSecretHint') }}
                       </div>
@@ -195,8 +229,9 @@
 
 <script>
 import {Setting} from '@element-plus/icons-vue'
-import {ref, reactive, onMounted} from 'vue'
+import {ref, reactive, computed, onMounted} from 'vue'
 import {ElMessage} from 'element-plus'
+import { useUserStore } from '@/stores/user'
 import {
   getUnifiedNotificationConfigs,
   createUnifiedNotificationConfig,
@@ -211,6 +246,8 @@ export default {
   },
   setup() {
     const { t } = useI18n()
+    const userStore = useUserStore()
+    const isAdmin = computed(() => userStore.isAdmin)
 
     // 数据状态
     const feishuFormRef = ref(null)
@@ -223,6 +260,8 @@ export default {
       feishu: {
         name: '',
         webhook_url: '',
+        webhook_url_configured: false,
+        clear_webhook_url: false,
         enabled: true,
         enable_ui_automation: true,
         enable_api_testing: true
@@ -230,6 +269,8 @@ export default {
       wechat: {
         name: '',
         webhook_url: '',
+        webhook_url_configured: false,
+        clear_webhook_url: false,
         enabled: true,
         enable_ui_automation: true,
         enable_api_testing: true
@@ -237,12 +278,33 @@ export default {
       dingtalk: {
         name: '',
         webhook_url: '',
+        webhook_url_configured: false,
+        clear_webhook_url: false,
         secret: '',
+        secret_configured: false,
+        clear_secret: false,
         enabled: true,
         enable_ui_automation: true,
         enable_api_testing: true
       }
     })
+
+    const webhookRules = {
+      webhook_url: [{
+        trigger: 'blur',
+        validator: (_rule, value, callback) => {
+          const url = String(value || '').trim()
+          if (!url) return callback()
+          try {
+            const parsed = new URL(url)
+            if (parsed.protocol !== 'https:' || !parsed.hostname) throw new Error('invalid')
+            callback()
+          } catch {
+            callback(new Error(t('uiAutomation.notification.configs.invalidHttpsWebhookUrl')))
+          }
+        }
+      }]
+    }
 
     // 获取config_type映射
     const getConfigType = (botType) => {
@@ -264,153 +326,115 @@ export default {
       return displayNameMap[botType] || botType
     }
 
-    // 保存Webhook机器人配置
     const saveWebhookBot = async (botType) => {
+      if (!isAdmin.value) return false
       const formRef = botType === 'feishu' ? feishuFormRef.value :
-          botType === 'wechat' ? wechatFormRef.value :
-              dingtalkFormRef.value
-
-      if (!formRef) return
+          botType === 'wechat' ? wechatFormRef.value : dingtalkFormRef.value
+      if (!formRef) return false
 
       try {
-        const configType = getConfigType(botType)
-        const botDisplayName = getBotDisplayName(botType)
+        await formRef.validate()
+      } catch {
+        return false
+      }
 
-        // 检查是否已存在对应类型的机器人配置
-        let webhookConfigId = null
-        try {
-          const response = await getUnifiedNotificationConfigs({ config_type: configType })
-          if (response.data.results && response.data.results.length > 0) {
-            webhookConfigId = response.data.results[0].id
-          }
-        } catch (error) {
-          console.log(t('uiAutomation.notification.configs.messages.noExistingConfig'))
-        }
+      const botConfig = webhookBots[botType]
+      const configType = getConfigType(botType)
+      const botDisplayName = getBotDisplayName(botType)
+      const botData = {
+        name: (botConfig.name || '').trim() || `${botDisplayName}机器人`,
+        enabled: botConfig.enabled,
+        enable_ui_automation: botConfig.enable_ui_automation,
+        enable_api_testing: botConfig.enable_api_testing
+      }
+      if (botConfig.clear_webhook_url) botData.webhook_url = null
+      else if (botConfig.webhook_url.trim()) botData.webhook_url = botConfig.webhook_url.trim()
+      if (botType === 'dingtalk') {
+        if (botConfig.clear_secret) botData.secret = null
+        else if (botConfig.secret) botData.secret = botConfig.secret
+      }
 
-        const botConfig = webhookBots[botType]
-        let requestData
+      try {
+        const response = await getUnifiedNotificationConfigs({ config_type: configType })
+        const configs = Array.isArray(response.data) ? response.data : response.data.results || []
+        const existingConfig = configs[0]
 
-        if (webhookConfigId) {
-          // 更新现有配置 - 需要先获取现有配置，然后更新webhook_bots
-          const configResponse = await getUnifiedNotificationConfigs({ config_type: configType })
-          const existingConfig = configResponse.data.results[0]
-
-          // 合并现有的webhook_bots和其他字段
-          const updatedWebhookBots = existingConfig.webhook_bots || {}
-          const botData = {
-            name: botConfig.name || `${botType}机器人`,
-            webhook_url: botConfig.webhook_url,
-            enabled: botConfig.enabled,
-            enable_ui_automation: botConfig.enable_ui_automation,
-            enable_api_testing: botConfig.enable_api_testing
-          }
-
-          // 钉钉机器人需要额外保存secret字段
-          if (botType === 'dingtalk' && botConfig.secret) {
-            botData.secret = botConfig.secret
-          }
-
-          updatedWebhookBots[botType] = botData
-
-          requestData = {
-            name: existingConfig.name || `${botDisplayName}${t('uiAutomation.notification.configs.title')}`,
-            config_type: configType,
-            webhook_bots: updatedWebhookBots,
-            is_active: true
-          }
-
-          // 更新现有配置
-          await updateUnifiedNotificationConfig(webhookConfigId, requestData)
+        if (existingConfig) {
+          await updateUnifiedNotificationConfig(existingConfig.id, {
+            webhook_bots: { [botType]: botData }
+          })
           const successMsgKey = botType === 'feishu' ? 'feishuUpdateSuccess' :
               botType === 'wechat' ? 'wechatUpdateSuccess' : 'dingtalkUpdateSuccess'
           ElMessage.success(t(`uiAutomation.notification.configs.messages.${successMsgKey}`))
         } else {
-          // 创建新配置
-          const botData = {
-            name: botConfig.name || `${botType}机器人`,
-            webhook_url: botConfig.webhook_url,
-            enabled: botConfig.enabled,
-            enable_ui_automation: botConfig.enable_ui_automation,
-            enable_api_testing: botConfig.enable_api_testing
-          }
-
-          // 钉钉机器人需要额外保存secret字段
-          if (botType === 'dingtalk' && botConfig.secret) {
-            botData.secret = botConfig.secret
-          }
-
-          requestData = {
+          await createUnifiedNotificationConfig({
             name: `${botDisplayName}${t('uiAutomation.notification.configs.title')}`,
             config_type: configType,
-            webhook_bots: {
-              [botType]: botData
-            },
+            webhook_bots: { [botType]: botData },
             is_active: true
-          }
-
-          await createUnifiedNotificationConfig(requestData)
+          })
           const successMsgKey = botType === 'feishu' ? 'feishuCreateSuccess' :
               botType === 'wechat' ? 'wechatCreateSuccess' : 'dingtalkCreateSuccess'
           ElMessage.success(t(`uiAutomation.notification.configs.messages.${successMsgKey}`))
         }
 
-        // 重新加载数据以确保状态同步
-        fetchWebhookConfig(botType)
+        botConfig.webhook_url = ''
+        botConfig.clear_webhook_url = false
+        if (botType === 'dingtalk') {
+          botConfig.secret = ''
+          botConfig.clear_secret = false
+        }
+        await fetchWebhookConfig(botType)
+        return true
       } catch (error) {
-        console.error('保存Webhook机器人配置失败:', error)
         const failedMsgKey = botType === 'feishu' ? 'feishuSaveFailed' :
             botType === 'wechat' ? 'wechatSaveFailed' : 'dingtalkSaveFailed'
-        ElMessage.error(t(`uiAutomation.notification.configs.messages.${failedMsgKey}`) + ': ' + (error.response?.data?.detail || error.message))
+        if (error.response?.status === 403) {
+          ElMessage.error(t('uiAutomation.notification.configs.adminOnly'))
+        } else if (error.response?.status === 400) {
+          ElMessage.error(t('uiAutomation.notification.configs.invalidConfig'))
+        } else {
+          ElMessage.error(t(`uiAutomation.notification.configs.messages.${failedMsgKey}`))
+        }
+        return false
       }
     }
 
-    // 获取Webhook机器人配置
     const fetchWebhookConfig = async (botType) => {
+      if (!isAdmin.value) return
       try {
         const configType = getConfigType(botType)
         const response = await getUnifiedNotificationConfigs({ config_type: configType })
-        if (response.data.results && response.data.results.length > 0) {
-          const config = response.data.results[0]
+        const configs = Array.isArray(response.data) ? response.data : response.data.results || []
+        const displayBot = configs[0]?.webhook_bots_display?.find(bot => bot.type === botType)
+        const target = webhookBots[botType]
 
-          if (config.webhook_bots && config.webhook_bots[botType]) {
-            const bot = config.webhook_bots[botType]
-            webhookBots[botType].name = bot.name || ''
-            webhookBots[botType].webhook_url = bot.webhook_url || ''
-            webhookBots[botType].enabled = bot.enabled !== false
-            webhookBots[botType].enable_ui_automation = bot.enable_ui_automation !== false
-            webhookBots[botType].enable_api_testing = bot.enable_api_testing !== false
-            // 钉钉机器人需要额外读取secret字段
-            if (botType === 'dingtalk' && bot.secret) {
-              webhookBots[botType].secret = bot.secret
-            }
-          }
+        target.name = displayBot?.name || ''
+        target.webhook_url = ''
+        target.webhook_url_configured = Boolean(displayBot?.webhook_url_configured)
+        target.clear_webhook_url = false
+        target.enabled = displayBot ? displayBot.enabled !== false : true
+        target.enable_ui_automation = displayBot ? displayBot.enable_ui_automation !== false : true
+        target.enable_api_testing = displayBot ? displayBot.enable_api_testing !== false : true
+        if (botType === 'dingtalk') {
+          target.secret = ''
+          target.secret_configured = Boolean(displayBot?.secret_configured)
+          target.clear_secret = false
         }
-      } catch (error) {
-        console.error(t('uiAutomation.notification.configs.messages.getConfigFailed'), error)
+      } catch {
+        ElMessage.error(t('uiAutomation.notification.configs.messages.getConfigFailed'))
       }
     }
 
-    // 获取所有Webhook机器人配置
     const fetchAllWebhookConfigs = async () => {
-      try {
-        // 遍历所有机器人类型，分别获取配置
-        for (const botType of Object.keys(webhookBots)) {
-          await fetchWebhookConfig(botType)
-        }
-      } catch (error) {
-        console.error(t('uiAutomation.notification.configs.messages.getAllConfigFailed'), error)
+      if (!isAdmin.value) return
+      for (const botType of Object.keys(webhookBots)) {
+        await fetchWebhookConfig(botType)
       }
     }
 
-    // 组件挂载时获取数据
     onMounted(async () => {
-      try {
-        console.log('NotificationConfigs 组件开始初始化')
-        await fetchAllWebhookConfigs()
-        console.log('NotificationConfigs 组件初始化完成')
-      } catch (error) {
-        console.error('NotificationConfigs 组件初始化失败:', error)
-      }
+      if (isAdmin.value) await fetchAllWebhookConfigs()
     })
 
     return {
@@ -418,7 +442,9 @@ export default {
       wechatFormRef,
       dingtalkFormRef,
       activeTab,
+      isAdmin,
       webhookBots,
+      webhookRules,
       saveWebhookBot,
       fetchWebhookConfig,
       fetchAllWebhookConfigs

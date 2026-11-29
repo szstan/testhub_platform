@@ -1,12 +1,20 @@
 <template>
   <div class="page-container">
     <div class="page-header">
-      <h1 class="page-title">{{ isEdit ? $t('reviewForm.editTitle') : $t('reviewForm.createTitle') }}</h1>
+      <h1 class="page-title">{{ isFollowUp ? $t('reviewForm.followUpTitle') : (isEdit ? $t('reviewForm.editTitle') : $t('reviewForm.createTitle')) }}</h1>
       <div>
         <el-button @click="$router.back()">{{ $t('reviewForm.back') }}</el-button>
         <el-button type="primary" @click="saveReview" :loading="saving">{{ $t('reviewForm.save') }}</el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="followUpParent"
+      class="follow-up-notice"
+      type="warning"
+      :closable="false"
+      :title="$t('reviewForm.followUpOf', { title: followUpParent.title })"
+    />
 
     <div class="form-container">
       <el-form :model="form" :rules="rules" ref="formRef" label-width="120px">
@@ -21,6 +29,7 @@
               <el-select
                 v-model="form.projects"
                 multiple
+                :disabled="isFollowUp"
                 :placeholder="$t('reviewForm.selectProject')"
                 @change="onProjectChange"
               >
@@ -74,7 +83,7 @@
               <el-button
                 type="primary"
                 plain
-                :disabled="!form.projects || form.projects.length === 0"
+                :disabled="!form.projects || form.projects.length === 0 || isFollowUp"
                 @click="showTestcaseSelector"
               >
                 {{ $t('reviewForm.selectTestcasesBtn') }}
@@ -91,6 +100,7 @@
                 link
                 type="primary"
                 @click="showTestcaseSelector"
+                :disabled="isFollowUp"
               >
                 {{ $t('reviewForm.modifyTestcasesSelection') }}
               </el-button>
@@ -103,6 +113,7 @@
             v-model="form.reviewers"
             multiple
             :placeholder="$t('reviewForm.selectReviewers')"
+            :disabled="eligibleReviewersLoading || !form.projects.length"
             @change="onReviewersChange"
           >
             <el-option
@@ -199,6 +210,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const isEdit = computed(() => !!route.params.id)
+const isFollowUp = computed(() => !isEdit.value && Boolean(route.query.parent_review))
 
 const formRef = ref()
 const saving = ref(false)
@@ -207,6 +219,9 @@ const testcaseSearchInDialog = ref('')
 
 const projects = ref([])
 const projectUsers = ref([])
+const eligibleReviewersLoading = ref(false)
+const followUpParent = ref(null)
+let reviewerRequestId = 0
 const templates = ref([])
 const testcases = ref([])              // 当前页用例数据
 const selectedTestcases = ref([])      // 跨页累计选中的用例（完整对象）
@@ -249,15 +264,32 @@ const fetchProjects = async () => {
   }
 }
 
-const fetchProjectUsers = async () => {
-  try {
-    const response = await api.get('/auth/users/')
-    projectUsers.value = response.data.results || response.data || []
-    console.log('All users:', projectUsers.value)
-  } catch (error) {
-    console.error('Fetch users failed:', error)
-    ElMessage.error(t('reviewForm.fetchUsersFailed'))
+const fetchEligibleReviewers = async (projectIds = form.projects) => {
+  const requestId = ++reviewerRequestId
+  const ids = [...new Set((projectIds || []).map(String).filter(Boolean))]
+  if (!ids.length) {
     projectUsers.value = []
+    eligibleReviewersLoading.value = false
+    return false
+  }
+
+  eligibleReviewersLoading.value = true
+  try {
+    const response = await api.get('/reviews/reviews/eligible-reviewers/', {
+      params: { projects: ids.join(',') }
+    })
+    if (requestId !== reviewerRequestId) return false
+    projectUsers.value = Array.isArray(response.data) ? response.data : response.data?.results || []
+    return true
+  } catch (error) {
+    if (requestId === reviewerRequestId) {
+      console.error('Fetch eligible reviewers failed:', error)
+      ElMessage.error(t('reviewForm.fetchUsersFailed'))
+      projectUsers.value = []
+    }
+    return false
+  } finally {
+    if (requestId === reviewerRequestId) eligibleReviewersLoading.value = false
   }
 }
 
@@ -363,39 +395,45 @@ const fetchTemplates = async (projectIds) => {
       allTemplates.push(...temps)
     })
 
-    // 去重（基于模板ID）
-    const uniqueTemplates = allTemplates.filter((template, index, self) =>
-      index === self.findIndex(t => t.id === template.id)
-    )
-
-    templates.value = uniqueTemplates
+    const selectedProjectIds = new Set(projectIds.map(String))
+    templates.value = allTemplates.filter((template, index, self) => {
+      const templateProjects = Array.isArray(template.project)
+        ? template.project
+        : template.project ? [template.project] : []
+      const templateProjectIds = templateProjects.map(project => String(project.id))
+      return templateProjectIds.length > 0 &&
+        templateProjectIds.every(id => selectedProjectIds.has(id)) &&
+        self.findIndex(candidate => candidate.id === template.id) === index
+    })
   } catch (error) {
     console.error('Fetch templates failed:', error)
   }
 }
 
-const onProjectChange = (projectIds) => {
-  // 项目变化时重置分页与已选用例
+const onProjectChange = async (projectIds) => {
   currentPage.value = 1
   testcaseSearchInDialog.value = ''
   selectedTestcases.value = []
+  form.reviewers = []
+  form.testcases = []
 
-  if (projectIds && projectIds.length > 0) {
-    fetchTestcases(projectIds)
-    fetchTemplates(projectIds)
-  } else {
-    // 如果没有选择项目，清空相关数据
+  if (!projectIds || projectIds.length === 0) {
     testcases.value = []
     total.value = 0
     templates.value = []
+    await fetchEligibleReviewers([])
+    return
   }
 
-  // 清空相关选择
-  form.reviewers = []
-  form.testcases = []
+  await Promise.all([
+    fetchTestcases(projectIds),
+    fetchTemplates(projectIds),
+    fetchEligibleReviewers(projectIds)
+  ])
 }
 
 const showTestcaseSelector = () => {
+  if (isFollowUp.value) return
   if (!form.projects || form.projects.length === 0) {
     ElMessage.warning(t('reviewForm.selectProjectFirst'))
     return
@@ -422,8 +460,10 @@ const applyTemplate = async (templateId) => {
   try {
     const template = templates.value.find(t => t.id === templateId)
     if (template) {
-      // 应用模板的默认评审人员
-      form.reviewers = template.default_reviewers.map(u => u.id)
+      const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
+      form.reviewers = template.default_reviewers
+        .map(user => user.id)
+        .filter(id => eligibleIds.has(String(id)))
     }
   } catch (error) {
     console.error('Apply template failed:', error)
@@ -449,16 +489,20 @@ const saveReview = async () => {
       testcases: form.testcases,
       reviewers: form.reviewers,
       deadline,
-      // 确保包含 template 字段
-      template: form.template || null
+      template: form.template || null,
+      ...(isFollowUp.value ? { parent_review_id: Number(route.query.parent_review) } : {})
     }
 
     if (isEdit.value) {
       await api.put(`/reviews/reviews/${route.params.id}/`, data)
       ElMessage.success(t('reviewForm.updateSuccess'))
     } else {
-      await api.post('/reviews/reviews/', data)
+      const response = await api.post('/reviews/reviews/', data)
       ElMessage.success(t('reviewForm.createSuccess'))
+      if (isFollowUp.value && response.data?.id) {
+        router.push(`/ai-generation/reviews/${response.data.id}`)
+        return
+      }
     }
 
     router.push('/ai-generation/reviews')
@@ -523,6 +567,47 @@ const findMatchingTemplate = (review, templateList) => {
   return bestScore > 0 ? bestMatch : null
 }
 
+const fetchFollowUpReview = async (reviewId) => {
+  try {
+    const response = await api.get(`/reviews/reviews/${reviewId}/`)
+    const parent = response.data
+    const canWriteProjects = Array.isArray(parent.projects) && parent.projects.length > 0 &&
+      parent.projects.every(project => project.can_write === true)
+    if (
+      parent.status !== 'rejected' ||
+      !canWriteProjects
+    ) {
+      ElMessage.error(t('reviewForm.followUpUnavailable'))
+      router.push('/ai-generation/reviews')
+      return
+    }
+
+    followUpParent.value = parent
+    form.title = t('reviewForm.followUpTitleValue', { title: parent.title })
+    form.description = parent.description || ''
+    form.projects = parent.projects.map(project => project.id)
+    form.priority = parent.priority
+    form.deadline = parent.deadline || ''
+    form.testcases = parent.testcases.map(testcase => testcase.id)
+    selectedTestcases.value = [...parent.testcases]
+    form.template = parent.template?.id || ''
+
+    await Promise.all([
+      fetchEligibleReviewers(form.projects),
+      fetchTestcases(form.projects),
+      fetchTemplates(form.projects)
+    ])
+    const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
+    form.reviewers = parent.assignments
+      .map(assignment => assignment.reviewer.id)
+      .filter(id => eligibleIds.has(String(id)))
+  } catch (error) {
+    console.error('Fetch follow-up review failed:', error)
+    ElMessage.error(t('reviewForm.fetchReviewFailed'))
+    router.push('/ai-generation/reviews')
+  }
+}
+
 const fetchReviewData = async (reviewId) => {
   try {
     const response = await api.get(`/reviews/reviews/${reviewId}/`)
@@ -542,8 +627,11 @@ const fetchReviewData = async (reviewId) => {
 
     // 加载项目相关数据
     if (form.projects.length > 0) {
-      await fetchTestcases(form.projects)
-      await fetchTemplates(form.projects)
+      await Promise.all([
+        fetchEligibleReviewers(form.projects),
+        fetchTestcases(form.projects),
+        fetchTemplates(form.projects)
+      ])
 
       // 在模板加载完成后，尝试找到匹配的模板
       const matchingTemplate = findMatchingTemplate(review, templates.value)
@@ -561,13 +649,12 @@ const fetchReviewData = async (reviewId) => {
 
 onMounted(async () => {
   await fetchProjects()
-  fetchProjectUsers() // 页面加载时就获取所有用户
 
   if (isEdit.value) {
-    // 如果是编辑模式，加载现有数据
-    fetchReviewData(route.params.id)
+    await fetchReviewData(route.params.id)
+  } else if (isFollowUp.value) {
+    await fetchFollowUpReview(route.query.parent_review)
   } else {
-    // 创建模式，检查是否有模板参数
     const templateId = route.query.template
     if (templateId) {
       try {
@@ -587,7 +674,10 @@ onMounted(async () => {
 
           // 应用模板的默认评审人
           if (template.default_reviewers && template.default_reviewers.length > 0) {
-            form.reviewers = template.default_reviewers.map(u => u.id)
+            const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
+            form.reviewers = template.default_reviewers
+              .map(user => user.id)
+              .filter(id => eligibleIds.has(String(id)))
           }
         }
       } catch (error) {
@@ -599,6 +689,10 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
+.follow-up-notice {
+  margin-bottom: 20px;
+}
+
 .testcase-selector {
   .search-bar {
     display: flex;

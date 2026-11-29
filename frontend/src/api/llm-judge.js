@@ -88,6 +88,13 @@ export function resumeBatch(id) {
   })
 }
 
+export function cancelBatch(id) {
+  return request({
+    url: `/llm-judge/batches/${id}/cancel/`,
+    method: 'post'
+  })
+}
+
 // ========== 评分记录 ==========
 export function getRecordList(params = {}) {
   return request({
@@ -102,6 +109,37 @@ export function getRecordDetail(id) {
     url: `/llm-judge/records/${id}/`,
     method: 'get'
   })
+}
+
+// ========== 评分记录导出 ==========
+async function downloadJudgeExport(url, params, fallbackFilename) {
+  const res = await request({
+    url,
+    method: 'get',
+    params,
+    responseType: 'blob',
+    timeout: 60000,
+  })
+  const cd = res.headers['content-disposition'] || ''
+  const match = cd.match(/filename\*?=UTF-8''(.+?)(?:;|$)/i) || cd.match(/filename="?(.+?)"?(?:;|$)/i)
+  const filename = match ? decodeURIComponent(match[1]) : fallbackFilename
+  const objectUrl = window.URL.createObjectURL(res.data)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  window.URL.revokeObjectURL(objectUrl)
+  return res
+}
+
+export function exportJudgeRecords(params = {}) {
+  return downloadJudgeExport('/llm-judge/records/export/', params, 'llm-judge-history.xlsx')
+}
+
+export function exportBatchResults(id) {
+  return downloadJudgeExport(`/llm-judge/batches/${id}/export-results/`, {}, `llm-judge-batch-${id}.xlsx`)
 }
 
 // ========== Rubric 评分标准 ==========

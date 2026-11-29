@@ -27,6 +27,7 @@ const createUserStore = (id = 7) => ({
 
 async function setupCaseList({
   getAppDevice,
+  getAllAppDevices,
   executeTestCase,
   batchExecuteTestCases,
   stopExecution,
@@ -65,6 +66,7 @@ async function setupCaseList({
     'vue-router': { useRouter: () => ({ push() {} }) },
     '@element-plus/icons-vue': { Refresh: {}, Search: {} },
     '@/api/app-automation': api,
+    '@/api/app-device-options': { getAllAppDevices: getAllAppDevices || (async () => [availableDevice]) },
     '@/utils/app-automation-helpers': {
       getExecutionStatusType: () => 'info',
       getExecutionStatusText: value => value,
@@ -77,6 +79,7 @@ async function setupCaseList({
     '@/utils/app-automation-device-execution.mjs': deviceExecution,
     '@/stores/user': { useUserStore: () => userStore },
   }, { setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, confirm })
+  if (!getAllAppDevices) await instance.state.loadDevices()
   instances.push(instance)
   return { ...instance, calls }
 }
@@ -111,7 +114,7 @@ async function setupExecutionList({ stopExecution, confirm } = {}) {
   return { ...instance, calls }
 }
 
-async function setupSuiteList({ getAppDevice, runTestSuite, userStore = createUserStore(), confirm } = {}) {
+async function setupSuiteList({ getAppDevice, getAllAppTestCases, runTestSuite, userStore = createUserStore(), confirm } = {}) {
   const calls = []
   const api = {
     getTestSuiteList: async () => ({ data: { results: [] } }),
@@ -141,6 +144,8 @@ async function setupSuiteList({ getAppDevice, runTestSuite, userStore = createUs
     '@element-plus/icons-vue': { Plus: {}, Refresh: {}, Search: {}, Check: {}, Close: {}, Rank: {} },
     'vuedraggable': { default: {} },
     '@/api/app-automation': api,
+    '@/api/app-device-options': { getAllAppDevices: async () => [availableDevice] },
+    '@/api/app-test-case-options': { getAllAppTestCases: getAllAppTestCases || (async () => []) },
     '@/utils/app-automation-helpers': {
       getExecutionStatusType: () => 'info',
       getExecutionStatusText: value => value,
@@ -470,7 +475,7 @@ test('A to B to A during exact-device refresh prevents submission and stale loca
   await running
 
   assert.equal(submissions, 0)
-  assert.equal(state.availableDevices.value.length, 0)
+  assert.equal(state.availableDevices.value[0].status, 'online')
   assert.ok(messages.some(message => message.type === 'error' && message.text.includes('executionUserChanged')))
 })
 
@@ -523,4 +528,65 @@ test('duplicate single-case submission is guarded while the server request is pe
 
   submission.resolve({ data: { success: true, device: executionDevice } })
   await first
+})
+
+test('device roster failure is distinct from a successful empty roster and can be retried', async () => {
+  let attempt = 0
+  const { state, calls } = await setupCaseList({
+    getAllAppDevices: async () => {
+      attempt += 1
+      if (attempt === 1) throw new Error('temporary list failure')
+      return attempt === 2 ? [] : [availableDevice]
+    },
+  })
+
+  await state.loadDevices()
+  assert.equal(state.devicesLoadError.value, true)
+  assert.deepEqual(plain(state.availableDevices.value), [])
+  state.form.value.deviceId = 11
+  await state.runCase({ id: 23 })
+  assert.equal(calls.some(([kind]) => kind === 'execute'), false)
+
+  await state.loadDevices()
+  assert.equal(state.devicesLoadError.value, false)
+  assert.deepEqual(plain(state.availableDevices.value), [])
+
+  await state.loadDevices()
+  assert.equal(state.devicesLoadError.value, false)
+  assert.equal(state.availableDevices.value.length, 1)
+
+  const template = await readFile(resolve(frontend, 'src/views/app-automation/test-cases/TestCaseList.vue'), 'utf8')
+  assert.match(template, /v-if="devicesLoadError"[\s\S]*?@click="loadDevices"/)
+  assert.match(template, /v-else-if="devicesLoadAttempted && !devicesLoading && availableDevices.length === 0"/)
+})
+
+test('suite case selector keeps project scope, blocks partial data, and retries load errors', async () => {
+  const seenParams = []
+  const rows = Array.from({ length: 101 }, (_, index) => ({ id: index + 1, name: `Case ${index + 1}` }))
+  let fail = true
+  const { state } = await setupSuiteList({
+    getAllAppTestCases: async params => {
+      seenParams.push(plain(params))
+      if (fail) throw new Error('case page failed')
+      return rows
+    },
+  })
+  state.suiteForm.value.project = 8
+  state.selectedCases.value = [{ id: 999, name: 'stale project case' }]
+
+  await state.onSuiteProjectChange()
+  assert.equal(state.casesLoadError.value, true)
+  assert.deepEqual(plain(state.selectedCases.value), [])
+  assert.deepEqual(plain(state.allTestCases.value), [])
+
+  fail = false
+  await state.loadAllTestCases()
+  assert.equal(state.casesLoadError.value, false)
+  assert.equal(state.allTestCases.value.length, 101)
+  assert.deepEqual(seenParams, [{ project: 8 }, { project: 8 }])
+
+  const template = await readFile(resolve(frontend, 'src/views/app-automation/suites/SuiteList.vue'), 'utf8')
+  assert.match(template, /v-if="casesLoadError"[\s\S]*?@click="loadAllTestCases"/)
+  assert.match(template, /:disabled="casesLoading \|\| casesLoadError"/)
+  assert.match(template, /v-if="!casesLoading && filteredAvailableCases.length === 0"/)
 })

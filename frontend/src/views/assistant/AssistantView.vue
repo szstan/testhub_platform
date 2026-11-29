@@ -78,7 +78,7 @@
                 circle 
                 :icon="Promotion" 
                 :disabled="!inputMessage.trim()"
-                @click="sendMessage"
+                @click="sendMessage()"
               />
             </div>
           </div>
@@ -114,6 +114,12 @@
               <div class="message-status" v-if="message.isPending">
                 <el-icon class="is-loading"><Loading /></el-icon> {{ $t('assistant.thinking') }}
               </div>
+              <div class="message-status message-failed" v-else-if="message.delivery_status === 'failed'">
+                <span>{{ message.delivery_error || $t('assistant.messages.sendFailed') }}</span>
+                <el-button link type="danger" :disabled="sending" @click="retryMessage(message)">
+                  {{ $t('assistant.messages.retry') }}
+                </el-button>
+              </div>
             </div>
           </div>
           
@@ -136,7 +142,7 @@
               type="primary" 
               class="send-btn"
               :disabled="!inputMessage.trim() || sending"
-              @click="sendMessage"
+              @click="sendMessage()"
             >
               <el-icon><Promotion /></el-icon>
             </el-button>
@@ -149,7 +155,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '@/stores/user'
@@ -169,6 +175,7 @@ const messages = ref([])
 const inputMessage = ref('')
 const sending = ref(false)
 const messagesContainer = ref(null)
+let sessionSelectionGeneration = 0
 
 const handleCommand = (command) => {
   if (command === 'logout') {
@@ -227,6 +234,7 @@ const scrollToBottom = () => {
 
 // 开启新会话
 const startNewChat = () => {
+  sessionSelectionGeneration += 1
   currentSession.value = { title: t('assistant.newChat') } // 临时会话对象
   messages.value = []
   inputMessage.value = ''
@@ -235,15 +243,20 @@ const startNewChat = () => {
 // 切换会话
 const switchToSession = async (session) => {
   if (currentSession.value?.id === session.id) return
-  
+
+  const selectionGeneration = ++sessionSelectionGeneration
+  currentSession.value = { ...session }
+  messages.value = []
   try {
-    currentSession.value = { ...session }
     const response = await api.get(`/assistant/sessions/${session.id}/messages/`)
+    if (selectionGeneration !== sessionSelectionGeneration || currentSession.value?.id !== session.id) return
     messages.value = response.data
     scrollToBottom()
   } catch (error) {
     console.error('Load messages failed:', error)
-    ElMessage.error(t('assistant.messages.loadMessageFailed'))
+    if (selectionGeneration === sessionSelectionGeneration && currentSession.value?.id === session.id) {
+      ElMessage.error(t('assistant.messages.loadMessageFailed'))
+    }
   }
 }
 
@@ -277,97 +290,97 @@ const handleEnter = (e) => {
 }
 
 // 发送消息
-const sendMessage = async () => {
-  const text = inputMessage.value.trim()
+const sendMessage = async (messageText) => {
+  const explicitText = typeof messageText === 'string'
+  const text = (explicitText ? messageText : inputMessage.value).trim()
   if (!text || sending.value) return
-  
-  inputMessage.value = ''
+
+  const selectionGeneration = sessionSelectionGeneration
+  const initiatingSession = currentSession.value
+  if (!explicitText) inputMessage.value = ''
   sending.value = true
-  
-  // 1. 立即上屏用户消息
+
+  const optimisticId = `optimistic-user-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const pendingId = `optimistic-assistant-${Date.now()}-${Math.random().toString(36).slice(2)}`
   const tempUserMsg = {
+    id: optimisticId,
     role: 'user',
     content: text,
+    delivery_status: 'pending',
     created_at: new Date().toISOString()
   }
-  messages.value.push(tempUserMsg)
-  
-  // 2. 添加一个临时的"思考中"消息
   const tempAiMsg = {
+    id: pendingId,
     role: 'assistant',
     content: '',
     isPending: true
   }
-  messages.value.push(tempAiMsg)
+  messages.value.push(tempUserMsg, tempAiMsg)
   scrollToBottom()
-  
+
   try {
-    // 如果是新会话（没有ID），先创建会话
-    let sessionId = currentSession.value?.id
-    let isFirstMessage = false
-    
-    if (!sessionId) {
-      isFirstMessage = true
+    let sessionRecord = initiatingSession
+    if (!sessionRecord?.id) {
       const newSessionId = `session_${Date.now()}_${Math.random().toString(36).substring(2, 15)}`
-      // 智能生成标题（取前10个字）
       const title = text.length > 10 ? text.substring(0, 10) + '...' : text
-      
       const sessionRes = await api.post('/assistant/sessions/', {
         session_id: newSessionId,
-        title: title
+        title
       })
-      
-      currentSession.value = sessionRes.data
-      sessionId = currentSession.value.session_id // 注意：后端返回的是对象，这里需要用 session_id 字段
-      
-      // 立即添加到历史列表
-      historySessions.value.unshift(currentSession.value)
-    } else {
-      // 如果是已有会话，使用 session_id 字段
-      sessionId = currentSession.value.session_id
+      sessionRecord = sessionRes.data
+      if (selectionGeneration === sessionSelectionGeneration) currentSession.value = sessionRecord
+      const historyIndex = historySessions.value.findIndex(s => s.id === sessionRecord.id)
+      if (historyIndex === -1) historySessions.value.unshift(sessionRecord)
+      else historySessions.value[historyIndex] = sessionRecord
     }
-    
-    // 3. 发送请求
+
     const response = await api.post('/assistant/chat/send_message/', {
-      session_id: sessionId,
+      session_id: sessionRecord.session_id,
       message: text
     }, {
       timeout: 60000
     })
-    
-    // 4. 替换临时消息为真实消息
-    messages.value.pop() // 移除思考中
-    messages.value.pop() // 移除临时用户消息（因为后端返回了完整的用户消息对象）
-    
-    messages.value.push(response.data.user_message)
-    messages.value.push(response.data.assistant_message)
-    
-    // 更新会话的 conversation_id
-    if (response.data.conversation_id && currentSession.value) {
-      currentSession.value.conversation_id = response.data.conversation_id
+
+    if (response.data.conversation_id) {
+      sessionRecord.conversation_id = response.data.conversation_id
     }
-    
-    // 如果是第一次对话，更新历史列表中的会话信息（比如 updated_at）
-    if (!isFirstMessage) {
-      const index = historySessions.value.findIndex(s => s.id === currentSession.value.id)
-      if (index !== -1) {
-        historySessions.value[index] = { ...currentSession.value, updated_at: new Date().toISOString() }
-        // 重新排序（移到最前）
-        const updatedSession = historySessions.value.splice(index, 1)[0]
-        historySessions.value.unshift(updatedSession)
+    sessionRecord.updated_at = new Date().toISOString()
+    const historyIndex = historySessions.value.findIndex(s => s.id === sessionRecord.id)
+    if (historyIndex !== -1) {
+      historySessions.value.splice(historyIndex, 1)
+      historySessions.value.unshift({ ...sessionRecord })
+    }
+
+    if (selectionGeneration === sessionSelectionGeneration && currentSession.value?.id === sessionRecord.id) {
+      const userIndex = messages.value.findIndex(message => message.id === optimisticId)
+      const pendingIndex = messages.value.findIndex(message => message.id === pendingId)
+      if (userIndex !== -1 && pendingIndex !== -1) {
+        messages.value.splice(userIndex, 2, response.data.user_message, response.data.assistant_message)
       }
+      currentSession.value = { ...sessionRecord }
     }
-    
   } catch (error) {
     console.error('Send failed:', error)
-    // 移除临时消息，显示错误
-    messages.value.pop() // 移除思考中
+    if (selectionGeneration === sessionSelectionGeneration) {
+      const pendingIndex = messages.value.findIndex(message => message.id === pendingId)
+      if (pendingIndex !== -1) messages.value.splice(pendingIndex, 1)
+      const userIndex = messages.value.findIndex(message => message.id === optimisticId)
+      const persistedFailure = error.response?.data?.user_message
+      if (userIndex !== -1 && persistedFailure) {
+        messages.value.splice(userIndex, 1, persistedFailure)
+      } else if (userIndex !== -1) {
+        messages.value[userIndex].delivery_status = 'failed'
+        messages.value[userIndex].delivery_error = error.response?.data?.error || t('assistant.messages.sendFailed')
+      }
+    }
     ElMessage.error(error.response?.data?.error || t('assistant.messages.sendFailed'))
   } finally {
     sending.value = false
-    scrollToBottom()
+    if (selectionGeneration === sessionSelectionGeneration) scrollToBottom()
   }
 }
+
+const retryMessage = (message) => sendMessage(message.content)
 
 // 加载历史
 const loadHistory = async () => {
@@ -767,6 +780,8 @@ onMounted(() => {
           gap: 6px;
           font-size: 13px;
           color: #909399;
+
+          &.message-failed { color: #a8071a; }
           
           .is-loading {
             animation: rotating 2s linear infinite;

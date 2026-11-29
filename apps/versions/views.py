@@ -4,10 +4,10 @@ from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters
 from django.db import models, transaction
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from apps.projects.access import user_can_write_project, writable_projects
 from .models import Version
-from .serializers import VersionSerializer, VersionCreateSerializer
+from .serializers import VersionSerializer, VersionCreateSerializer, VersionUpdateSerializer
 from apps.projects.models import Project
 
 
@@ -69,6 +69,23 @@ class VersionDetailView(generics.RetrieveUpdateDestroyAPIView):
     """版本详情视图"""
     serializer_class = VersionSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def get_serializer_class(self):
+        if self.request.method in {'PUT', 'PATCH'}:
+            return VersionUpdateSerializer
+        return VersionSerializer
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        visible = self.get_object()
+        instance = Version.objects.select_for_update().filter(pk=visible.pk).first()
+        if instance is None:
+            raise NotFound()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        return Response(serializer.data)
     
     def get_queryset(self):
         return Version.objects.filter(
@@ -85,6 +102,14 @@ class VersionDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def perform_update(self, serializer):
         self._require_write_scope(serializer.instance)
+        project_ids = serializer.validated_data.get('project_ids')
+        if project_ids is not None:
+            target_ids = set(
+                writable_projects(self.request.user, Project.objects.filter(pk__in=project_ids))
+                .values_list('pk', flat=True)
+            )
+            if target_ids != set(project_ids):
+                raise PermissionDenied('没有权限修改所有目标关联项目中的版本')
         serializer.save()
 
     def perform_destroy(self, instance):

@@ -70,6 +70,7 @@ export default {
   timeStart: 'Start time',
   timeEnd: 'End time',
   approve: 'Approve',
+  awaitingIndependentApproval: 'Awaiting an independent administrator',
   reject: 'Reject',
   pending: 'Pending',
   statusPending: 'Pending',

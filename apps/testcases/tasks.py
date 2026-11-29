@@ -65,7 +65,7 @@ def sync_testcase_profile(self, profile_id: int, actor_id: int):
 
     from apps.projects.access import user_can_write_project
     from .models import TestCaseSyncProfile
-    from .sync import TestCaseSyncError, sync_profile
+    from .sync import TestCaseSyncError, _SyncProfileFenceError, _lock_current_sync_profile, sync_profile
 
     task_id = self.request.id or ''
     if not task_id:
@@ -91,8 +91,29 @@ def sync_testcase_profile(self, profile_id: int, actor_id: int):
 
     try:
         summary = sync_profile(profile, actor=actor, expected_task_id=task_id)
+        result = {
+            'profile_id': summary.profile_id,
+            'provider': summary.provider,
+            'commit': summary.commit,
+            'files': summary.files,
+            'created': summary.created,
+            'updated': summary.updated,
+            'skipped': summary.skipped,
+            'conflicts': summary.conflicts,
+            'warnings': summary.warnings,
+        }
+        with transaction.atomic():
+            current_profile = _lock_current_sync_profile(
+                profile, actor, expected_task_id=task_id,
+            )
+            current_profile.sync_status = 'completed'
+            current_profile.sync_error = ''
+            current_profile.sync_result = result
+            current_profile.save(update_fields=[
+                'sync_status', 'sync_error', 'sync_result', 'updated_at',
+            ])
     except Exception as exc:
-        TestCaseSyncProfile.objects.filter(
+        updated = TestCaseSyncProfile.objects.filter(
             pk=profile_id, sync_task_id=task_id, sync_status='running',
         ).update(
             sync_status='failed',
@@ -102,9 +123,13 @@ def sync_testcase_profile(self, profile_id: int, actor_id: int):
             ),
             updated_at=timezone.now(),
         )
+        # Superseded/deleted claims are a successful no-op. Permission or
+        # configuration failures on the current claim still fail visibly.
+        if isinstance(exc, _SyncProfileFenceError) and not updated:
+            return
         raise
 
-    result = {
+    return {
         'profile_id': summary.profile_id,
         'provider': summary.provider,
         'commit': summary.commit,
@@ -115,9 +140,3 @@ def sync_testcase_profile(self, profile_id: int, actor_id: int):
         'conflicts': summary.conflicts,
         'warnings': summary.warnings,
     }
-    TestCaseSyncProfile.objects.filter(
-        pk=profile_id, sync_task_id=task_id, sync_status='running',
-    ).update(
-        sync_status='completed', sync_error='', sync_result=result,
-        updated_at=timezone.now(),
-    )

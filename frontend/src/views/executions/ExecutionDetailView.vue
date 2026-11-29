@@ -37,7 +37,7 @@
               </span>
             </div>
             <el-button
-              v-if="dirtyCount(run) > 0"
+              v-if="run.can_write === true && dirtyCount(run) > 0"
               size="small"
               type="primary"
               :loading="batchRunId === run.id"
@@ -83,7 +83,7 @@
         </div>
 
         <!-- 批量操作按钮 -->
-        <div v-if="selectedCases.length > 0" class="batch-actions">
+        <div v-if="run.can_write === true && selectedCases.length > 0" class="batch-actions">
           <el-button
             type="danger"
             :icon="Delete"
@@ -96,25 +96,26 @@
         <!-- 用例表格 -->
         <el-table
           ref="tableRef"
-          :data="paginatedCases(run.run_cases)"
+          :data="paginatedCases(run.run_cases, run)"
           style="width: 100%"
           class="execution-table"
           :row-class-name="rowClassName"
           @selection-change="handleSelectionChange"
           :row-key="(row) => row.id">
-          <el-table-column type="selection" width="48" :reserve-selection="true" />
+          <el-table-column v-if="run.can_write === true" type="selection" width="48" :reserve-selection="true" />
           <el-table-column
             type="index"
             :label="$t('execution.serialNumber')"
             width="72"
-            :index="getSerialNumber" />
+            :index="(index) => getSerialNumber(index, run)" />
           <el-table-column prop="testcase" :label="$t('execution.testCase')" min-width="250" />
           <el-table-column :label="$t('execution.executionStatus')" width="160">
             <template #default="scope">
               <el-select
                 v-model="scope.row.status"
                 size="small"
-                class="status-select">
+                class="status-select"
+                :disabled="run.can_write !== true">
                 <el-option :label="$t('execution.untested')" value="untested" />
                 <el-option :label="$t('execution.passed')" value="passed" />
                 <el-option :label="$t('execution.failed')" value="failed" />
@@ -130,26 +131,69 @@
                 :placeholder="$t('execution.commentsPlaceholder')"
                 type="textarea"
                 :rows="2"
-                size="small">
+                size="small"
+                :disabled="run.can_write !== true">
               </el-input>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('execution.actualResult')" min-width="260">
+            <template #default="scope">
+              <el-input
+                v-model="scope.row.actual_result"
+                :placeholder="$t('execution.actualResultPlaceholder')"
+                type="textarea"
+                :rows="2"
+                size="small"
+                :disabled="run.can_write !== true">
+              </el-input>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('execution.defects')" min-width="260">
+            <template #default="scope">
+              <el-select
+                :model-value="selectableDefectIds(scope.row.defects)"
+                :placeholder="$t('execution.defectsPlaceholder')"
+                :loading="defectLoadingFor(run)"
+                :disabled="run.can_write !== true || defectLoadingFor(run) || defectLoadErrorFor(run)"
+                multiple
+                filterable
+                clearable
+                collapse-tags
+                @update:model-value="scope.row.defects = $event">
+                <el-option
+                  v-for="defect in defectOptionsFor(run)"
+                  :key="defect.id"
+                  :label="defectOptionLabel(defect)"
+                  :value="defect.id" />
+              </el-select>
+              <div v-if="defectLoadingFor(run)" class="defect-option-state">
+                {{ $t('execution.defectsLoading') }}
+              </div>
+              <div v-else-if="defectLoadErrorFor(run)" class="defect-option-state defect-option-state--error">
+                <span>{{ $t('execution.defectsLoadFailed') }}</span>
+                <el-button link type="primary" @click="retryDefectOptions(run)">
+                  {{ $t('execution.retryDefects') }}
+                </el-button>
+              </div>
             </template>
           </el-table-column>
           <el-table-column :label="$t('execution.actions')" width="180" fixed="right" class-name="action-col">
             <template #default="scope">
               <div class="action-buttons">
                 <el-button
+                  v-if="run.can_write === true"
                   size="small"
                   type="primary"
                   :icon="Check"
-                  :loading="savingId === scope.row.id"
-                  :disabled="!isRowDirty(scope.row)"
+                  :loading="isCaseLocked(scope.row.id)"
+                  :disabled="!isRowDirty(scope.row) || isRowSaveBlocked(scope.row, run)"
                   @click="saveRunCase(scope.row, run)">
                   {{ $t('common.save') }}
                 </el-button>
                 <el-button
                   size="small"
                   :icon="Clock"
-                  @click="viewCaseHistory(scope.row)">
+                  @click="viewCaseHistory(scope.row, run)">
                   {{ $t('execution.viewHistory') }}
                 </el-button>
               </div>
@@ -160,13 +204,13 @@
         <!-- 分页组件 -->
         <div v-if="run.run_cases && run.run_cases.length > 0" class="pagination-container">
           <el-pagination
-            v-model:current-page="currentPage"
-            v-model:page-size="pageSize"
+            :current-page="currentPageFor(run)"
+            :page-size="pageSizeFor(run)"
             :page-sizes="[10, 20, 50, 100]"
             :total="run.run_cases.length"
             layout="total, sizes, prev, pager, next, jumper"
-            @current-change="handlePageChange"
-            @size-change="handleSizeChange">
+            @current-change="page => handlePageChange(run, page)"
+            @size-change="size => handleSizeChange(run, size)">
           </el-pagination>
         </div>
       </section>
@@ -191,6 +235,12 @@
           </template>
         </el-table-column>
         <el-table-column prop="comments" :label="$t('execution.comments')" show-overflow-tooltip />
+        <el-table-column prop="actual_result" :label="$t('execution.actualResult')" min-width="220" show-overflow-tooltip />
+        <el-table-column :label="$t('execution.defects')" min-width="220" show-overflow-tooltip>
+          <template #default="scope">
+            {{ formatDefectHistory(scope.row.defects) }}
+          </template>
+        </el-table-column>
         <el-table-column prop="executed_by.username" :label="$t('execution.executedBy')" width="120" />
         <el-table-column prop="executed_at" :label="$t('execution.executedAt')" width="180">
           <template #default="scope">
@@ -209,6 +259,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Clock, Check, Stamp, FolderOpened } from '@element-plus/icons-vue'
 import api from '@/utils/api'
+import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
 
 const { t } = useI18n()
 
@@ -217,17 +268,133 @@ const testPlan = ref({})
 const historyDialogVisible = ref(false)
 const currentCaseHistory = ref([])
 const selectedCases = ref([])
-const currentPage = ref(1)
-const pageSize = ref(10)
+const paginationByRun = ref({})
 const isDeleting = ref(false)
 const tableRef = ref(null)
 const loaded = ref(false)
+const defectOptionsByProject = ref({})
+const defectLoadingByProject = ref({})
+const defectErrorsByProject = ref({})
+const saveLocks = ref(new Set())
+const defectRequestTokens = new Map()
+const historyProjectId = ref(null)
 
-// 已保存快照：row.id -> { status, comments }，用于判断某行是否有未提交的改动
+// Saved run-case values are compared with normalized editor values; non-array
+// legacy defect values stay opaque until the selector emits an explicit array.
 const savedState = ref({})
-// 单行保存中的用例 id；批量保存中的 run.id
-const savingId = ref(null)
 const batchRunId = ref(null)
+
+const isWritableRun = (run) => run?.can_write === true
+const normalizeText = (value) => value == null ? '' : String(value)
+const normalizeDefectValue = (value) => {
+  if (!Array.isArray(value)) return value
+  return value
+    .map(defect => defect && typeof defect === 'object' ? defect.id : defect)
+    .filter(id => id != null)
+}
+const copyDraftValue = (value) => Array.isArray(value) ? [...value] : value
+const draftValues = (runCase) => ({
+  status: runCase.status,
+  comments: normalizeText(runCase.comments),
+  actual_result: normalizeText(runCase.actual_result),
+  defects: normalizeDefectValue(runCase.defects)
+})
+const sameUnknownValue = (left, right) => {
+  if (Object.is(left, right)) return true
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  try {
+    return JSON.stringify(left) === JSON.stringify(right)
+  } catch (error) {
+    return false
+  }
+}
+const sameDefects = (left, right) => {
+  const normalizedLeft = normalizeDefectValue(left)
+  const normalizedRight = normalizeDefectValue(right)
+  if (!Array.isArray(normalizedLeft) || !Array.isArray(normalizedRight)) {
+    return sameUnknownValue(normalizedLeft, normalizedRight)
+  }
+  return normalizedLeft.length === normalizedRight.length && normalizedLeft.every((id, index) => Object.is(id, normalizedRight[index]))
+}
+const sameDraftField = (field, left, right) => field === 'defects'
+  ? sameDefects(left, right)
+  : Object.is(left, right)
+const setProjectState = (state, key, value) => {
+  state.value = { ...state.value, [key]: value }
+}
+const defectProjectId = (defect) => {
+  if (defect?.project_id != null) return defect.project_id
+  if (defect?.project && typeof defect.project === 'object') return defect.project.id
+  return defect?.project
+}
+const loadDefectOptions = async (projectId) => {
+  if (projectId == null || projectId === '') return
+  const key = String(projectId)
+  if (defectLoadingByProject.value[key]) return
+
+  const token = (defectRequestTokens.get(key) || 0) + 1
+  defectRequestTokens.set(key, token)
+  setProjectState(defectLoadingByProject, key, true)
+  setProjectState(defectErrorsByProject, key, false)
+  try {
+    const defects = await fetchAllApiPages(api.get, '/defects/defects/', { project: projectId })
+    if (defectRequestTokens.get(key) !== token) return
+    const scopedDefects = defects.filter(defect => {
+      const optionProjectId = defectProjectId(defect)
+      return optionProjectId == null || String(optionProjectId) === String(projectId)
+    })
+    setProjectState(defectOptionsByProject, key, scopedDefects)
+  } catch (error) {
+    if (defectRequestTokens.get(key) !== token) return
+    setProjectState(defectOptionsByProject, key, [])
+    setProjectState(defectErrorsByProject, key, true)
+  } finally {
+    if (defectRequestTokens.get(key) === token) setProjectState(defectLoadingByProject, key, false)
+  }
+}
+const defectProjectKey = (run) => run?.project_id == null ? null : String(run.project_id)
+const defectOptionsFor = (run) => {
+  const key = defectProjectKey(run)
+  return key == null ? [] : defectOptionsByProject.value[key] || []
+}
+const defectLoadingFor = (run) => {
+  const key = defectProjectKey(run)
+  return key == null ? false : Boolean(defectLoadingByProject.value[key])
+}
+const defectLoadErrorFor = (run) => {
+  const key = defectProjectKey(run)
+  return key == null ? false : Boolean(defectErrorsByProject.value[key])
+}
+const retryDefectOptions = (run) => loadDefectOptions(run?.project_id)
+const selectableDefectIds = (value) => Array.isArray(value) ? normalizeDefectValue(value) : []
+const defectOptionLabel = (defect) => {
+  if (defect?.code && defect?.title) return `${defect.code} · ${defect.title}`
+  return defect?.code || defect?.title || `#${defect?.id}`
+}
+const formatDefectHistory = (value) => {
+  if (!Array.isArray(value) || value.length === 0) return '-'
+  const options = defectOptionsByProject.value[String(historyProjectId.value)] || []
+  return value.map(item => {
+    if (item && typeof item === 'object') return defectOptionLabel(item)
+    const match = options.find(defect => String(defect.id) === String(item))
+    return match ? defectOptionLabel(match) : `#${item}`
+  }).join(', ')
+}
+const findRunCase = (id) => {
+  for (const run of testPlan.value.test_runs || []) {
+    const runCase = (run.run_cases || []).find(item => item.id === id)
+    if (runCase) return { run, runCase }
+  }
+  return null
+}
+const isCaseLocked = (id) => saveLocks.value.has(id)
+const isRowSaveBlocked = (runCase, run) => isCaseLocked(runCase.id) || batchRunId.value === run.id
+const setCaseLocked = (id, locked) => {
+  const locks = new Set(saveLocks.value)
+  if (locked) locks.add(id)
+  else locks.delete(id)
+  saveLocks.value = locks
+}
 
 const fetchTestPlan = async () => {
   try {
@@ -235,6 +402,7 @@ const fetchTestPlan = async () => {
     const response = await api.get(`/executions/plans/${planId}/`)
     testPlan.value = response.data
     buildSavedState()
+    for (const run of testPlan.value.test_runs || []) loadDefectOptions(run.project_id)
   } catch (error) {
     ElMessage.error(t('execution.fetchDetailFailed'))
   } finally {
@@ -250,7 +418,8 @@ const buildSavedState = () => {
     for (const run of runs) {
       if (run.run_cases) {
         for (const rc of run.run_cases) {
-          map[rc.id] = { status: rc.status, comments: rc.comments || '' }
+          const values = draftValues(rc)
+          map[rc.id] = { ...values, defects: copyDraftValue(values.defects) }
         }
       }
     }
@@ -258,11 +427,11 @@ const buildSavedState = () => {
   savedState.value = map
 }
 
-// 行是否有未提交改动（状态或备注与快照不一致）
 const isRowDirty = (runCase) => {
   const saved = savedState.value[runCase.id]
   if (!saved) return false
-  return runCase.status !== saved.status || (runCase.comments || '') !== saved.comments
+  const current = draftValues(runCase)
+  return current.status !== saved.status || current.comments !== saved.comments || current.actual_result !== saved.actual_result || !sameDefects(current.defects, saved.defects)
 }
 
 // 某 run 内未提交的用例数
@@ -292,58 +461,96 @@ const recomputeProgress = (run) => {
   p.progress = p.total > 0 ? Math.round((p.tested / p.total) * 100 * 10) / 10 : 0
 }
 
-// 保存单个用例：状态 + 备注一次提交，只产生一条历史记录
+const payloadForSnapshot = (snapshot, saved) => {
+  const payload = { status: snapshot.status }
+  if (snapshot.comments !== saved.comments) payload.comments = snapshot.comments
+  if (snapshot.actual_result !== saved.actual_result) payload.actual_result = snapshot.actual_result
+  if (Array.isArray(snapshot.defects) && !sameDefects(snapshot.defects, saved.defects)) payload.defects = [...snapshot.defects]
+  return payload
+}
+
+const persistedValue = (field, returnedValue, fallback) => {
+  if (field === 'defects') return Array.isArray(returnedValue) ? normalizeDefectValue(returnedValue) : [...fallback]
+  if (field === 'comments' || field === 'actual_result') return normalizeText(returnedValue)
+  return returnedValue == null ? fallback : returnedValue
+}
+
+const commitSavedSnapshot = (runCaseId, snapshot, payload, response) => {
+  const current = findRunCase(runCaseId)?.runCase
+  const submittedFields = Object.keys(payload)
+  const responseData = response?.data && typeof response.data === 'object' ? response.data : {}
+  const saved = { ...(savedState.value[runCaseId] || {}) }
+
+  for (const field of submittedFields) {
+    const hasReturnedValue = Object.prototype.hasOwnProperty.call(responseData, field)
+    const value = persistedValue(field, hasReturnedValue ? responseData[field] : snapshot[field], snapshot[field])
+    const currentMatchesSubmission = current && sameDraftField(field, draftValues(current)[field], snapshot[field])
+    saved[field] = copyDraftValue(current && !currentMatchesSubmission ? snapshot[field] : value)
+    if (currentMatchesSubmission) current[field] = copyDraftValue(value)
+  }
+  savedState.value = { ...savedState.value, [runCaseId]: saved }
+}
+
 const saveRunCase = async (runCase, run) => {
-  if (!isRowDirty(runCase)) return
-  savingId.value = runCase.id
+  if (!isWritableRun(run) || !run.run_cases?.some(item => item.id === runCase.id) || !isRowDirty(runCase) || isRowSaveBlocked(runCase, run)) return false
+  const snapshot = draftValues(runCase)
+  const payload = payloadForSnapshot(snapshot, savedState.value[runCase.id])
+  setCaseLocked(runCase.id, true)
   try {
-    await api.patch(`/executions/run_cases/${runCase.id}/update_status/`, {
-      status: runCase.status,
-      comments: runCase.comments || ''
-    })
-    // 本地同步快照 -> 行变为"已保存"
-    savedState.value[runCase.id] = { status: runCase.status, comments: runCase.comments || '' }
-    if (run) recomputeProgress(run)
+    const response = await api.patch(`/executions/run_cases/${runCase.id}/update_status/`, payload)
+    commitSavedSnapshot(runCase.id, snapshot, payload, response)
+    const currentRun = findRunCase(runCase.id)?.run || run
+    if (currentRun) recomputeProgress(currentRun)
     ElMessage.success(t('execution.statusUpdateSuccess'))
+    return true
   } catch (error) {
     ElMessage.error(t('execution.statusUpdateFailed'))
+    return false
   } finally {
-    savingId.value = null
+    setCaseLocked(runCase.id, false)
   }
 }
 
-// 批量保存某 run 内所有未提交用例
 const saveAllInRun = async (run) => {
-  const dirty = (run.run_cases || []).filter(rc => isRowDirty(rc))
-  if (!dirty.length) return
+  if (!isWritableRun(run) || batchRunId.value !== null) return false
+  const dirty = (run.run_cases || []).filter(rc => isRowDirty(rc) && !isCaseLocked(rc.id))
+  if (!dirty.length) return false
   batchRunId.value = run.id
   let ok = 0
   let fail = 0
   for (const rc of dirty) {
+    if (!isWritableRun(run) || isCaseLocked(rc.id) || !isRowDirty(rc)) continue
+    const snapshot = draftValues(rc)
+    const payload = payloadForSnapshot(snapshot, savedState.value[rc.id])
+    setCaseLocked(rc.id, true)
     try {
-      await api.patch(`/executions/run_cases/${rc.id}/update_status/`, {
-        status: rc.status,
-        comments: rc.comments || ''
-      })
-      savedState.value[rc.id] = { status: rc.status, comments: rc.comments || '' }
+      const response = await api.patch(`/executions/run_cases/${rc.id}/update_status/`, payload)
+      commitSavedSnapshot(rc.id, snapshot, payload, response)
       ok++
     } catch (error) {
       fail++
+    } finally {
+      setCaseLocked(rc.id, false)
     }
   }
   recomputeProgress(run)
   batchRunId.value = null
-  if (fail > 0) {
-    ElMessage.success(t('execution.batchSavePartialSuccess', { successCount: ok, failCount: fail }))
+  if (ok === 0 && fail === 0) return false
+  if (fail > 0 && ok > 0) {
+    ElMessage.warning(t('execution.batchSavePartialSuccess', { successCount: ok, failCount: fail }))
+  } else if (fail > 0) {
+    ElMessage.error(t('execution.batchSavePartialSuccess', { successCount: ok, failCount: fail }))
   } else {
     ElMessage.success(t('execution.batchSaveSuccess', { count: ok }))
   }
+  return fail === 0
 }
 
-const viewCaseHistory = async (runCase) => {
+const viewCaseHistory = async (runCase, run) => {
   try {
     const response = await api.get(`/executions/run_cases/${runCase.id}/history/`)
     currentCaseHistory.value = response.data
+    historyProjectId.value = run?.project_id ?? findRunCase(runCase.id)?.run?.project_id ?? null
     historyDialogVisible.value = true
   } catch (error) {
     ElMessage.error(t('execution.fetchHistoryFailed'))
@@ -352,7 +559,7 @@ const viewCaseHistory = async (runCase) => {
 
 // 处理选择变化
 const handleSelectionChange = (selection) => {
-  selectedCases.value = selection
+  selectedCases.value = selection.filter(runCase => isWritableRun(findRunCase(runCase.id)?.run))
 }
 
 // 清空所有表格选择（tableRef 在 v-for 下可能是数组）
@@ -364,14 +571,15 @@ const clearAllSelections = () => {
 
 // 批量删除：本地移除 + 重算进度（不整页刷新，保留其他行未提交草稿）
 const batchDeleteCases = async () => {
-  if (selectedCases.value.length === 0) {
+  let writableSelection = selectedCases.value.filter(runCase => isWritableRun(findRunCase(runCase.id)?.run))
+  if (writableSelection.length === 0) {
     ElMessage.warning(t('execution.selectCasesFirst'))
     return
   }
 
   try {
     await ElMessageBox.confirm(
-      t('execution.batchDeleteCasesConfirm', { count: selectedCases.value.length }),
+      t('execution.batchDeleteCasesConfirm', { count: writableSelection.length }),
       t('common.warning'),
       {
         confirmButtonText: t('common.confirm'),
@@ -380,12 +588,22 @@ const batchDeleteCases = async () => {
       }
     )
 
+    writableSelection = writableSelection.filter(runCase => isWritableRun(findRunCase(runCase.id)?.run))
+    if (writableSelection.length === 0) {
+      ElMessage.warning(t('execution.selectCasesFirst'))
+      return
+    }
+
     isDeleting.value = true
     let successCount = 0
     let failCount = 0
     const deletedIds = new Set()
 
-    for (const runCase of selectedCases.value) {
+    for (const runCase of writableSelection) {
+      if (!isWritableRun(findRunCase(runCase.id)?.run)) {
+        failCount++
+        continue
+      }
       try {
         await api.delete(`/executions/run_cases/${runCase.id}/`)
         successCount++
@@ -430,24 +648,36 @@ const batchDeleteCases = async () => {
 }
 
 // 分页相关
-const paginatedCases = (cases) => {
+const paginationFor = (run) => paginationByRun.value[run?.id] || { currentPage: 1, pageSize: 10 }
+const currentPageFor = (run) => paginationFor(run).currentPage
+const pageSizeFor = (run) => paginationFor(run).pageSize
+const updatePagination = (run, updates) => {
+  if (run?.id == null) return
+  paginationByRun.value = {
+    ...paginationByRun.value,
+    [run.id]: { ...paginationFor(run), ...updates },
+  }
+}
+const paginatedCases = (cases, run) => {
   if (!cases) return []
-  const start = (currentPage.value - 1) * pageSize.value
-  const end = start + pageSize.value
-  return cases.slice(start, end)
+  const page = paginationFor(run)
+  const start = (page.currentPage - 1) * page.pageSize
+  return cases.slice(start, start + page.pageSize)
 }
 
-const getSerialNumber = (index) => {
-  return (currentPage.value - 1) * pageSize.value + index + 1
+const getSerialNumber = (index, run) => {
+  const page = paginationFor(run)
+  return (page.currentPage - 1) * page.pageSize + index + 1
 }
 
-const handlePageChange = () => {
+const handlePageChange = (run, page) => {
+  updatePagination(run, { currentPage: page })
   selectedCases.value = []
   clearAllSelections()
 }
 
-const handleSizeChange = () => {
-  currentPage.value = 1
+const handleSizeChange = (run, size) => {
+  updatePagination(run, { currentPage: 1, pageSize: size })
   selectedCases.value = []
   clearAllSelections()
 }
@@ -816,6 +1046,20 @@ onMounted(() => {
 
 :deep(.execution-table .status-select .el-select__wrapper) {
   border-radius: 6px;
+}
+
+.defect-option-state {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 4px;
+  color: var(--g-ink-soft);
+  font-size: 12px;
+}
+
+.defect-option-state--error {
+  color: #b42318;
 }
 
 /* 操作列：两按钮单行 */

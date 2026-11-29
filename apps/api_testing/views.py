@@ -14,6 +14,7 @@ from apps.core.http_transport import guarded_post, guarded_request
 from apps.core.network import UnsafeOutboundURL, validate_outbound_url
 from apps.quality_intelligence.services.redaction import redact_payload
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.http import HttpResponse, FileResponse, Http404, HttpResponseNotFound
 from django.views.static import serve
 from django.conf import settings
@@ -652,6 +653,7 @@ class RequestHistoryViewSet(viewsets.ModelViewSet):
     filterset_fields = ['request__request_type', 'status_code']
     ordering = ['-executed_at']
     pagination_class = StandardPagination
+    clear_batch_size = 500
     
     def get_queryset(self):
         user = self.request.user
@@ -661,6 +663,27 @@ class RequestHistoryViewSet(viewsets.ModelViewSet):
             'request', 'environment', 'executed_by',
             'request__created_by', 'environment__created_by', 'environment__project'
         ).distinct()
+
+    @action(detail=False, methods=['post'], url_path='clear')
+    def clear(self, request):
+        request_type = request.data.get('request_type')
+        if request_type not in {'HTTP', 'WEBSOCKET'}:
+            raise ValidationError({'request_type': '必须选择 HTTP 或 WEBSOCKET'})
+
+        queryset = self.get_queryset().filter(request__request_type=request_type)
+        with transaction.atomic():
+            ids = list(queryset.order_by('pk').values_list('pk', flat=True)[:self.clear_batch_size])
+            deleted_count = 0
+            if ids:
+                deleted_count, _ = RequestHistory.objects.filter(pk__in=ids).delete()
+            remaining_count = queryset.count()
+
+        return Response({
+            'scope': request_type,
+            'deleted_count': deleted_count,
+            'remaining_count': remaining_count,
+            'batch_size': self.clear_batch_size,
+        })
 
     @action(detail=False, methods=['post'], url_path='batch-delete')
     def batch_delete(self, request):
@@ -2254,8 +2277,9 @@ class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = NotificationLog.objects.all()
     serializer_class = NotificationLogSerializer
     permission_classes = [IsAuthenticated]
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['status', 'notification_type']
+    search_fields = ['task_name']
     ordering = ['-created_at']
     
     def get_queryset(self):
@@ -2274,6 +2298,32 @@ class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
                 task__created_by=user
             )
         ).distinct()
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        params = self.request.query_params
+        start_value = params.get('start_date')
+        end_value = params.get('end_date')
+        errors = {}
+        dates = {}
+        for name, value in (('start_date', start_value), ('end_date', end_value)):
+            try:
+                parsed = parse_date(value) if value else None
+            except ValueError:
+                parsed = None
+            if value and parsed is None:
+                errors[name] = '日期格式必须为 YYYY-MM-DD，且必须为有效日期'
+            dates[name] = parsed
+        start_date, end_date = dates['start_date'], dates['end_date']
+        if errors:
+            raise ValidationError(errors)
+        if start_date and end_date and start_date > end_date:
+            raise ValidationError({'end_date': '结束日期不能早于开始日期'})
+        if start_date:
+            queryset = queryset.filter(created_at__date__gte=start_date)
+        if end_date:
+            queryset = queryset.filter(created_at__date__lte=end_date)
+        return queryset
     
     @action(detail=True, methods=['get'], url_path='detail')
     def get_notification_detail(self, request, pk=None):

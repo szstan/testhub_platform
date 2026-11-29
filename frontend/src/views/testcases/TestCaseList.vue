@@ -19,17 +19,17 @@
           <el-icon><Download /></el-icon>
           {{ $t('testcase.downloadImportTemplate') }}
         </el-button>
-        <el-button type="warning" @click="openImportDialog">
+        <el-button v-if="writableProjects.length > 0" type="warning" @click="openImportDialog">
           <el-icon><Upload /></el-icon>
           {{ $t('testcase.importCases') }}
         </el-button>
         <el-button @click="goToImportRecords">
           {{ $t('testcase.importRecords') }}
         </el-button>
-        <el-button @click="router.push({ name: 'TestCaseSync' })">
+        <el-button v-if="writableProjects.length > 0" @click="router.push({ name: 'TestCaseSync' })">
           {{ $t('testcase.sync.nav') }}
         </el-button>
-        <el-button type="primary" @click="$router.push('/ai-generation/testcases/create')">
+        <el-button v-if="writableProjects.length > 0" type="primary" @click="$router.push('/ai-generation/testcases/create')">
           <el-icon><Plus /></el-icon>
           {{ $t('testcase.newCase') }}
         </el-button>
@@ -79,7 +79,7 @@
           style="width: 100%"
           height="100%"
           @selection-change="handleSelectionChange">
-          <el-table-column type="selection" width="55" />
+          <el-table-column type="selection" width="55" :selectable="canSelectCase" />
           <el-table-column type="index" :label="$t('testcase.serialNumber')" width="80" :index="getSerialNumber" />
           <el-table-column prop="title" :label="$t('testcase.caseTitle')" min-width="250">
             <template #default="{ row }">
@@ -132,8 +132,8 @@
           </el-table-column>
           <el-table-column :label="$t('project.actions')" width="150" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" @click="editTestCase(row)">{{ $t('common.edit') }}</el-button>
-              <el-button size="small" type="danger" @click="deleteTestCase(row)">{{ $t('common.delete') }}</el-button>
+              <el-button v-if="row.project?.can_write" size="small" @click="editTestCase(row)">{{ $t('common.edit') }}</el-button>
+              <el-button v-if="row.project?.can_write" size="small" type="danger" @click="deleteTestCase(row)">{{ $t('common.delete') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -174,7 +174,7 @@
             filterable
           >
             <el-option
-              v-for="project in projects"
+              v-for="project in writableProjects"
               :key="project.id"
               :label="project.name"
               :value="project.id"
@@ -220,7 +220,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -228,12 +228,15 @@ import { Plus, Search, Download, Delete, Upload } from '@element-plus/icons-vue'
 import api from '@/utils/api'
 import dayjs from 'dayjs'
 import * as XLSX from 'xlsx'
+import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
+import { getBlobApiErrorMessage } from '@/utils/blob-error-message.mjs'
 
 const { t } = useI18n()
 const router = useRouter()
 const loading = ref(false)
 const testcases = ref([])
 const projects = ref([])
+const writableProjects = computed(() => projects.value.filter(project => project.can_write))
 const currentPage = ref(1)
 const pageSize = ref(15)
 const total = ref(0)
@@ -315,6 +318,8 @@ const deleteTestCase = async (testcase) => {
 }
 
 // 处理选择变化
+const canSelectCase = (testcase) => Boolean(testcase.project?.can_write)
+
 const handleSelectionChange = (selection) => {
   selectedTestCases.value = selection
 }
@@ -412,12 +417,6 @@ const getVersionsTooltip = (versions) => {
   return versions.map(v => v.name + (v.is_baseline ? ' (' + t('testcase.baseline') + ')' : '')).join('、')
 }
 
-// 将HTML的<br>标签转换为换行符（用于Excel导出）
-const convertBrToNewline = (text) => {
-  if (!text) return ''
-  return text.replace(/<br\s*\/?>/gi, '\n')
-}
-
 const exportToExcel = async () => {
   try {
     loading.value = true
@@ -485,9 +484,9 @@ const exportToExcel = async () => {
         testcase.title || '',
         testcase.project?.name || '',
         versions,
-        convertBrToNewline(testcase.preconditions || ''),
-        convertBrToNewline(testcase.steps || ''),
-        convertBrToNewline(testcase.expected_result || ''),
+        testcase.preconditions || '',
+        testcase.steps || '',
+        testcase.expected_result || '',
         getPriorityText(testcase.priority),
         getTypeText(testcase.test_type),
         testcase.author?.username || '',
@@ -574,7 +573,7 @@ const downloadImportTemplate = async () => {
     ElMessage.success(t('testcase.downloadTemplateSuccess'))
   } catch (error) {
     console.error('Download import template failed:', error)
-    ElMessage.error(t('testcase.downloadTemplateFailed'))
+    ElMessage.error(await getBlobApiErrorMessage(error, t('testcase.downloadTemplateFailed')))
   }
 }
 
@@ -636,8 +635,7 @@ const goToImportRecords = () => {
 
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/all/')
-    projects.value = response.data.results || response.data || []
+    projects.value = await fetchAllApiPages(api.get, '/projects/', { ordering: 'id' })
   } catch (error) {
     ElMessage.error(t('testcase.fetchProjectsFailed'))
   }

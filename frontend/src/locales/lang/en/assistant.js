@@ -39,6 +39,7 @@ export default {
     loadMessageFailed: 'Failed to load messages',
     sessionDeleted: 'Session deleted',
     deleteSessionFailed: 'Failed to delete session',
+    retry: 'Retry',
     sendFailed: 'Failed to send, please try again',
     loadHistoryFailed: 'Failed to load history'
   }

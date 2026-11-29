@@ -1,13 +1,16 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from rest_framework import permissions, serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
 
-from apps.projects.access import writable_projects
-from apps.projects.models import Project
+from apps.projects.access import WRITABLE_PROJECT_ROLES, writable_projects
+from apps.projects.models import Project, ProjectMember
+from apps.users.models import User
+from apps.users.serializers import UserDirectorySerializer
 
 from .models import (
     ReviewAssignment,
@@ -21,6 +24,7 @@ from .serializers import (
     ReviewTemplateCreateSerializer,
     ReviewTemplateSerializer,
     TestCaseReviewCommentCreateSerializer,
+    TestCaseReviewCommentResolutionSerializer,
     TestCaseReviewCommentSerializer,
     TestCaseReviewCreateSerializer,
     TestCaseReviewSerializer,
@@ -91,10 +95,12 @@ class TestCaseReviewViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         readable, unreadable = readable_project_scopes(self.request.user)
-        queryset = TestCaseReview.objects.select_related('creator', 'template').prefetch_related(
+        queryset = TestCaseReview.objects.select_related(
+            'creator', 'template', 'parent_review',
+        ).prefetch_related(
             'projects', 'testcases', 'reviewers', 'comments__testcase',
             'comments__author', 'reviewassignment_set__reviewer',
-            'template__project', 'template__default_reviewers',
+            'template__project', 'template__default_reviewers', 'follow_up_reviews',
         ).filter(
             projects__in=readable,
         ).exclude(
@@ -138,6 +144,21 @@ class TestCaseReviewViewSet(viewsets.ModelViewSet):
         )
         validate_review_template(self.request.user, template, target_ids)
 
+        parent = serializer.validated_data.get('parent_review') if not instance else None
+        if parent is not None:
+            if parent.creator_id != self.request.user.pk:
+                raise PermissionDenied('只有原评审创建人可以发起下一轮')
+            if parent.status != 'rejected':
+                raise serializers.ValidationError({'parent_review_id': '仅拒绝的评审可以发起下一轮'})
+            parent_project_ids = set(parent.projects.values_list('pk', flat=True))
+            validate_project_scope(self.request.user, parent_project_ids)
+            if target_ids != parent_project_ids:
+                raise serializers.ValidationError({'projects': '下一轮必须沿用原评审项目'})
+            parent_testcase_ids = set(parent.testcases.values_list('pk', flat=True))
+            testcase_ids = {testcase.pk for testcase in testcases}
+            if testcase_ids != parent_testcase_ids:
+                raise serializers.ValidationError({'testcases': '下一轮必须沿用原评审用例'})
+
     def get_locked_review(self):
         review = self.get_object()
         try:
@@ -172,7 +193,10 @@ class TestCaseReviewViewSet(viewsets.ModelViewSet):
         validate_project_scope(
             self.request.user, instance.projects.values_list('pk', flat=True),
         )
-        instance.delete()
+        try:
+            instance.delete()
+        except ProtectedError as exc:
+            raise serializers.ValidationError({'detail': '该评审已有复审轮次，需保留原评审历史'}) from exc
 
     @action(detail=True, methods=['post'])
     @transaction.atomic
@@ -243,6 +267,52 @@ class TestCaseReviewViewSet(viewsets.ModelViewSet):
             review.save(update_fields=['status', 'completed_at', 'updated_at'])
         return Response({'message': '评审提交成功'})
 
+    @action(detail=False, methods=['get'], url_path='eligible-reviewers')
+    def eligible_reviewers(self, request):
+        raw_projects = request.query_params.get('projects', '').strip()
+        explicit_scope = bool(raw_projects)
+        if explicit_scope:
+            tokens = raw_projects.split(',')
+            if any(not token.isdecimal() or len(token) > 19 for token in tokens):
+                raise serializers.ValidationError({'projects': '项目编号必须是正整数列表'})
+            project_ids = {int(token) for token in tokens}
+            if any(project_id < 1 or project_id > 2**63 - 1 for project_id in project_ids):
+                raise serializers.ValidationError({'projects': '项目编号必须是正整数列表'})
+            if len(project_ids) != len(tokens):
+                raise serializers.ValidationError({'projects': '项目不能重复'})
+            readable_ids = set(get_accessible_projects(request.user).filter(
+                pk__in=project_ids,
+            ).values_list('pk', flat=True))
+            if readable_ids != project_ids:
+                raise PermissionDenied('没有权限读取部分项目')
+        else:
+            project_ids = set(get_accessible_projects(request.user).values_list('pk', flat=True))
+        if not project_ids:
+            return Response([])
+
+        writable_project_ids_by_user = {}
+        for project_id, user_id in Project.objects.filter(
+            pk__in=project_ids,
+        ).values_list('pk', 'owner_id'):
+            writable_project_ids_by_user.setdefault(user_id, set()).add(project_id)
+        for project_id, user_id in ProjectMember.objects.filter(
+            project_id__in=project_ids,
+            role__in=WRITABLE_PROJECT_ROLES,
+        ).values_list('project_id', 'user_id'):
+            writable_project_ids_by_user.setdefault(user_id, set()).add(project_id)
+
+        if explicit_scope:
+            eligible_ids = {
+                user_id for user_id, writable_ids in writable_project_ids_by_user.items()
+                if project_ids.issubset(writable_ids)
+            }
+        else:
+            eligible_ids = set(writable_project_ids_by_user)
+        eligible = User.objects.filter(is_active=True).filter(
+            Q(pk__in=eligible_ids) | Q(is_staff=True) | Q(is_superuser=True),
+        ).order_by('username', 'pk')
+        return Response(UserDirectorySerializer(eligible, many=True, context={'request': request}).data)
+
     @action(detail=False, methods=['get'])
     def my_reviews(self, request):
         reviews = self.get_queryset().filter(
@@ -256,8 +326,10 @@ class TestCaseReviewCommentViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_serializer_class(self):
-        if self.action in ['create', 'update', 'partial_update']:
+        if self.action == 'create':
             return TestCaseReviewCommentCreateSerializer
+        if self.action in ['update', 'partial_update']:
+            return TestCaseReviewCommentResolutionSerializer
         return TestCaseReviewCommentSerializer
 
     def get_queryset(self):

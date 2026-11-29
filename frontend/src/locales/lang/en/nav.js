@@ -63,6 +63,7 @@ export default {
 
     // UI Automation
     elementManagement: 'Element Management',
+    pageObjectManagement: 'Page Objects',
     caseManagement: 'Case Management',
     scriptGeneration: 'Script Generation',
     scriptList: 'Script List',

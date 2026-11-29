@@ -76,6 +76,26 @@ class VersionCreateSerializer(serializers.ModelSerializer):
             instance.projects.set(project_ids)
         return instance
 
+class VersionUpdateSerializer(VersionSerializer):
+    """Preserve the read DTO while accepting validated relation changes."""
+    project_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), write_only=True, required=False,
+    )
+
+    class Meta(VersionSerializer.Meta):
+        fields = [*VersionSerializer.Meta.fields, 'project_ids']
+
+    def validate_project_ids(self, value):
+        return VersionCreateSerializer.validate_project_ids(self, value)
+
+    def update(self, instance, validated_data):
+        project_ids = validated_data.pop('project_ids', None)
+        instance = super().update(instance, validated_data)
+        if project_ids is not None:
+            instance.projects.set(project_ids)
+        return instance
+
+
 class VersionSimpleSerializer(serializers.ModelSerializer):
     """版本简单序列化器，用于在测试用例中显示"""
     class Meta:

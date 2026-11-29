@@ -84,6 +84,23 @@ class PendingListViewTest(McpRestBase):
         data = self.client.get('/api/mcp/pending/').json()
         self.assertEqual(data['count'], 1)
         self.assertEqual(data['results'][0]['status'], 'pending')
+        self.assertFalse(data['results'][0]['can_approve'])
+
+    def test_admin_list_exposes_only_independent_admin_approval(self):
+        self._make_pending()
+        requester_pending = McpPendingConfirm.objects.get(user=self.user)
+        administrator_pending = McpPendingConfirm.objects.create(
+            user=self.admin,
+            tool_name='confirm_create_testcase',
+            expires_at=timezone.now() + timedelta(minutes=5),
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        data = self.client.get('/api/mcp/pending/').json()
+        by_id = {row['id']: row for row in data['results']}
+
+        self.assertTrue(by_id[requester_pending.pk]['can_approve'])
+        self.assertFalse(by_id[administrator_pending.pk]['can_approve'])
 
     def test_expired_pending_fixed_lazily(self):
         """列表读取时将已过期的 pending 惰性修正为 expired"""

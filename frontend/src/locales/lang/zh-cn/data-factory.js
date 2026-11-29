@@ -292,6 +292,11 @@ export default {
 
   // 历史记录
   history: {
+    viewRecord: '查看记录',
+    savedInput: '已保存的输入',
+    savedOutput: '已保存的结果',
+    reuseInput: '载入输入到工具',
+    reuseUnavailable: '当前工具或输入已不可用，仍可查看或下载已保存记录。',
     title: '使用历史',
     allRecords: '所有记录',
     statistics: '统计信息',

@@ -305,8 +305,6 @@ class ApiTestCaseViewSet(viewsets.ModelViewSet):
             project_id=test_case.project_id,
             test_case_id=test_case.pk,
         ).select_related('test_case', 'environment', 'executed_by')
-        from .case_tasks import reconcile_stale_api_case_executions
-        reconcile_stale_api_case_executions(queryset=queryset)
         page = self.paginate_queryset(queryset)
         serializer = ApiCaseExecutionSerializer(page, many=True)
         return self.get_paginated_response(serializer.data)
@@ -318,12 +316,33 @@ class ApiCaseExecutionViewSet(viewsets.ReadOnlyModelViewSet):
     pagination_class = CasePagination
 
     def get_queryset(self):
-        queryset = ApiCaseExecution.objects.filter(
+        return ApiCaseExecution.objects.filter(
             project__in=accessible_api_projects(self.request.user),
         ).select_related('test_case', 'environment', 'executed_by', 'project')
-        from .case_tasks import reconcile_stale_api_case_executions
-        reconcile_stale_api_case_executions(queryset=queryset)
-        return queryset
+
+    @action(detail=True, methods=['post'], url_path='cancel')
+    def cancel(self, request, pk=None):
+        execution = self.get_object()
+        with transaction.atomic():
+            current = ApiCaseExecution.objects.select_for_update().select_related(
+                'project', 'test_case', 'environment', 'executed_by',
+            ).filter(
+                pk=execution.pk,
+                project_id=execution.project_id,
+            ).first()
+            if current is None or not can_access_api_project(current.project, request.user):
+                raise Http404
+            if current.status in {'PENDING', 'RUNNING'}:
+                now = timezone.now()
+                current.cancel_requested = True
+                current.status = 'CANCELLED'
+                current.end_time = now
+                current.heartbeat_at = now
+                current.error_message = '执行已取消'
+                current.save(update_fields=[
+                    'cancel_requested', 'status', 'end_time', 'duration', 'heartbeat_at', 'error_message',
+                ])
+        return Response(self.get_serializer(current).data)
 
 
 class TestSuiteCaseViewSet(viewsets.ModelViewSet):

@@ -110,7 +110,32 @@ export function createApiCasePendingIdentityStore({ storage = () => globalThis.s
   return { get, remember, forget }
 }
 
+
 export async function apiCaseExecutionFingerprint(context) {
   const fingerprint = context?.execution_fingerprint
   return typeof fingerprint === 'string' && /^[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : ''
+}
+
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue)
+  if (!value || typeof value !== 'object') return value
+  return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableValue(value[key])]))
+}
+
+export async function apiCaseExecutionRetryFingerprint(executionFingerprint, { environmentId = null, variables = {} } = {}) {
+  if (typeof executionFingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(executionFingerprint)) return ''
+  const cryptoProvider = globalThis.crypto
+  if (!cryptoProvider?.subtle || typeof globalThis.TextEncoder !== 'function') return ''
+
+  try {
+    const value = JSON.stringify({
+      executionFingerprint,
+      environmentId: environmentId == null ? null : String(environmentId),
+      variables: stableValue(variables),
+    })
+    const digest = await cryptoProvider.subtle.digest('SHA-256', new TextEncoder().encode(value))
+    return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return ''
+  }
 }

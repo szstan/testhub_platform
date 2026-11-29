@@ -50,8 +50,8 @@
       </el-row>
 
       <el-card shadow="never" class="section-card table-card">
-        <template #header><div class="section-heading"><span>{{ t('qualityIntelligence.runDetail.items') }}</span><el-tag size="small" effect="plain">{{ items.length }}</el-tag></div></template>
-        <el-table v-loading="loadingChildren" :data="items" row-key="id">
+        <template #header><div class="section-heading"><span>{{ t('qualityIntelligence.runDetail.items') }}</span><el-tag size="small" effect="plain">{{ childTotals.items }}</el-tag></div></template>
+        <el-table v-loading="childLoading.items" :data="items" row-key="id">
           <el-table-column prop="test_key" :label="t('qualityIntelligence.table.testKey')" min-width="180" show-overflow-tooltip />
           <el-table-column prop="name" :label="t('qualityIntelligence.table.name')" min-width="160" show-overflow-tooltip />
           <el-table-column :label="t('qualityIntelligence.table.outcome')" width="130">
@@ -63,13 +63,14 @@
           </el-table-column>
           <template #empty><el-empty :description="t('qualityIntelligence.states.noItems')" /></template>
         </el-table>
+        <el-pagination v-model:current-page="childPages.items" :page-size="childPageSize" :total="childTotals.items" layout="total, prev, pager, next" @current-change="loadChild('items')" />
       </el-card>
 
       <el-row :gutter="16" class="detail-grid">
         <el-col :xs="24" :lg="12">
           <el-card shadow="never" class="section-card">
             <template #header>{{ t('qualityIntelligence.runDetail.comparisons') }}</template>
-            <el-table :data="comparisons" size="small">
+            <el-table v-loading="childLoading.comparisons" :data="comparisons" size="small">
               <el-table-column prop="metric_key" :label="t('qualityIntelligence.table.metric')" min-width="150" />
               <el-table-column prop="actual_value" :label="t('qualityIntelligence.table.actual')" width="100" />
               <el-table-column prop="baseline_value" :label="t('qualityIntelligence.table.baseline')" width="100" />
@@ -78,38 +79,41 @@
               </el-table-column>
               <template #empty><el-empty :description="t('qualityIntelligence.states.noComparisons')" /></template>
             </el-table>
+            <el-pagination v-model:current-page="childPages.comparisons" :page-size="childPageSize" :total="childTotals.comparisons" layout="total, prev, pager, next" @current-change="loadChild('comparisons')" />
           </el-card>
         </el-col>
         <el-col :xs="24" :lg="12">
           <el-card shadow="never" class="section-card">
             <template #header>{{ t('qualityIntelligence.runDetail.evidence') }}</template>
-            <div v-if="evidence.length" class="evidence-list">
+            <div v-if="evidence.length" v-loading="childLoading.evidence" class="evidence-list">
               <div v-for="entry in evidence" :key="entry.id" class="evidence-row">
                 <div class="evidence-meta"><el-tag size="small" effect="plain">{{ entry.evidence_type }}</el-tag><span>{{ entry.availability }}</span></div>
                 <p>{{ entry.snippet || entry.source_field || t('qualityIntelligence.runDetail.noSnippet') }}</p>
               </div>
             </div>
             <el-empty v-else :description="t('qualityIntelligence.states.noEvidence')" />
+            <el-pagination v-model:current-page="childPages.evidence" :page-size="childPageSize" :total="childTotals.evidence" layout="total, prev, pager, next" @current-change="loadChild('evidence')" />
           </el-card>
         </el-col>
       </el-row>
 
       <el-card shadow="never" class="section-card failure-card">
         <template #header>{{ t('qualityIntelligence.runDetail.failures') }}</template>
-        <el-table :data="failures" size="small">
+        <el-table v-loading="childLoading.failures" :data="failures" size="small">
           <el-table-column prop="taxonomy_code" :label="t('qualityIntelligence.table.taxonomy')" width="150" />
           <el-table-column prop="subtype" :label="t('qualityIntelligence.table.subtype')" width="150" />
           <el-table-column prop="signature" :label="t('qualityIntelligence.table.signature')" min-width="180" show-overflow-tooltip />
           <el-table-column prop="classifier" :label="t('qualityIntelligence.table.classifier')" width="120" />
           <template #empty><el-empty :description="t('qualityIntelligence.states.noFailures')" /></template>
         </el-table>
+        <el-pagination v-model:current-page="childPages.failures" :page-size="childPageSize" :total="childTotals.failures" layout="total, prev, pager, next" @current-change="loadChild('failures')" />
       </el-card>
     </template>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -132,7 +136,13 @@ const evidence = ref([])
 const comparisons = ref([])
 const failures = ref([])
 const loading = ref(false)
-const loadingChildren = ref(false)
+const childPageSize = 200
+const childPages = reactive({ items: 1, evidence: 1, comparisons: 1, failures: 1 })
+const childTotals = reactive({ items: 0, evidence: 0, comparisons: 0, failures: 0 })
+const childLoading = reactive({ items: false, evidence: false, comparisons: false, failures: false })
+const childGeneration = { items: 0, evidence: 0, comparisons: 0, failures: 0 }
+const collections = { items, evidence, comparisons, failures }
+let detailGeneration = 0
 const recomputing = ref(false)
 const error = ref('')
 const rowsFrom = payload => payload?.results || payload?.items || (Array.isArray(payload) ? payload : [])
@@ -144,37 +154,60 @@ const verdictLabel = verdict => t(`qualityIntelligence.verdict.${verdict}`, verd
 const verdictType = verdict => ({ WITHIN_TOLERANCE: 'success', REGRESSED: 'danger', NO_BASELINE: 'info', NOT_COMPARABLE: 'warning', ERROR: 'danger' }[verdict] || 'info')
 const formatDate = value => value ? new Date(value).toLocaleString() : '-'
 
+const loadChild = async (kind, id = route.params.id) => {
+  const generation = ++childGeneration[kind]
+  childLoading[kind] = true
+  try {
+    const params = { page: childPages[kind], page_size: childPageSize }
+    const fetchers = {
+      items: () => getQualityRunItems(id, params),
+      evidence: () => getQualityRunEvidence(id, params),
+      comparisons: () => getQualityComparisons({ run_id: id, ...params }),
+      failures: () => getQualityFailures({ run_id: id, ...params })
+    }
+    const response = await fetchers[kind]()
+    if (generation !== childGeneration[kind] || String(id) !== String(route.params.id)) return false
+    const rows = rowsFrom(response.data)
+    collections[kind].value = rows
+    childTotals[kind] = Number(response.data?.count ?? rows.length)
+    return true
+  } catch (requestError) {
+    if (generation === childGeneration[kind] && String(id) === String(route.params.id)) {
+      error.value = requestError?.response?.data?.detail || t('qualityIntelligence.errors.loadRun')
+    }
+    return false
+  } finally {
+    if (generation === childGeneration[kind]) childLoading[kind] = false
+  }
+}
+
 const loadDetail = async () => {
+  const generation = ++detailGeneration
+  const id = route.params.id
   loading.value = true
-  loadingChildren.value = true
   error.value = ''
   try {
-    const id = route.params.id
-    const [runResponse, itemResponse, evidenceResponse, comparisonResponse, failureResponse] = await Promise.all([
+    const [runResponse] = await Promise.all([
       getQualityRun(id),
-      getQualityRunItems(id, { page_size: 200 }),
-      getQualityRunEvidence(id, { page_size: 200 }),
-      getQualityComparisons({ run_id: id, page_size: 200 }),
-      getQualityFailures({ run_id: id, page_size: 200 })
+      ...Object.keys(collections).map(kind => loadChild(kind, id))
     ])
+    if (generation !== detailGeneration || String(id) !== String(route.params.id)) return
     run.value = runResponse.data
-    items.value = rowsFrom(itemResponse.data)
-    evidence.value = rowsFrom(evidenceResponse.data)
-    comparisons.value = rowsFrom(comparisonResponse.data)
-    failures.value = rowsFrom(failureResponse.data)
   } catch (requestError) {
-    error.value = requestError?.response?.data?.detail || t('qualityIntelligence.errors.loadRun')
+    if (generation === detailGeneration) {
+      error.value = requestError?.response?.data?.detail || t('qualityIntelligence.errors.loadRun')
+    }
   } finally {
-    loading.value = false
-    loadingChildren.value = false
+    if (generation === detailGeneration) loading.value = false
   }
 }
 
 const recompute = async () => {
   recomputing.value = true
   try {
-    const response = await recomputeQualityRun(route.params.id)
-    comparisons.value = rowsFrom({ results: response.data?.comparisons })
+    await recomputeQualityRun(route.params.id)
+    childPages.comparisons = 1
+    await loadChild('comparisons')
     ElMessage.success(t('qualityIntelligence.messages.recomputed'))
   } catch (requestError) {
     ElMessage.error(requestError?.response?.data?.detail || t('qualityIntelligence.errors.recompute'))
@@ -183,6 +216,19 @@ const recompute = async () => {
   }
 }
 
+watch(() => route.params.id, () => {
+  run.value = null
+  for (const kind of Object.keys(collections)) {
+    childPages[kind] = 1
+    childTotals[kind] = 0
+    collections[kind].value = []
+  }
+  loadDetail()
+})
+onBeforeUnmount(() => {
+  detailGeneration++
+  for (const kind of Object.keys(collections)) childGeneration[kind]++
+})
 onMounted(loadDetail)
 </script>
 

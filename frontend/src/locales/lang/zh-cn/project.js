@@ -63,7 +63,21 @@ export default {
     no: '否',
     fetchDetailFailed: '获取项目详情失败',
     memberDeleteSuccess: '成员删除成功',
-    memberDeleteFailed: '删除成员失败'
+    memberDeleteFailed: '删除成员失败',
+    memberDeleteConfirm: '确定移除此项目成员吗？',
+    memberAddSuccess: '成员添加成功',
+    memberAddFailed: '添加成员失败',
+    memberUsernamePlaceholder: '输入现有账号的准确用户名',
+    memberUsernameRequired: '请输入用户名',
+    memberRoleRequired: '请选择成员角色',
+    roles: { owner: '负责人', admin: '管理员', developer: '开发者', tester: '测试者', viewer: '观察者' },
+    environmentNameRequired: '请输入环境名称',
+    environmentUrlRequired: '请输入基础 URL',
+    environmentUrlInvalid: '请输入完整有效的 URL',
+    environmentAddSuccess: '环境添加成功',
+    environmentAddFailed: '添加环境失败',
+    readOnly: '只读',
+    retry: '重试'
   },
   home: {
     // Header
@@ -134,6 +148,14 @@ export default {
     currentPassword: '当前密码',
     newPassword: '新密码',
     confirmPassword: '确认密码',
-    changePasswordButton: '修改密码'
+    changePasswordButton: '修改密码',
+    invalidEmail: '请输入有效邮箱',
+    passwordRequired: '请输入当前密码',
+    passwordLength: '新密码长度需为 8 到 128 个字符',
+    passwordMismatch: '两次新密码不一致',
+    saveSuccess: '个人资料已保存',
+    saveFailed: '个人资料保存失败',
+    passwordChanged: '密码已更新，请重新登录',
+    passwordChangeFailed: '密码修改失败'
   }
 }

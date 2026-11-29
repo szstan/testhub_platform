@@ -292,6 +292,11 @@ export default {
 
   // History
   history: {
+    viewRecord: 'View record',
+    savedInput: 'Saved input',
+    savedOutput: 'Saved output',
+    reuseInput: 'Load input into tool',
+    reuseUnavailable: 'This tool or input is no longer available. You can still inspect or download the saved record.',
     title: 'Usage History',
     allRecords: 'All Records',
     statistics: 'Statistics',

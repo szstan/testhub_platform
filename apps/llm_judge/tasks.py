@@ -305,7 +305,7 @@ def score_batch_task(self, batch_id: int, claim_token=None):
         with transaction.atomic():
             batch = JudgeBatch.objects.select_for_update().get(pk=batch_id)
             total = len(batch.cases_data or [])
-            if batch.status in ('completed', 'failed', 'partial'):
+            if batch.status in ('completed', 'failed', 'partial', 'cancelled'):
                 return {
                     'batch_id': batch.id,
                     'status': batch.status,

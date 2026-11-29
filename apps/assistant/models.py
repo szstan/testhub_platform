@@ -51,12 +51,19 @@ class ChatMessage(models.Model):
         ('user', '用户'),
         ('assistant', '助手'),
     ]
+    DELIVERY_STATUS_CHOICES = [
+        ('pending', '发送中'),
+        ('sent', '已发送'),
+        ('failed', '发送失败'),
+    ]
     
     session = models.ForeignKey(AssistantSession, on_delete=models.CASCADE, related_name='chat_messages', verbose_name='会话')
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, verbose_name='角色')
     content = models.TextField(verbose_name='消息内容')
     conversation_id = models.CharField(max_length=200, blank=True, null=True, verbose_name='Dify对话ID')
     message_id = models.CharField(max_length=200, blank=True, null=True, verbose_name='Dify消息ID')
+    delivery_status = models.CharField(max_length=10, choices=DELIVERY_STATUS_CHOICES, default='sent', verbose_name='发送状态')
+    delivery_error = models.TextField(blank=True, default='', verbose_name='发送错误')
     created_at = models.DateTimeField(default=timezone.now, verbose_name='创建时间')
     
     class Meta:

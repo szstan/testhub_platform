@@ -857,12 +857,12 @@
             </el-button>
           </div>
           <div v-if="['generate_barcode', 'generate_qrcode', 'base64_to_image'].includes(currentTool?.name)" class="image-result">
-            <div class="image-preview">
-              <img v-if="toolResult.url" :src="getImageUrl(toolResult.url)" :alt="currentTool.display_name" />
-              <div v-else class="no-image">{{ $t('dataFactory.image.generateFailed') }}</div>
+            <div v-loading="generatedImageLoading" class="image-preview">
+              <img v-if="generatedImageUrl" :src="generatedImageUrl" :alt="currentTool.display_name" />
+              <div v-else class="no-image">{{ generatedImageError || $t('dataFactory.image.generateFailed') }}</div>
             </div>
             <div class="image-actions">
-              <el-button type="primary" @click="downloadImage(toolResult)">
+              <el-button type="primary" :disabled="generatedImageLoading || !generatedImageUrl" @click="downloadImage(toolResult)">
                 <el-icon><Download /></el-icon>
                 {{ $t('dataFactory.actions.downloadImage') }}
               </el-button>
@@ -909,8 +909,9 @@
                   {{ formatDateTime(row.created_at) }}
                 </template>
               </el-table-column>
-              <el-table-column :label="$t('dataFactory.history.operation')" width="100" align="center" fixed="right">
+              <el-table-column :label="$t('dataFactory.history.operation')" width="180" align="center" fixed="right">
                 <template #default="{ row }">
+                  <el-button size="small" @click="openHistoryRecord(row)">{{ $t('dataFactory.history.viewRecord') }}</el-button>
                   <el-button size="small" type="danger" @click="deleteRecord(row)">{{ $t('dataFactory.actions.delete') }}</el-button>
                 </template>
               </el-table-column>
@@ -989,11 +990,26 @@
         </el-tab-pane>
       </el-tabs>
     </el-dialog>
+
+    <el-dialog v-model="historyDetailVisible" :title="$t('dataFactory.history.viewRecord')" width="min(900px, 95vw)">
+      <template v-if="selectedHistory">
+        <h3>{{ getToolDisplayName(selectedHistory.tool_name) }}</h3>
+        <h4>{{ $t('dataFactory.history.savedInput') }}</h4>
+        <pre class="history-json">{{ JSON.stringify(selectedHistory.input_data, null, 2) }}</pre>
+        <h4>{{ $t('dataFactory.history.savedOutput') }}</h4>
+        <pre class="history-json">{{ JSON.stringify(selectedHistory.output_data, null, 2) }}</pre>
+      </template>
+      <template #footer>
+        <el-button @click="historyDetailVisible = false">{{ $t('dataFactory.actions.cancel') }}</el-button>
+        <el-button @click="downloadHistoryRecord">{{ $t('dataFactory.actions.download') }}</el-button>
+        <el-button type="primary" @click="reuseHistoryInput">{{ $t('dataFactory.history.reuseInput') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, watch, onMounted, computed } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount, nextTick, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, ElEmpty } from 'element-plus'
@@ -1130,6 +1146,12 @@ const toolForm = ref({
   base64_str: ''
 })
 const toolResult = ref(null)
+const generatedImageUrl = ref('')
+const generatedImageLoading = ref(false)
+const generatedImageError = ref('')
+let generatedImageGeneration = 0
+const historyDetailVisible = ref(false)
+const selectedHistory = ref(null)
 const imagePreview = ref('')
 const qrCodeImage = ref('')
 const uploadRef = ref(null)
@@ -1424,6 +1446,7 @@ const openTool = (tool, category) => {
   currentCategory.value = category
   toolDialogVisible.value = true
   resetToolForm()
+  if (['json_to_csv', 'csv_to_json'].includes(tool.name)) toolForm.value.separator = ','
 }
 
 const buildInputData = () => {
@@ -1525,6 +1548,8 @@ const buildInputData = () => {
     if (toolName === 'json_to_xml') return { json_str: form.json_str, root_tag: form.root_tag || 'root' }
     if (toolName === 'xml_to_json') return { xml_str: form.xml_str }
     if (toolName === 'json_to_yaml') return { json_str: form.json_str }
+    if (toolName === 'json_to_csv') return { json_str: form.json_str, separator: form.separator || ',' }
+    if (toolName === 'csv_to_json') return { csv_str: form.csv_str, separator: form.separator || ',', has_header: form.has_header }
     if (toolName === 'yaml_to_json') return { yaml_str: form.yaml_str }
     if (toolName === 'json_diff_enhanced') return { json_str1: form.json_str1, json_str2: form.json_str2, ignore_whitespace: form.ignore_whitespace, show_only_diff: form.show_only_diff }
     if (toolName === 'jsonpath_query') return { json_str: form.json_str, jsonpath_expr: form.jsonpath_expr }
@@ -1580,7 +1605,6 @@ const executeTool = async () => {
   executing.value = true
   try {
     const input_data = buildInputData()
-    console.log('Executing tool:', currentTool.value.name, 'with input:', input_data)
     const response = await request.post('/data-factory/', {
       tool_name: currentTool.value.name,
       tool_category: currentCategory.value,
@@ -1590,7 +1614,6 @@ const executeTool = async () => {
       tags: toolForm.value.tags ? toolForm.value.tags.split(',') : []
     })
 
-    console.log('Tool execution result:', response.data)
     toolResult.value = response.data
     ElMessage.success(t('dataFactory.messages.executeSuccess'))
   } catch (error) {
@@ -1987,9 +2010,8 @@ const downloadResult = () => {
     content = '\ufeff' + content
   } else if (toolName === 'csv_to_json') {
     content = toolResult.value.result || toolResult.value
-    filename = `${toolName}_${Date.now()}.csv`
-    mimeType = 'text/csv;charset=utf-8'
-    content = '\ufeff' + content
+    filename = `${toolName}_${Date.now()}.json`
+    mimeType = 'application/json;charset=utf-8'
   } else {
     content = typeof toolResult.value === 'string' ? toolResult.value : JSON.stringify(toolResult.value, null, 2)
     filename = `${toolName}_${Date.now()}.json`
@@ -2151,28 +2173,90 @@ const formatDateTime = (dateTime) => {
   return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`
 }
 
-const getImageUrl = (url) => {
-  if (!url) return ''
-  if (url.startsWith('http')) return url
-  return `/api/data-factory/download_static_file/?filename=${url.split('/').pop()}`
+const releaseGeneratedImage = () => {
+  if (generatedImageUrl.value) URL.revokeObjectURL(generatedImageUrl.value)
+  generatedImageUrl.value = ''
 }
 
+watch(() => toolDialogVisible.value ? toolResult.value?.url : null, async (url) => {
+  const generation = ++generatedImageGeneration
+  releaseGeneratedImage()
+  generatedImageError.value = ''
+  generatedImageLoading.value = Boolean(url)
+  if (!url) return
+  try {
+    const filename = decodeURIComponent(String(url).split(/[?#]/)[0].split('/').pop())
+    const response = await request.get('/data-factory/download_static_file/', {
+      params: { filename }, responseType: 'blob'
+    })
+    if (generation !== generatedImageGeneration) return
+    generatedImageUrl.value = URL.createObjectURL(response.data)
+  } catch {
+    if (generation === generatedImageGeneration) generatedImageError.value = t('dataFactory.messages.imageReadFailed')
+  } finally {
+    if (generation === generatedImageGeneration) generatedImageLoading.value = false
+  }
+})
+
 const downloadImage = (result) => {
-  if (!result || !result.url) {
+  if (!result?.url || !generatedImageUrl.value) {
     ElMessage.error(t('dataFactory.messages.imageUrlNotFound'))
     return
   }
-  
   const link = document.createElement('a')
-  const filename = result.url.split('/').pop()
-  const downloadUrl = `/api/data-factory/download_static_file/?filename=${filename}`
-  link.href = downloadUrl
+  link.href = generatedImageUrl.value
   link.download = result.filename || 'image.png'
-  link.target = '_blank'
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
   ElMessage.success(t('dataFactory.messages.downloadStarted'))
+}
+
+const openHistoryRecord = (record) => {
+  selectedHistory.value = record
+  historyDetailVisible.value = true
+}
+
+const downloadHistoryRecord = () => {
+  if (!selectedHistory.value) return
+  const record = selectedHistory.value
+  const content = { tool_name: record.tool_name, input_data: record.input_data, output_data: record.output_data, created_at: record.created_at }
+  const url = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2)], { type: 'application/json;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${record.tool_name}_${record.id}.json`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
+const reuseHistoryInput = async () => {
+  const record = selectedHistory.value
+  if (!record) return
+  const category = categories.value.find(entry => entry.category === record.tool_category)
+  const tool = category?.tools.find(entry => entry.name === record.tool_name)
+  if (!tool || !record.input_data || typeof record.input_data !== 'object' || Array.isArray(record.input_data)) {
+    ElMessage.warning(t('dataFactory.history.reuseUnavailable'))
+    return
+  }
+  const input = JSON.parse(JSON.stringify(record.input_data))
+  openTool(tool, record.tool_category)
+  await nextTick()
+  toolForm.value = { ...toolForm.value, ...input, isSaved: false, tags: (record.tags || []).join(',') }
+  if (typeof input.flags === 'string') toolForm.value.flags = input.flags.split('')
+  if (Array.isArray(input.sequence)) toolForm.value.sequence = input.sequence.join(',')
+  if (record.tool_name === 'timestamp_convert') toolForm.value.timestamp_convert_type = input.convert_type
+  if (record.tool_name === 'unicode_convert') toolForm.value.unicode_convert_type = input.convert_type
+  if (record.tool_name === 'aes_decrypt') toolForm.value.text = input.encrypted_text
+  if (record.tool_name === 'password_strength') toolForm.value.text = input.password
+  if (record.tool_name === 'random_password') {
+    toolForm.value.char_options = ['include_uppercase', 'include_lowercase', 'include_digits', 'include_special'].filter(key => input[key])
+  }
+  toolResult.value = record.output_data
+  if (record.tool_name === 'format_json') jsonTreeData.value = parseJsonToTree(record.output_data?.result)
+  historyDetailVisible.value = false
+  showHistory.value = false
 }
 
 watch(showHistory, (newVal) => {
@@ -2187,6 +2271,12 @@ watch(historyTab, (newVal) => {
   }
 })
 
+onBeforeUnmount(() => {
+  generatedImageGeneration++
+  releaseGeneratedImage()
+  debouncedFetchHistory.cancel()
+  if (debounceTimer) clearTimeout(debounceTimer)
+})
 onMounted(async () => {
   await fetchCategories()
   fetchScenarios()
@@ -2195,6 +2285,7 @@ onMounted(async () => {
 </script>
 
 <style scoped lang="scss">
+.history-json { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .data-factory-container {
   padding: 20px;
   min-height: calc(100vh - 60px);

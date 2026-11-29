@@ -68,6 +68,7 @@ function serviceDefaults(overrides = {}) {
     duplicateApiTestCase: async () => ({ data: { id: 202 } }),
     executeApiTestCase: async () => ({ data: { id: 301, status: 'PENDING' } }),
     getApiCaseExecution: async () => ({ data: { id: 301, status: 'COMPLETED' } }),
+    cancelApiCaseExecution: async id => ({ data: { id, status: 'CANCELLED', cancel_requested: true } }),
     getApiTestCaseExecutions: async () => ({ data: { count: 0, results: [] } }),
     ...overrides
   }
@@ -115,11 +116,14 @@ function createSessionStorage() {
   }
 }
 
-async function setupEditor({ get = defaultApiGet, caseApi = {}, routeParams = {}, routeQuery = {}, confirm } = {}) {
+async function setupEditor({ get = defaultApiGet, caseApi = {}, routeParams = {}, routeQuery = {}, confirm, actorId = 1, storage, memory = new Map() } = {}) {
   const calls = []
   const api = { get: async (url, config = {}) => { calls.push({ method: 'get', url, params: plain(config.params || {}) }); return get(url, config) } }
   const route = { params: routeParams, query: routeQuery }
   const navigation = []
+  const userStore = { user: actorId == null ? null : { id: actorId } }
+  const sessionStorage = storage || createSessionStorage()
+  const pendingStore = pendingIdentity.createApiCasePendingIdentityStore({ storage: () => sessionStorage, memory })
   const methods = serviceDefaults({
     getApiTestCase: async () => ({ data: null }),
     createApiTestCase: async payload => { calls.push({ method: 'create', data: plain(payload) }); return { data: { id: 201, ...plain(payload) } } },
@@ -131,6 +135,12 @@ async function setupEditor({ get = defaultApiGet, caseApi = {}, routeParams = {}
     '@/utils/api': { default: api },
     '@/api/api-test-cases': methods,
     '@/utils/api-test-case-pagination.mjs': pagination,
+    '@/utils/api-case-pending-identity.mjs': {
+      apiCaseExecutionFingerprint: pendingIdentity.apiCaseExecutionFingerprint,
+      apiCaseExecutionRetryFingerprint: pendingIdentity.apiCaseExecutionRetryFingerprint,
+      createApiCasePendingIdentityStore: () => pendingStore
+    },
+    '@/stores/user': { useUserStore: () => userStore },
     './components/AssertionEditor.vue': { default: {} },
     './components/ApiCaseRunPanel.vue': { default: {} },
     './components/ApiCaseExecutionHistory.vue': { default: {} },
@@ -140,7 +150,7 @@ async function setupEditor({ get = defaultApiGet, caseApi = {}, routeParams = {}
     }
   }, { confirm })
   instances.push(instance)
-  return { ...instance, calls, navigation, route, methods }
+  return { ...instance, calls, navigation, route, methods, userStore, sessionStorage, pendingStore }
 }
 
 test('API service uses the frozen /test-cases routes and asynchronous execution resource', async () => {
@@ -412,9 +422,13 @@ test('editor surfaces option failures instead of treating them as an empty reque
 
 test('editor reuses idempotency key after uncertain execute failure and blocks concurrent submissions', async () => {
   const pending = deferred()
+  const started = deferred()
   const submissions = []
   let first = true
-  const saved = { id: 55, project: 7, name: 'Saved', variables: { token: 'v' }, environment: 5, status: 'active', priority: 'medium', tags: [], steps: [] }
+  const saved = {
+    id: 55, project: 7, name: 'Saved', execution_fingerprint: executionFingerprint(55),
+    variables: { token: 'v' }, environment: 5, status: 'active', priority: 'medium', tags: [], steps: []
+  }
   const instance = await setupEditor({
     routeParams: { id: '55' },
     caseApi: {
@@ -422,6 +436,7 @@ test('editor reuses idempotency key after uncertain execute failure and blocks c
       executeApiTestCase: async (id, payload) => {
         submissions.push({ id, payload: plain(payload) })
         if (first) { first = false; throw new Error('response lost') }
+        started.resolve()
         return pending.promise
       }
     }
@@ -430,9 +445,11 @@ test('editor reuses idempotency key after uncertain execute failure and blocks c
   await instance.state.runCase()
   assert.match(instance.state.pageError.value, /response lost/)
   const run = instance.state.runCase()
+  await started.promise
   await instance.state.runCase()
   assert.equal(submissions.length, 2)
-  assert.equal(submissions[0].payload.idempotency_key, submissions[1].payload.idempotency_key)
+  assert.equal(submissions[1].payload.idempotency_key, submissions[0].payload.idempotency_key)
+  assert.equal(submissions[1].payload.execution_fingerprint, executionFingerprint(55))
   assert.equal(submissions[1].payload.environment_id, 5)
   assert.deepEqual(plain(submissions[1].payload.variables), { token: 'v' })
   pending.resolve({ data: { id: 91, status: 'PENDING' } })
@@ -443,9 +460,13 @@ test('editor reuses idempotency key after uncertain execute failure and blocks c
 
 test('saving changed steps starts a new execution attempt after an uncertain run', async () => {
   const submissions = []
-  const saved = { id: 55, project: 7, name: 'Saved', variables: {}, steps: [{ request: 31, name: 'First', assertions: null }] }
+  let saved = { id: 55, project: 7, name: 'Saved', execution_fingerprint: executionFingerprint(55), variables: {}, steps: [{ request: 31, name: 'First', assertions: null }] }
   const instance = await setupEditor({ routeParams: { id: '55' }, caseApi: {
     getApiTestCase: async () => ({ data: saved }),
+    updateApiTestCase: async (id, payload) => {
+      saved = { ...saved, ...plain(payload), execution_fingerprint: executionFingerprint(id, 1) }
+      return { data: saved }
+    },
     executeApiTestCase: async (_id, payload) => { submissions.push(plain(payload)); throw new Error('response lost') }
   } })
   await instance.mount()
@@ -501,7 +522,7 @@ test('definitive client rejections show direct errors without uncertain-history 
   for (const status of [400, 401, 403, 404, 409, 429]) {
     for (const kind of ['editor', 'list']) {
       const submissions = []
-      const saved = { id: 55, project: 7, name: 'Saved', variables: {}, steps: [] }
+      const saved = { id: 55, project: 7, name: 'Saved', execution_fingerprint: executionFingerprint(55), variables: {}, steps: [] }
       const caseApi = {
         getApiTestCase: async () => ({ data: saved }),
         executeApiTestCase: async (_id, payload) => {
@@ -797,7 +818,10 @@ test('parent execution updates cannot reset the bounded polling budget', async (
   const props = reactive({ visible: true, execution: { id: 311, status: 'PENDING' }, pollIntervalMs: 1, pollLimit: 2 })
   let calls = 0
   const instance = await loadSfcSetup('src/views/api-testing/components/ApiCaseRunPanel.vue', {
-    '@/api/api-test-cases': { getApiCaseExecution: async () => { calls += 1; return { data: { id: 311, status: 'RUNNING' } } } }
+    '@/api/api-test-cases': {
+      cancelApiCaseExecution: async id => ({ data: { id, status: 'CANCELLED', cancel_requested: true } }),
+      getApiCaseExecution: async () => { calls += 1; return { data: { id: 311, status: 'RUNNING' } } }
+    }
   }, {}, props)
   instances.push(instance)
   for (let index = 0; index < 2; index += 1) {
@@ -818,7 +842,10 @@ test('execution panel polls only while open and emits terminal updates', async (
   ]
   let calls = 0
   const instance = await loadSfcSetup('src/views/api-testing/components/ApiCaseRunPanel.vue', {
-    '@/api/api-test-cases': { getApiCaseExecution: async () => ({ data: statuses[calls++] }) }
+    '@/api/api-test-cases': {
+      cancelApiCaseExecution: async id => ({ data: { id, status: 'CANCELLED', cancel_requested: true } }),
+      getApiCaseExecution: async () => ({ data: statuses[calls++] })
+    }
   }, {}, { visible: true, execution: { id: 301, status: 'PENDING' }, pollIntervalMs: 1, pollLimit: 4 })
   instances.push(instance)
   assert.equal(instance.timers.length, 1)
@@ -837,7 +864,10 @@ test('execution polling ignores a pending detail response after unmount', async 
   const pending = deferred()
   let calls = 0
   const instance = await loadSfcSetup('src/views/api-testing/components/ApiCaseRunPanel.vue', {
-    '@/api/api-test-cases': { getApiCaseExecution: async () => { calls += 1; return pending.promise } }
+    '@/api/api-test-cases': {
+      cancelApiCaseExecution: async id => ({ data: { id, status: 'CANCELLED', cancel_requested: true } }),
+      getApiCaseExecution: async () => { calls += 1; return pending.promise }
+    }
   }, {}, { visible: true, execution: { id: 302, status: 'RUNNING' }, pollIntervalMs: 1, pollLimit: 4 })
   instances.push(instance)
   instance.timers[0]()

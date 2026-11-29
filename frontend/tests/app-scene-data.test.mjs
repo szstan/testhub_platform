@@ -147,6 +147,7 @@ async function setupCaseList(sceneApi, userStore) {
     '@/stores/user': { useUserStore: () => userStore },
   }, { setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {} })
   instances.push(instance)
+  await instance.state.loadDevices()
   instance.state.form.value.deviceId = 11
   return instance
 }

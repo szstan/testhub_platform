@@ -6,6 +6,7 @@
         <el-button @click="$router.back()">{{ $t('reviewDetail.back') }}</el-button>
         <el-button v-if="canEdit" type="warning" @click="editReview">{{ $t('reviewDetail.edit') }}</el-button>
         <el-button v-if="canReview" type="success" @click="showReviewDialog">{{ $t('reviewDetail.submitReview') }}</el-button>
+        <el-button v-if="canCreateFollowUp" type="warning" @click="createFollowUpReview">{{ $t('reviewDetail.createFollowUp') }}</el-button>
       </div>
     </div>
 
@@ -35,6 +36,20 @@
           <el-descriptions-item :label="$t('reviewDetail.deadline')">{{ review.deadline ? formatDate(review.deadline) : $t('reviewDetail.none') }}</el-descriptions-item>
           <el-descriptions-item :label="$t('reviewDetail.createdAt')">{{ formatDate(review.created_at) }}</el-descriptions-item>
           <el-descriptions-item :label="$t('reviewDetail.reviewDescription')" :span="2">{{ review.description || $t('reviewDetail.none') }}</el-descriptions-item>
+          <el-descriptions-item v-if="review.parent_review" :label="$t('reviewDetail.previousRound')">
+            <el-button link type="primary" @click="viewReview(review.parent_review.id)">{{ review.parent_review.title }}</el-button>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="review.follow_up_reviews?.length" :label="$t('reviewDetail.followUpRounds')">
+            <el-button
+              v-for="round in review.follow_up_reviews"
+              :key="round.id"
+              link
+              type="primary"
+              @click="viewReview(round.id)"
+            >
+              {{ round.title }}
+            </el-button>
+          </el-descriptions-item>
         </el-descriptions>
       </el-card>
 
@@ -138,7 +153,7 @@
           <el-table-column :label="$t('reviewList.actions')" width="120">
             <template #default="{ row }">
               <el-button link type="primary" @click="viewTestcase(row.id)">{{ $t('reviewDetail.view') }}</el-button>
-              <el-button link type="success" @click="addComment(row)">{{ $t('reviewDetail.comment') }}</el-button>
+              <el-button v-if="canComment" link type="success" @click="addComment(row)">{{ $t('reviewDetail.comment') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -149,7 +164,7 @@
         <template #header>
           <div class="card-header-with-action">
             <span class="card-header">{{ $t('reviewDetail.reviewComments') }}</span>
-            <el-button type="primary" size="small" @click="showAddCommentDialog">{{ $t('reviewDetail.addComment') }}</el-button>
+            <el-button v-if="canComment" type="primary" size="small" @click="showAddCommentDialog">{{ $t('reviewDetail.addComment') }}</el-button>
           </div>
         </template>
         <div class="comments-list">
@@ -245,8 +260,8 @@
             <el-radio-button label="testcase">{{ $t('reviewDetail.testcaseComment') }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item v-if="commentForm.comment_type === 'testcase'" :label="$t('reviewDetail.relatedTestcaseLabel')">
-          <el-select v-model="commentForm.testcase" :placeholder="$t('reviewDetail.selectTestcase')">
+        <el-form-item v-if="commentForm.comment_type === 'testcase'" :label="$t('reviewDetail.relatedTestcaseLabel')" required>
+          <el-select v-model="commentForm.testcase" :placeholder="$t('reviewDetail.selectTestcase')" clearable>
             <el-option
               v-for="testcase in review.testcases"
               :key="testcase.id"
@@ -273,7 +288,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
@@ -290,6 +305,16 @@ const { t } = useI18n()
 const review = ref(null)
 const reviewDialogVisible = ref(false)
 const commentDialogVisible = ref(false)
+let disposed = false
+let reviewSequence = 0
+let loadedScope = null
+const routeReviewId = () => String(route.params.id || '')
+const captureSession = () => {
+  const actorId = userStore.user?.id
+  const generation = userStore.getSessionGeneration()
+  return () => !disposed && actorId != null && userStore.user?.is_active !== false &&
+    actorId === userStore.user?.id && generation === userStore.getSessionGeneration()
+}
 
 const reviewForm = reactive({
   status: 'approved',
@@ -324,32 +349,80 @@ const progressColor = computed(() => {
   return '#f56c6c'
 })
 
+const canWriteReview = computed(() => {
+  const projects = review.value?.projects
+  return Boolean(loadedScope?.() && String(review.value?.id) === routeReviewId() &&
+    Array.isArray(projects) && projects.length > 0 &&
+    projects.every(project => project.can_write === true))
+})
+
 const canEdit = computed(() => {
-  return review.value?.creator?.id === userStore.user?.id &&
+  return canWriteReview.value &&
+         String(review.value?.creator?.id) === String(userStore.user?.id) &&
          ['pending', 'in_progress'].includes(review.value?.status)
 })
 
 const canReview = computed(() => {
-  return review.value?.assignments?.some(a =>
-    a.reviewer.id === userStore.user?.id && a.status === 'pending'
+  return canWriteReview.value && review.value?.assignments?.some(a =>
+    String(a.reviewer.id) === String(userStore.user?.id) && a.status === 'pending'
   )
 })
 
+const canComment = computed(() => canWriteReview.value)
+
+const canCreateFollowUp = computed(() => {
+  return canWriteReview.value && review.value?.status === 'rejected' &&
+    String(review.value?.creator?.id) === String(userStore.user?.id)
+})
+
+const resetReview = () => {
+  loadedScope = null
+  review.value = null
+  reviewDialogVisible.value = false
+  commentDialogVisible.value = false
+  Object.assign(reviewForm, { status: 'approved', comment: '', checklist_results: {} })
+  Object.assign(commentForm, { comment_type: 'general', testcase: '', content: '' })
+}
+
 const fetchReview = async () => {
+  const id = routeReviewId()
+  const sequence = ++reviewSequence
+  const sessionIsCurrent = captureSession()
+  const isCurrent = () => sessionIsCurrent() && sequence === reviewSequence && routeReviewId() === id
+  resetReview()
+  if (!id || !sessionIsCurrent()) return
   try {
-    const response = await api.get(`/reviews/reviews/${route.params.id}/`)
+    const response = await api.get(`/reviews/reviews/${id}/`)
+    if (!isCurrent()) return
+    if (String(response.data?.id) !== id) throw new Error('Unexpected review response')
+    loadedScope = isCurrent
     review.value = response.data
   } catch (error) {
+    if (!isCurrent()) return
     ElMessage.error(t('reviewDetail.fetchDetailFailed'))
     router.push('/ai-generation/reviews')
   }
 }
 
 const editReview = () => {
-  router.push(`/ai-generation/reviews/${route.params.id}/edit`)
+  if (!canEdit.value) return
+  router.push(`/ai-generation/reviews/${review.value.id}/edit`)
+}
+
+const createFollowUpReview = () => {
+  if (!canCreateFollowUp.value) return
+  router.push({
+    path: '/ai-generation/reviews/create',
+    query: { parent_review: String(review.value.id) }
+  })
+}
+
+const viewReview = (id) => {
+  router.push(`/ai-generation/reviews/${id}`)
 }
 
 const showReviewDialog = () => {
+  if (!canReview.value) return
   reviewForm.status = 'approved'
   reviewForm.comment = ''
   reviewForm.checklist_results = {}
@@ -365,17 +438,23 @@ const showReviewDialog = () => {
 }
 
 const submitReview = async () => {
+  if (!canReview.value) return
+  const id = review.value.id
+  const isCurrent = loadedScope
+  const data = { ...reviewForm, checklist_results: { ...reviewForm.checklist_results } }
   try {
-    await api.post(`/reviews/reviews/${route.params.id}/submit_review/`, reviewForm)
+    await api.post(`/reviews/reviews/${id}/submit_review/`, data)
+    if (!isCurrent()) return
     ElMessage.success(t('reviewDetail.submitSuccess'))
     reviewDialogVisible.value = false
-    fetchReview()
+    await fetchReview()
   } catch (error) {
-    ElMessage.error(t('reviewDetail.submitFailed'))
+    if (isCurrent()) ElMessage.error(t('reviewDetail.submitFailed'))
   }
 }
 
 const showAddCommentDialog = () => {
+  if (!canComment.value) return
   commentForm.comment_type = 'general'
   commentForm.testcase = ''
   commentForm.content = ''
@@ -383,6 +462,7 @@ const showAddCommentDialog = () => {
 }
 
 const addComment = (testcase) => {
+  if (!canComment.value) return
   commentForm.comment_type = 'testcase'
   commentForm.testcase = testcase.id
   commentForm.content = ''
@@ -390,11 +470,17 @@ const addComment = (testcase) => {
 }
 
 const addCommentSubmit = async () => {
-  if (!commentForm.content) {
+  if (commentForm.comment_type === 'testcase' && !commentForm.testcase) {
+    ElMessage.warning(t('reviewDetail.testcaseRequired'))
+    return
+  }
+  if (!canComment.value) return
+  if (!commentForm.content.trim()) {
     ElMessage.warning(t('reviewDetail.commentRequired'))
     return
   }
 
+  const isCurrent = loadedScope
   try {
     const data = {
       review: review.value.id,
@@ -402,15 +488,17 @@ const addCommentSubmit = async () => {
       content: commentForm.content
     }
 
-    if (commentForm.comment_type === 'testcase' && commentForm.testcase) {
+    if (commentForm.comment_type === 'testcase') {
       data.testcase = commentForm.testcase
     }
 
     await api.post('/reviews/review-comments/', data)
+    if (!isCurrent()) return
     ElMessage.success(t('reviewDetail.addCommentSuccess'))
     commentDialogVisible.value = false
-    fetchReview()
+    await fetchReview()
   } catch (error) {
+    if (!isCurrent()) return
     console.error('Add comment failed:', error)
     ElMessage.error(t('reviewDetail.addCommentFailed'))
   }
@@ -526,8 +614,14 @@ const getChecklistStats = (checklistResults, checklist) => {
   return `${t('reviewDetail.checklistPass')}: ${passed}, ${t('reviewDetail.checklistFail')}: ${failed}, ${t('reviewDetail.checklistTotal')}: ${total}`
 }
 
-onMounted(() => {
+watch([routeReviewId, () => userStore.user?.id, () => userStore.getSessionGeneration()], () => {
   fetchReview()
+}, { flush: 'sync' })
+onMounted(fetchReview)
+onBeforeUnmount(() => {
+  disposed = true
+  reviewSequence += 1
+  loadedScope = null
 })
 </script>
 

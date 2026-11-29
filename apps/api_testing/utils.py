@@ -1,9 +1,13 @@
 import json
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 
 from apps.core.http_transport import guarded_request
@@ -19,41 +23,126 @@ from .models import RequestHistory
 from .variable_resolver import VariableResolver
 
 
+class ApiCaseExecutionCancelled(Exception):
+    """Raised at an API case's next interruptible boundary after cancellation."""
+
+
+_active_request_acceptor = ContextVar('api_request_acceptor', default=None)
+_active_suite_terminal_committer = ContextVar('api_suite_terminal_committer', default=None)
+
+
+@contextmanager
+def request_acceptance_scope(acceptor):
+    token = _active_request_acceptor.set(acceptor)
+    try:
+        yield
+    finally:
+        _active_request_acceptor.reset(token)
+
+
+def _accept_outbound_request(cancel_check=None):
+    # Callers may compose cancellation signals beyond the durable owner fence.
+    if cancel_check is not None:
+        cancel_check()
+    acceptor = _active_request_acceptor.get()
+    if acceptor is not None:
+        acceptor()
+
+
+@contextmanager
+def suite_terminal_commit_scope(committer):
+    token = _active_suite_terminal_committer.set(committer)
+    try:
+        yield
+    finally:
+        _active_suite_terminal_committer.reset(token)
+
+
+def _persist_suite_terminal(execution, outcome):
+    with transaction.atomic():
+        committer = _active_suite_terminal_committer.get()
+        if committer is not None:
+            committer(execution, outcome)
+        else:
+            execution.save()
+
+
 _JSONPATH_KEY_RE = re.compile(r"(?:\.{1,2}([A-Za-z_][A-Za-z0-9_-]*)|\[['\"]([^'\"]+)['\"]\])")
 _UNRESOLVED_VARIABLE_RE = re.compile(r'\{\{[^{}]*\}\}|\$\{[^{}]*\}')
 
 
+def _current_active_actor(user):
+    if not user or not getattr(user, 'is_authenticated', False):
+        return None
+    user_id = getattr(user, 'pk', None)
+    if user_id is None:
+        return None
+    return get_user_model().objects.filter(pk=user_id, is_active=True).values(
+        'pk', 'is_staff', 'is_superuser',
+    ).first()
+
+
 def can_access_api_project(project, user, allow_admin=True):
-    """Check whether a user can access an API project under the configured policy."""
-    if project is None or not user or not getattr(user, 'is_authenticated', False):
+    """Check current actor and project access under the configured policy."""
+    if not user or not getattr(user, 'is_authenticated', False):
         return False
-    if allow_admin and (getattr(user, 'is_staff', False) or getattr(user, 'is_superuser', False)):
-        return True
-    return bool(
-        project.owner_id == user.pk
-        or project.members.filter(pk=user.pk).exists()
-    )
+    user_id = getattr(user, 'pk', None)
+    project_id = getattr(project, 'pk', None) if project is not None else None
+    if project_id is None:
+        project_id = getattr(project, 'id', None) if project is not None else None
+    if user_id is None or project_id is None:
+        return False
+
+    access = Q(owned_api_projects__pk=project_id) | Q(api_projects__pk=project_id)
+    if allow_admin:
+        access |= Q(is_staff=True) | Q(is_superuser=True)
+    actor = get_user_model().objects.filter(
+        pk=user_id,
+        is_active=True,
+    ).filter(access).values('pk', 'is_staff', 'is_superuser').first()
+    if actor is None:
+        return False
+    if allow_admin and (actor['is_staff'] or actor['is_superuser']):
+        from .models import ApiProject
+
+        return ApiProject.objects.filter(pk=project_id).exists()
+    return True
 
 
 def can_use_environment(environment, user, project=None):
-    """Check environment ownership and, for LOCAL values, project membership."""
+    """Check current actor and environment ownership/access."""
+    actor = _current_active_actor(user)
+    if actor is None:
+        return False
     if environment is None:
         return True
-    is_admin = bool(getattr(user, 'is_staff', False) or getattr(user, 'is_superuser', False))
+
+    environment_id = getattr(environment, 'pk', None)
+    if environment_id is not None:
+        from .models import Environment
+
+        environment = Environment.objects.select_related('project').filter(pk=environment_id).first()
+        if environment is None:
+            return False
+
+    is_admin = actor['is_staff'] or actor['is_superuser']
     if environment.scope == 'GLOBAL':
-        return is_admin or bool(user and environment.created_by_id == user.pk)
+        return is_admin or environment.created_by_id == actor['pk']
     if environment.scope != 'LOCAL' or not environment.project_id:
         return False
-    if project is not None and environment.project_id != project.pk:
+    project_id = getattr(project, 'pk', None) if project is not None else None
+    if project_id is None and project is not None:
+        project_id = getattr(project, 'id', None)
+    if project_id is not None and environment.project_id != project_id:
         return False
     if is_admin:
         return True
     related_project = environment.project
     return bool(
-        user
+        related_project
         and (
-            related_project.owner_id == user.pk
-            or related_project.members.filter(pk=user.pk).exists()
+            related_project.owner_id == actor['pk']
+            or related_project.members.filter(pk=actor['pk']).exists()
         )
     )
 
@@ -352,7 +441,7 @@ def execute_test_suite(test_suite, environment, executed_by, *, cancel_check=Non
     """Execute mixed request and API-case members in stable suite order."""
     from .case_runner import run_api_test_case
     from .models import (
-        ApiCollection, ApiRequest, ApiTestCase, TestExecution, TestSuite,
+        ApiCollection, ApiRequest, ApiTestCase, ApiTestCaseStep, TestExecution, TestSuite,
         TestSuiteCase, TestSuiteRequest,
     )
 
@@ -412,7 +501,15 @@ def execute_test_suite(test_suite, environment, executed_by, *, cancel_check=Non
             }
             cases = {
                 item.pk: item for item in ApiTestCase.objects.select_for_update()
-                .filter(pk__in=[member.test_case_id for member in case_members]).order_by('pk')
+                .select_related('project')
+                .filter(pk__in=[member.test_case_id for member in case_members])
+                .prefetch_related(Prefetch(
+                    'steps',
+                    queryset=ApiTestCaseStep.objects
+                    .select_related('request__collection__project')
+                    .order_by('order', 'pk'),
+                ))
+                .order_by('pk')
             }
             for member in request_members:
                 api_request = requests.get(member.request_id)
@@ -423,6 +520,10 @@ def execute_test_suite(test_suite, environment, executed_by, *, cancel_check=Non
                     or api_request.collection_id != collection.pk
                 ):
                     raise ValueError('测试套件中的请求已不属于当前项目')
+                # Reuse the objects already read under the existing lock order.
+                # Direct requests otherwise lazy-load both relations per member.
+                collection.project = test_suite.project
+                api_request.collection = collection
             for member in case_members:
                 case = cases.get(member.test_case_id)
                 if case is None or case.project_id != test_suite.project_id:
@@ -457,6 +558,7 @@ def execute_test_suite(test_suite, environment, executed_by, *, cancel_check=Non
                     executed_by,
                     variable_overrides=variable_overrides,
                     cancel_check=check_cancelled,
+                    prefetched_steps=member.test_case._prefetched_objects_cache.get('steps'),
                 )
                 passed = bool(case_result.get('success'))
                 if passed:
@@ -524,13 +626,13 @@ def execute_test_suite(test_suite, environment, executed_by, *, cancel_check=Non
                 'assertions_results': assertions_results,
             }, runtime_scrubber(suite_literals)))
 
+        check_cancelled()
         execution.end_time = timezone.now()
         execution.passed_requests = passed_count
         execution.failed_requests = failed_count
         execution.status = 'COMPLETED' if failed_count == 0 else 'FAILED'
         execution.results = results
-        execution.save()
-        return {
+        outcome = {
             'success': failed_count == 0,
             'execution_id': execution.id,
             'passed_count': passed_count,
@@ -538,17 +640,28 @@ def execute_test_suite(test_suite, environment, executed_by, *, cancel_check=Non
             'total_count': execution.total_requests,
             'results': results,
         }
+        _persist_suite_terminal(execution, outcome)
+        if execution.status == 'CANCELLED':
+            outcome['success'] = False
+            outcome['cancelled'] = True
+        return outcome
     except Exception as exc:
         if execution is not None:
+            cancelled = cancel_error is not None
             execution.end_time = timezone.now()
             execution.passed_requests = passed_count
-            execution.failed_requests = failed_count + 1
-            execution.status = 'FAILED'
+            execution.failed_requests = failed_count + (0 if cancelled else 1)
+            execution.status = 'CANCELLED' if cancelled else 'FAILED'
             execution.results = results
-            execution.save()
+            outcome = {
+                'success': False,
+                'error': 'execution cancelled' if cancelled else redact_payload(str(exc)),
+                'cancelled': cancelled,
+            }
+            _persist_suite_terminal(execution, outcome)
         if cancel_error is not None:
             raise cancel_error
-        return {'success': False, 'error': redact_payload(str(exc))}
+        return outcome if execution is not None else {'success': False, 'error': redact_payload(str(exc))}
 
 
 def execute_api_request(
@@ -579,6 +692,7 @@ def execute_api_request(
     runtime_literals = runtime_value_sink if runtime_value_sink is not None else set()
     for source in (getattr(environment, 'variables', None), variable_overrides):
         remember_runtime_values(source, runtime_literals)
+    cancellation_error = None
 
     try:
         url, headers, params, body_type, body_data = _resolved_request(
@@ -614,6 +728,25 @@ def execute_api_request(
                 (key, (None, str(value))) for key, value in _form_fields(body_data or {})
             ]
 
+        # Revalidate mutable actor, project, and environment permissions immediately
+        # before durable request acceptance and transport.
+        request_project = _request_project(api_request)
+        if request_project is None:
+            if _current_active_actor(executed_by) is None:
+                return {'success': False, 'error': '执行用户已停用或不可用'}
+        elif not can_access_api_project(request_project, executed_by):
+            return {'success': False, 'error': '执行用户已停用或无权访问该接口项目'}
+        if not can_use_environment(environment, executed_by, project=request_project):
+            return {'success': False, 'error': '执行用户已停用或无权使用该执行环境'}
+
+        # Acceptance commits under the execution owner's DB lock. The transaction
+        # ends before transport; an accepted request may still reach the socket
+        # after cancellation, but no later request can pass the same boundary.
+        try:
+            _accept_outbound_request(cancel_check)
+        except Exception as exc:
+            cancellation_error = exc
+            raise
         started = time.monotonic()
         response = guarded_request(
             method=api_request.method,
@@ -672,7 +805,11 @@ def execute_api_request(
         if include_raw_response:
             result['_raw_response'] = response
         return result
+    except ApiCaseExecutionCancelled:
+        raise
     except Exception as exc:
+        if exc is cancellation_error:
+            raise
         return {
             'success': False,
             'error': str(exc) if defer_evidence_redaction else redact_payload(runtime_scrubber(runtime_literals)(str(exc))),

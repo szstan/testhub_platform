@@ -761,11 +761,11 @@ class TestRunCaseViewSet(viewsets.ModelViewSet):
         run_case = self.get_object()
         if 'status' not in request.data:
             raise ValidationError({'status': 'Status is required'})
-        serializer = self.get_serializer(run_case, data={
-            'status': request.data['status'],
-            'actual_result': request.data.get('actual_result', ''),
-            'comments': request.data.get('comments', ''),
-        }, partial=True)
+        update_data = {'status': request.data['status']}
+        for field in ('actual_result', 'comments', 'defects'):
+            if field in request.data:
+                update_data[field] = request.data[field]
+        serializer = self.get_serializer(run_case, data=update_data, partial=True)
         serializer.is_valid(raise_exception=True)
         run_case = self._save_with_history(serializer)
         return Response(TestRunCaseDetailSerializer(run_case).data)
@@ -825,6 +825,24 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
                 )
         return queryset
 
+    def _ensure_write(self, job_or_project):
+        project = getattr(job_or_project, 'project', job_or_project)
+        if not user_can_write_project(self.request.user, project):
+            raise PermissionDenied('没有权限管理该项目的执行任务')
+
+    def perform_create(self, serializer):
+        self._ensure_write(serializer.validated_data['project'])
+        serializer.save()
+
+    def perform_update(self, serializer):
+        project = serializer.validated_data.get('project', serializer.instance.project)
+        self._ensure_write(project)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._ensure_write(instance)
+        instance.delete()
+
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset()).annotate(_attempts_count=Count('attempts', distinct=True))
         page = self.paginate_queryset(queryset)
@@ -846,6 +864,10 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
                     continue
                 references.add((job.project_id, ref.source_type, ref.canonical))
             context = kwargs.setdefault('context', self.get_serializer_context())
+            project_ids = {job.project_id for job in instances}
+            context['writable_project_ids'] = set(
+                writable_projects(self.request.user).filter(pk__in=project_ids).values_list('pk', flat=True)
+            )
             bindings = {}
             if references:
                 # Inputs are limited to this response page, never the full job
@@ -878,6 +900,7 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'CI token 无权访问该项目'}, status=status.HTTP_403_FORBIDDEN)
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        self._ensure_write(serializer.validated_data['project'])
         try:
             if header_key:
                 job = serializer.save(idempotency_key=header_key)
@@ -900,6 +923,7 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
         reason = str(reason or '').strip()
         with transaction.atomic():
             job = self.get_queryset().select_for_update().get(pk=pk)
+            self._ensure_write(job)
             if job.status in {
                 'cancelled', 'passed', 'succeeded', 'completed', 'failed',
                 'blocked', 'unsupported',
@@ -921,6 +945,7 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
     def dispatch_job(self, request, pk=None):
         """Dispatch through the source adapter when governance allows it."""
         job = self.get_object()
+        self._ensure_write(job)
         governance = check_dispatch_governance(
             job,
             override=bool(request.data.get('quarantine_override')),
@@ -978,6 +1003,7 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
     def retry(self, request, pk=None):
         """Queue a new attempt and retain the operator's retry reason."""
         job = self.get_object()
+        self._ensure_write(job)
         try:
             adapter = get_executor_adapter(job.source_type)
         except UnsupportedExecutorError as exc:
@@ -1011,6 +1037,7 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='failure-review')
     def failure_review(self, request, pk=None):
         job = self.get_object()
+        self._ensure_write(job)
         case_key = str(request.data.get('case_key') or '').strip()[:255]
         signature = str(request.data.get('signature') or '').strip()[:128]
         category = str(request.data.get('category') or 'UNKNOWN').upper()
@@ -1080,6 +1107,7 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='release-gate')
     def release_gate(self, request, pk=None):
         job = self.get_object()
+        self._ensure_write(job)
         baseline_id = _integer_parameter(request.data, 'baseline_job_id')
         baseline = None
         if baseline_id:
@@ -1126,6 +1154,7 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='events')
     def events(self, request, pk=None):
         job = self.get_object()
+        self._ensure_write(job)
         event_type = request.data.get('event_type')
         payload = request.data.get('payload') or {}
         idempotency_key = request.headers.get('Idempotency-Key') or request.data.get('idempotency_key', '')
@@ -1419,18 +1448,170 @@ class ExecutionSourceBindingViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(project_id=self.request.auth.project_id)
         return queryset
 
+    @action(detail=False, methods=['get'], url_path='catalog')
+    def catalog(self, request):
+        """List source projects and native artifacts visible to this actor."""
+        source_type = str(request.query_params.get('source_type') or '').strip().lower()
+        if source_type not in {'api', 'ui', 'app', 'performance'}:
+            raise ValidationError({'source_type': 'source_type must be api, ui, app or performance'})
+        native_project_id = _integer_parameter(request.query_params, 'source_project_id')
+        limit = _integer_parameter(request.query_params, 'limit', default=200, maximum=500)
+        search = str(request.query_params.get('search') or '').strip()[:100]
+        source_id = str(request.query_params.get('source_id') or '').strip()
+        if source_id and native_project_id is None:
+            raise ValidationError({'source_project_id': 'An exact source lookup requires its native project'})
+        user = request.user
+
+        if source_type == 'api':
+            from apps.api_testing.models import ApiProject, ApiRequest, TestSuite as ApiSuite
+            native_projects = ApiProject.objects.all() if user.is_staff or user.is_superuser else ApiProject.objects.filter(
+                Q(owner=user) | Q(members=user),
+            ).distinct()
+        elif source_type == 'ui':
+            from apps.ui_automation.access import accessible_projects
+            from apps.ui_automation.models import UiProject, TestCase as UiCase, TestSuite as UiSuite
+            native_projects = accessible_projects(user)
+        elif source_type == 'app':
+            from apps.app_automation.access import accessible_projects
+            from apps.app_automation.models import AppProject, AppTestCase, AppTestSuite
+            native_projects = accessible_projects(user)
+        else:
+            from apps.perf_testing.access import accessible_projects
+            from apps.perf_testing.models import PerfProject, PerfScenario
+            native_projects = accessible_projects(user)
+
+        if native_project_id is None:
+            if search:
+                native_projects = native_projects.filter(name__icontains=search)
+            project_rows = list(native_projects.order_by('name', 'pk').values('pk', 'name')[:limit + 1])
+            return Response({
+                'source_type': source_type,
+                'projects': [{'id': row['pk'], 'name': row['name']} for row in project_rows[:limit]],
+                'sources': [],
+                'has_more_projects': len(project_rows) > limit,
+                'has_more_sources': False,
+            })
+
+        native_project = native_projects.filter(pk=native_project_id).values('pk', 'name').first()
+        if native_project is None:
+            return Response({'detail': 'Source project does not exist or is not accessible'}, status=status.HTTP_404_NOT_FOUND)
+
+        def source_row(kind, item, *, environment=None):
+            return {
+                'id': f'{source_type}:{kind}:{item.pk}',
+                'source_type': source_type,
+                'kind': kind,
+                'name': item.name,
+                'label': f'{item.name} ({kind})',
+                'native_project_id': native_project['pk'],
+                'native_project_name': native_project['name'],
+                'environment': environment,
+            }
+
+        if source_id:
+            from .source_contract import SourceBindingError, parse_source_id, resolve_native_source
+            try:
+                reference = parse_source_id(source_type, source_id)
+            except SourceBindingError as exc:
+                raise ValidationError({'source_id': 'Invalid typed source reference'}) from exc
+            try:
+                source = resolve_native_source(reference, native_project_id, user)
+            except SourceBindingError as exc:
+                raise NotFound('Native source does not exist or is not accessible') from exc
+            if source_type == 'performance' and not source.enabled:
+                raise NotFound('Native source does not exist or is not accessible')
+            environment = getattr(source, 'environment', None) if source_type == 'api' else None
+            item = source_row(reference.kind, source, environment={
+                'id': environment.pk, 'name': environment.name,
+            } if environment else None)
+            return Response({
+                'source_type': source_type,
+                'projects': [{'id': native_project['pk'], 'name': native_project['name']}],
+                'source': item,
+                'sources': [item],
+                'has_more_projects': False,
+                'has_more_sources': False,
+            })
+
+        sources = []
+        if source_type == 'api':
+            suites = ApiSuite.objects.filter(project_id=native_project_id).select_related('environment')
+            if search:
+                suites = suites.filter(name__icontains=search)
+            for suite in suites.order_by('name', 'pk')[:limit + 1]:
+                environment = suite.environment
+                sources.append(source_row('suite', suite, environment={
+                    'id': environment.pk, 'name': environment.name,
+                } if environment else None))
+            requests = ApiRequest.objects.filter(
+                collection__project_id=native_project_id, request_type='HTTP',
+            )
+            if search:
+                requests = requests.filter(name__icontains=search)
+            for api_request in requests.order_by('name', 'pk')[:limit + 1]:
+                sources.append(source_row('request', api_request))
+        elif source_type == 'ui':
+            suites = UiSuite.objects.filter(project_id=native_project_id)
+            cases = UiCase.objects.filter(project_id=native_project_id)
+            if search:
+                suites, cases = suites.filter(name__icontains=search), cases.filter(name__icontains=search)
+            sources.extend(source_row('suite', item) for item in suites.order_by('name', 'pk')[:limit + 1])
+            sources.extend(source_row('case', item) for item in cases.order_by('name', 'pk')[:limit + 1])
+        elif source_type == 'app':
+            suites = AppTestSuite.objects.filter(project_id=native_project_id)
+            cases = AppTestCase.objects.filter(project_id=native_project_id)
+            if search:
+                suites, cases = suites.filter(name__icontains=search), cases.filter(name__icontains=search)
+            sources.extend(source_row('suite', item) for item in suites.order_by('name', 'pk')[:limit + 1])
+            sources.extend(source_row('case', item) for item in cases.order_by('name', 'pk')[:limit + 1])
+        else:
+            scenarios = PerfScenario.objects.filter(project_id=native_project_id, enabled=True)
+            if search:
+                scenarios = scenarios.filter(name__icontains=search)
+            sources.extend(source_row('scenario', item) for item in scenarios.order_by('name', 'pk')[:limit + 1])
+
+        sources.sort(key=lambda row: (row['name'].casefold(), row['kind'], row['id']))
+        return Response({
+            'source_type': source_type,
+            'projects': [{'id': native_project['pk'], 'name': native_project['name']}],
+            'sources': sources[:limit],
+            'has_more_projects': False,
+            'has_more_sources': len(sources) > limit,
+        })
+
+    def get_serializer(self, *args, **kwargs):
+        if args and 'data' not in kwargs:
+            instances = list(args[0]) if kwargs.get('many') else [args[0]]
+            context = kwargs.setdefault('context', self.get_serializer_context())
+            project_ids = {binding.project_id for binding in instances}
+            context['writable_project_ids'] = set(
+                writable_projects(self.request.user).filter(pk__in=project_ids).values_list('pk', flat=True)
+            )
+            if kwargs.get('many'):
+                args = (instances, *args[1:])
+        return super().get_serializer(*args, **kwargs)
+
     def perform_create(self, serializer):
+        self._ensure_project_write(serializer.validated_data['project'])
         serializer.save(created_by=self.request.user)
 
+    def _ensure_project_write(self, project):
+        if not user_can_write_project(self.request.user, project):
+            raise PermissionDenied('没有权限管理该项目的执行 source binding')
+
     def perform_update(self, serializer):
-        project = serializer.validated_data.get('project', self.get_object().project)
-        if not accessible_execution_projects(self.request.user).filter(pk=project.pk).exists():
-            raise PermissionDenied('没有权限修改该项目的执行 source binding')
+        project = serializer.validated_data.get('project', serializer.instance.project)
+        self._ensure_project_write(project)
         serializer.save()
+
+    def perform_destroy(self, instance):
+        self._ensure_project_write(instance.project)
+        instance.delete()
 
     @action(detail=True, methods=['post'])
     def disable(self, request, pk=None):
         binding = self.get_object()
+        self._ensure_project_write(binding.project)
         binding.enabled = False
         binding.save(update_fields=['enabled', 'updated_at'])
         return Response(self.get_serializer(binding).data)

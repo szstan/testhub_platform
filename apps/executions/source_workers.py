@@ -340,9 +340,16 @@ def _performance_execute(job, attempt, reference, binding, actor, claim_id, canc
     scenario = resolve_native_source(reference, binding.source_project_id, actor)
     if cancel_check:
         cancel_check()
-    execution, check = executor.start_execution(scenario, user=actor, trigger_type='API', script_ref={
-        'unified_execution': {'job_id': job.pk, 'attempt_id': attempt.pk, 'worker_claim_id': claim_id},
-    })
+    execution, check = executor.start_execution(
+        scenario,
+        user=actor,
+        trigger_type='API',
+        unified_execution={
+            'job_id': job.pk,
+            'attempt_id': attempt.pk,
+            'worker_claim_id': claim_id,
+        },
+    )
     if execution is None:
         raise SourceBindingError('Performance preflight failed: ' + '; '.join((check or {}).get('errors') or []))
     try:

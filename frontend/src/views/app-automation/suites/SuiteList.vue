@@ -169,7 +169,7 @@
           <el-input v-model="suiteForm.name" :placeholder="$t('appAutomation.suite.rules.nameRequired')" />
         </el-form-item>
         <el-form-item :label="$t('appAutomation.suite.relatedProject')">
-          <el-select v-model="suiteForm.project" :placeholder="$t('appAutomation.common.selectProject')" clearable filterable style="width:100%">
+          <el-select v-model="suiteForm.project" :placeholder="$t('appAutomation.common.selectProject')" clearable filterable style="width:100%" @change="onSuiteProjectChange">
             <el-option v-for="p in projectList" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </el-form-item>
@@ -192,20 +192,29 @@
               @input="filterAvailableCases"
             />
           </div>
-          <div class="panel-body">
-            <div
-              v-for="tc in filteredAvailableCases"
-              :key="tc.id"
-              class="case-item"
-              :class="{ disabled: selectedCaseIds.has(tc.id) }"
-              @click="addCase(tc)"
-            >
-              <span class="case-name">{{ tc.name }}</span>
-              <span class="case-pkg">{{ tc.app_package_name || '' }}</span>
-              <el-icon v-if="!selectedCaseIds.has(tc.id)" class="add-icon"><Plus /></el-icon>
-              <el-icon v-else class="added-icon"><Check /></el-icon>
-            </div>
-            <el-empty v-if="filteredAvailableCases.length === 0" :description="$t('appAutomation.suite.noAvailableCases')" :image-size="60" />
+          <div class="panel-body" v-loading="casesLoading">
+            <el-alert v-if="casesLoadError" type="error" :closable="false" show-icon :title="$t('appAutomation.suite.caseLoadFailed')">
+              <template #default>
+                <el-button link type="primary" :loading="casesLoading" @click="loadAllTestCases">
+                  {{ $t('appAutomation.suite.retryLoadCases') }}
+                </el-button>
+              </template>
+            </el-alert>
+            <template v-else>
+              <div
+                v-for="tc in filteredAvailableCases"
+                :key="tc.id"
+                class="case-item"
+                :class="{ disabled: selectedCaseIds.has(tc.id) || casesLoading }"
+                @click="addCase(tc)"
+              >
+                <span class="case-name">{{ tc.name }}</span>
+                <span class="case-pkg">{{ tc.app_package_name || '' }}</span>
+                <el-icon v-if="!selectedCaseIds.has(tc.id)" class="add-icon"><Plus /></el-icon>
+                <el-icon v-else class="added-icon"><Check /></el-icon>
+              </div>
+              <el-empty v-if="!casesLoading && filteredAvailableCases.length === 0" :description="$t('appAutomation.suite.noAvailableCases')" :image-size="60" />
+            </template>
           </div>
         </div>
 
@@ -239,7 +248,7 @@
 
       <template #footer>
         <el-button @click="dialogVisible = false">{{ $t('appAutomation.common.cancel') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="saveSuite">
+        <el-button type="primary" :loading="saving" :disabled="casesLoading || casesLoadError" @click="saveSuite">
           {{ isEdit ? $t('appAutomation.common.save') : $t('appAutomation.suite.create') }}
         </el-button>
       </template>
@@ -310,12 +319,12 @@ import {
   runTestSuite,
   getTestSuiteExecutions,
   getExecutionDetail,
-  getTestCaseList,
   getPackageList,
   getAppProjects,
   getAppDevice,
 } from '@/api/app-automation'
 import { getAllAppDevices } from '@/api/app-device-options'
+import { getAllAppTestCases } from '@/api/app-test-case-options'
 import { getExecutionStatusType, getExecutionStatusText, getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers'
 import { openAppExecutionReport } from '@/utils/app-automation-report.mjs'
 import {
@@ -335,6 +344,9 @@ const loading = ref(false)
 const devicesLoading = ref(false)
 const saving = ref(false)
 const historyLoading = ref(false)
+const casesLoading = ref(false)
+const casesLoadError = ref(false)
+let casesLoadGeneration = 0
 const executionSubmitting = ref(false)
 const searchQuery = ref('')
 const projectFilter = ref(null)
@@ -457,15 +469,15 @@ const loadPackages = async () => {
 }
 
 const loadAllTestCases = async () => {
+  const generation = ++casesLoadGeneration
+  casesLoading.value = true
+  casesLoadError.value = false
+  allTestCases.value = []
   try {
-    const res = await getTestCaseList({ page_size: 500 })
-    const data = res.data
-    let cases = []
-    if (data.success !== undefined) {
-      cases = data.data?.results || data.data || []
-    } else {
-      cases = data.results || data || []
-    }
+    const params = {}
+    if (suiteForm.value.project) params.project = suiteForm.value.project
+    const cases = await getAllAppTestCases(params)
+    if (generation !== casesLoadGeneration) return
     allTestCases.value = cases.map(tc => ({
       id: tc.id,
       name: tc.name,
@@ -473,8 +485,17 @@ const loadAllTestCases = async () => {
       app_package_name: tc.app_package_name || ''
     }))
   } catch (error) {
+    if (generation !== casesLoadGeneration) return
     allTestCases.value = []
+    casesLoadError.value = true
+  } finally {
+    if (generation === casesLoadGeneration) casesLoading.value = false
   }
+}
+
+const onSuiteProjectChange = async () => {
+  selectedCases.value = []
+  await loadAllTestCases()
 }
 
 // ===== 套件操作 =====
@@ -491,7 +512,7 @@ const showCreateDialog = () => {
 const showEditDialog = async (suite) => {
   isEdit.value = true
   editingSuiteId.value = suite.id
-  suiteForm.value = { name: suite.name, description: suite.description || '', project: suite.project || null }
+  suiteForm.value = { name: suite.name, description: suite.description || '', project: suite.project?.id ?? suite.project ?? null }
   caseSearchQuery.value = ''
   dialogVisible.value = true
 
@@ -517,6 +538,7 @@ const showEditDialog = async (suite) => {
 }
 
 const saveSuite = async () => {
+  if (casesLoading.value || casesLoadError.value) return
   if (!suiteForm.value.name.trim()) {
     ElMessage.warning(t('appAutomation.suite.rules.nameRequired'))
     return

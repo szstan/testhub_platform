@@ -18,8 +18,14 @@ class DifyConfigSerializer(serializers.ModelSerializer):
 class ChatMessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChatMessage
-        fields = ['id', 'role', 'content', 'conversation_id', 'message_id', 'created_at']
-        read_only_fields = ['conversation_id', 'message_id', 'created_at']
+        fields = [
+            'id', 'role', 'content', 'conversation_id', 'message_id',
+            'delivery_status', 'delivery_error', 'created_at',
+        ]
+        read_only_fields = [
+            'conversation_id', 'message_id', 'delivery_status',
+            'delivery_error', 'created_at',
+        ]
 
 
 class ChatSendMessageSerializer(serializers.Serializer):
@@ -57,7 +63,8 @@ class AssistantSessionSerializer(serializers.ModelSerializer):
 class AssistantSessionCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = AssistantSession
-        fields = ['session_id', 'title']
+        fields = ['id', 'session_id', 'title']
+        read_only_fields = ['id']
     
     def create(self, validated_data):
         user = self.context['request'].user

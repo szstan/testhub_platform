@@ -4,7 +4,7 @@
       <h1 class="page-title">{{ $t('testcase.edit') }}</h1>
     </div>
 
-    <div class="card-container" v-if="!loading">
+    <div class="card-container" v-if="!loading && canWrite">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <el-form-item :label="$t('testcase.caseTitle')" prop="title">
           <el-input v-model="form.title" :placeholder="$t('testcase.caseTitlePlaceholder')" />
@@ -122,6 +122,11 @@
       </el-form>
     </div>
 
+    <div v-else-if="!loading" class="card-container readonly-notice">
+      <el-alert :title="$t('testcase.readOnlyProject')" type="info" :closable="false" show-icon />
+      <el-button type="primary" @click="viewDetails">{{ $t('testcase.viewDetails') }}</el-button>
+    </div>
+
     <div class="card-container" v-else>
       <el-skeleton :rows="10" animated />
     </div>
@@ -129,22 +134,25 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import api from '@/utils/api'
+import { useUserStore } from '@/stores/user'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
 const formRef = ref()
 const loading = ref(true)
 const submitting = ref(false)
+const canWrite = ref(null)
 const projects = ref([])
 const projectVersions = ref([])
 
-const form = reactive({
+const emptyForm = () => ({
   title: '',
   description: '',
   project_id: null,
@@ -155,6 +163,31 @@ const form = reactive({
   expected_result: '',
   version_ids: []
 })
+const form = reactive(emptyForm())
+const loadedCaseId = ref(null)
+let disposed = false
+let caseSequence = 0
+let projectsSequence = 0
+let versionsSequence = 0
+let loadedScope = null
+const routeCaseId = () => String(route.params.id || '')
+const captureSession = () => {
+  const actorId = userStore.user?.id
+  const generation = userStore.getSessionGeneration()
+  return () => !disposed && actorId != null && userStore.user?.is_active !== false &&
+    actorId === userStore.user?.id && generation === userStore.getSessionGeneration()
+}
+const clearCase = () => {
+  loadedScope = null
+  loadedCaseId.value = null
+  canWrite.value = null
+  submitting.value = false
+  loading.value = true
+  versionsSequence += 1
+  projectVersions.value = []
+  Object.assign(form, emptyForm())
+  formRef.value?.clearValidate?.()
+}
 
 const rules = {
   title: [
@@ -169,46 +202,40 @@ const rules = {
   ]
 }
 
-// 将HTML的<br>标签转换为换行符（用于编辑时显示）
-const convertBrToNewline = (text) => {
-  if (!text) return ''
-  return text.replace(/<br\s*\/?>/gi, '\n')
-}
-
-// 将换行符转换为HTML的<br>标签（用于保存）
-const convertNewlineToBr = (text) => {
-  if (!text) return ''
-  return text.replace(/\n/g, '<br>')
-}
+// These fields are plain text. Preserve literal markup and actual newlines.
 
 const fetchProjects = async () => {
+  const sessionIsCurrent = captureSession()
+  const sequence = ++projectsSequence
+  if (!sessionIsCurrent()) return
   try {
     const response = await api.get('/projects/list/')
-    projects.value = response.data.results || []
+    if (sessionIsCurrent() && sequence === projectsSequence) projects.value = response.data.results || []
   } catch (error) {
-    ElMessage.error(t('testcase.fetchProjectsFailed'))
+    if (sessionIsCurrent() && sequence === projectsSequence) ElMessage.error(t('testcase.fetchProjectsFailed'))
   }
 }
 
 const fetchProjectVersions = async (projectId) => {
-  if (!projectId) {
-    projectVersions.value = []
-    return
-  }
-
+  const sequence = ++versionsSequence
+  const caseIsCurrent = loadedScope
+  projectVersions.value = []
+  if (!projectId || !caseIsCurrent?.()) return
+  const isCurrent = () => caseIsCurrent() && sequence === versionsSequence &&
+    String(form.project_id) === String(projectId)
   try {
     const response = await api.get(`/versions/projects/${projectId}/versions/`)
-    projectVersions.value = response.data || []
+    if (isCurrent()) projectVersions.value = response.data || []
   } catch (error) {
+    if (!isCurrent()) return
     console.error(t('testcase.fetchVersionsFailed'), error)
     ElMessage.error(t('testcase.fetchVersionsFailed'))
-    projectVersions.value = []
   }
 }
 
 const onProjectChange = (projectId) => {
   form.version_ids = []
-  fetchProjectVersions(projectId)
+  return fetchProjectVersions(projectId)
 }
 
 const onVersionChange = () => {
@@ -216,67 +243,85 @@ const onVersionChange = () => {
 }
 
 const fetchTestCase = async () => {
+  const id = routeCaseId()
+  const sequence = ++caseSequence
+  const sessionIsCurrent = captureSession()
+  const isCurrent = () => sessionIsCurrent() && sequence === caseSequence && routeCaseId() === id
+  clearCase()
+  if (!id || !sessionIsCurrent()) { loading.value = false; return }
   try {
-    const response = await api.get(`/testcases/${route.params.id}/`)
+    const response = await api.get(`/testcases/${id}/`)
+    if (!isCurrent()) return
     const testcase = response.data
+    if (String(testcase.id) !== id) throw new Error('Unexpected testcase response')
+    loadedCaseId.value = id
+    loadedScope = isCurrent
+    canWrite.value = testcase.project?.can_write === true
+    if (!canWrite.value) return
 
-    // Fill form data
-    form.title = testcase.title
-    form.description = testcase.description
-    form.project_id = testcase.project?.id || null
-    form.priority = testcase.priority
-    form.test_type = testcase.test_type
-    form.preconditions = convertBrToNewline(testcase.preconditions || '')
-    form.expected_result = convertBrToNewline(testcase.expected_result || '')
-
-    // Fill steps data (convert <br> to newlines)
-    form.steps = convertBrToNewline(testcase.steps || '')
-
-    // Fill version associations
-    form.version_ids = testcase.versions ? testcase.versions.map(v => v.id) : []
-
-    // If project exists, fetch versions for that project
-    if (form.project_id) {
-      await fetchProjectVersions(form.project_id)
-    }
-
-    loading.value = false
+    Object.assign(form, {
+      title: testcase.title,
+      description: testcase.description,
+      project_id: testcase.project?.id || null,
+      priority: testcase.priority,
+      test_type: testcase.test_type,
+      preconditions: testcase.preconditions || '',
+      expected_result: testcase.expected_result || '',
+      steps: testcase.steps || '',
+      version_ids: testcase.versions ? testcase.versions.map(v => v.id) : []
+    })
+    if (form.project_id) await fetchProjectVersions(form.project_id)
   } catch (error) {
+    if (!isCurrent()) return
     ElMessage.error(t('testcase.fetchDetailFailed'))
     router.back()
+  } finally {
+    if (isCurrent()) loading.value = false
   }
 }
 
-const handleSubmit = async () => {
-  if (!formRef.value) return
-
-  await formRef.value.validate(async (valid) => {
-    if (valid) {
-      submitting.value = true
-      try {
-        // Convert newlines back to <br> tags before submitting
-        const submitData = {
-          ...form,
-          preconditions: convertNewlineToBr(form.preconditions || ''),
-          steps: convertNewlineToBr(form.steps || ''),
-          expected_result: convertNewlineToBr(form.expected_result || '')
-        }
-
-        await api.put(`/testcases/${route.params.id}/`, submitData)
-        ElMessage.success(t('testcase.updateSuccess'))
-        router.push(`/ai-generation/testcases/${route.params.id}`)
-      } catch (error) {
-        ElMessage.error(t('testcase.updateFailed'))
-        console.error('Submit error:', error)
-      } finally {
-        submitting.value = false
-      }
-    }
-  })
+const viewDetails = () => {
+  if (loadedScope?.() && loadedCaseId.value) router.push(`/ai-generation/testcases/${loadedCaseId.value}`)
 }
 
-onMounted(async () => {
-  await fetchProjects()
-  await fetchTestCase()  // fetchTestCase中会根据项目获取版本列表
+const handleSubmit = async () => {
+  const id = loadedCaseId.value
+  const isCurrent = loadedScope
+  if (submitting.value || canWrite.value !== true || !formRef.value || !id || !isCurrent?.()) return
+  submitting.value = true
+  try {
+    await formRef.value.validate(async (valid) => {
+      if (!valid || !isCurrent() || loadedCaseId.value !== id || canWrite.value !== true) return
+      const submitData = { ...form, version_ids: [...form.version_ids] }
+      try {
+        await api.put(`/testcases/${id}/`, submitData)
+        if (!isCurrent()) return
+        ElMessage.success(t('testcase.updateSuccess'))
+        router.push(`/ai-generation/testcases/${id}`)
+      } catch (error) {
+        if (!isCurrent()) return
+        ElMessage.error(t('testcase.updateFailed'))
+        console.error('Submit error:', error)
+      }
+    })
+  } catch {
+    // Invalid fields are displayed by the form; no request was sent.
+  } finally {
+    if (isCurrent()) submitting.value = false
+  }
+}
+
+const reloadCase = () => Promise.all([fetchProjects(), fetchTestCase()])
+watch([routeCaseId, () => userStore.user?.id, () => userStore.getSessionGeneration()], () => {
+  projects.value = []
+  reloadCase()
+}, { flush: 'sync' })
+onMounted(reloadCase)
+onBeforeUnmount(() => {
+  disposed = true
+  caseSequence += 1
+  projectsSequence += 1
+  versionsSequence += 1
+  loadedScope = null
 })
 </script>

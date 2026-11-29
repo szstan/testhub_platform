@@ -1,5 +1,8 @@
-from django.http import FileResponse
+import logging
+import uuid
 from datetime import timedelta
+
+from django.http import FileResponse
 from rest_framework import generics, permissions, status, pagination
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
@@ -10,20 +13,23 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.views import APIView
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, NotFound
-import uuid
 
 from .models import TestCase, TestCaseStep, TestCaseAttachment, TestCaseComment, TestCaseImportRecord, TestCaseSyncProfile
 from .serializers import (
     TestCaseSerializer, TestCaseListSerializer, TestCaseCreateSerializer, TestCaseUpdateSerializer,
-    TestCaseImportRecordListSerializer, TestCaseImportRecordDetailSerializer, TestCaseSyncProfileSerializer
+    TestCaseImportRecordListSerializer, TestCaseImportRecordDetailSerializer, TestCaseSyncProfileSerializer,
+    TestCaseAttachmentSerializer, TestCaseAttachmentUploadSerializer,
+    TestCaseCommentSerializer, TestCaseCommentCreateSerializer,
 )
 from apps.projects.models import Project
 from apps.projects.access import user_can_write_project, writable_projects
 from apps.versions.models import Version
-from .services import TestCaseImportTemplateService, TestCaseExcelImportService
+from .services import MAX_IMPORT_FILE_BYTES, TestCaseImportTemplateService, TestCaseExcelImportService
 from .tasks import import_testcases_from_excel, sync_testcase_profile
 from .revisions import record_test_case_revision
 from .sync import MAX_SYNC_SECONDS
+
+logger = logging.getLogger(__name__)
 
 class TestCasePagination(pagination.PageNumberPagination):
     page_size = 10
@@ -55,6 +61,30 @@ def get_user_accessible_projects(user):
     ).distinct()
 
 
+_SYNC_CREDENTIAL_CONFIG_FIELDS = (
+    'project', 'provider', 'repository_url', 'api_base_url',
+    'token_env_ref', 'branch', 'path',
+)
+
+
+def _is_sync_administrator(user):
+    return bool(user and (user.is_staff or user.is_superuser))
+
+
+def _sync_config_value(profile, field):
+    return getattr(profile, 'project_id' if field == 'project' else field)
+
+
+def _bind_sync_profile_credentials(profile, actor):
+    if profile.token_env_ref:
+        profile.credential_bound_by = actor
+        profile.credential_binding_fingerprint = profile.credential_configuration_fingerprint()
+    else:
+        profile.credential_bound_by = None
+        profile.credential_binding_fingerprint = ''
+    profile.save(update_fields=['credential_bound_by', 'credential_binding_fingerprint', 'updated_at'])
+
+
 def _validate_versions_for_project(project, version_ids):
     if version_ids is None:
         return
@@ -76,13 +106,19 @@ class TestCaseSyncProfileListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         return TestCaseSyncProfile.objects.filter(
             project__in=get_user_accessible_projects(self.request.user)
-        ).select_related('project', 'created_by').order_by('pk')
+        ).select_related('project', 'created_by', 'credential_bound_by').order_by('pk')
 
+    @transaction.atomic
     def perform_create(self, serializer):
+        actor = self.request.user
         project = serializer.validated_data.get('project')
-        if not user_can_write_project(self.request.user, project):
+        if not user_can_write_project(actor, project):
             raise PermissionDenied('没有权限在该项目配置同步')
-        serializer.save(created_by=self.request.user)
+        if serializer.validated_data.get('token_env_ref') and not _is_sync_administrator(actor):
+            raise PermissionDenied('服务凭据同步配置必须由管理员创建并绑定')
+        profile = serializer.save(created_by=actor)
+        if _is_sync_administrator(actor):
+            _bind_sync_profile_credentials(profile, actor)
 
 
 class TestCaseSyncProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -92,7 +128,7 @@ class TestCaseSyncProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         return TestCaseSyncProfile.objects.filter(
             project__in=get_user_accessible_projects(self.request.user)
-        ).select_related('project', 'created_by')
+        ).select_related('project', 'created_by', 'credential_bound_by')
 
     def _lock_profile(self, profile_id):
         current = TestCaseSyncProfile.objects.select_for_update().filter(pk=profile_id).first()
@@ -112,11 +148,31 @@ class TestCaseSyncProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def perform_update(self, serializer):
         profile = serializer.instance
-        if not user_can_write_project(self.request.user, profile.project):
+        actor = self.request.user
+        if not user_can_write_project(actor, profile.project):
             raise PermissionDenied('没有权限修改该项目的同步配置')
         if profile.sync_status in {'queued', 'running'}:
             raise ValidationError('同步任务进行中，请等待完成或重新提交过期任务')
-        serializer.save(project=profile.project)
+
+        changes = serializer.validated_data
+        target_alias = changes.get('token_env_ref', profile.token_env_ref)
+        if not _is_sync_administrator(actor):
+            has_service_credential = bool(profile.token_env_ref or target_alias)
+            changed_fields = [
+                field for field in _SYNC_CREDENTIAL_CONFIG_FIELDS
+                if field in changes and (
+                    (changes[field].pk if field == 'project' else changes[field])
+                    != _sync_config_value(profile, field)
+                )
+            ]
+            if target_alias and (not profile.token_env_ref or changed_fields):
+                raise PermissionDenied('服务凭据同步配置仅管理员可绑定或修改')
+            if has_service_credential and changed_fields:
+                raise PermissionDenied('服务凭据绑定配置仅管理员可修改')
+
+        profile = serializer.save()
+        if _is_sync_administrator(actor):
+            _bind_sync_profile_credentials(profile, actor)
 
     @transaction.atomic
     def perform_destroy(self, instance):
@@ -141,6 +197,11 @@ class TestCaseSyncProfileSyncView(APIView):
                 return Response({'error': '同步配置不存在或无权限'}, status=status.HTTP_404_NOT_FOUND)
             if not user_can_write_project(request.user, profile.project):
                 raise PermissionDenied('没有权限同步该项目')
+            if profile.token_env_ref and not profile.has_valid_credential_binding():
+                return Response(
+                    {'error': '该服务凭据配置尚未由管理员绑定，请管理员保存该配置后重试'},
+                    status=status.HTTP_409_CONFLICT,
+                )
             stale_before = timezone.now() - timedelta(seconds=MAX_SYNC_SECONDS + 60)
             if profile.sync_status in {'queued', 'running'} and profile.updated_at > stale_before:
                 return Response({
@@ -191,7 +252,7 @@ class TestCaseListCreateView(generics.ListCreateAPIView):
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['priority', 'test_type']
     search_fields = ['title', 'description', 'external_ref']
-    ordering_fields = ['created_at', 'updated_at', 'priority']
+    ordering_fields = ['id', 'title', 'created_at', 'updated_at', 'priority']
     ordering = ['-created_at']
 
     def get_serializer_class(self):
@@ -314,6 +375,92 @@ class TestCaseDetailView(generics.RetrieveUpdateDestroyAPIView):
         instance.delete()
 
 
+class TestCaseCommentListCreateView(generics.ListCreateAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_testcase(self):
+        testcase = TestCase.objects.filter(
+            pk=self.kwargs['pk'], project__in=get_user_accessible_projects(self.request.user),
+        ).select_related('project').first()
+        if testcase is None:
+            raise NotFound()
+        return testcase
+
+    def get_queryset(self):
+        return TestCaseComment.objects.filter(testcase=self.get_testcase()).select_related(
+            'author', 'testcase',
+        )
+
+    def get_serializer_class(self):
+        if self.request.method == 'POST':
+            return TestCaseCommentCreateSerializer
+        return TestCaseCommentSerializer
+
+    def create(self, request, *args, **kwargs):
+        testcase = self.get_testcase()
+        if not user_can_write_project(request.user, testcase.project):
+            raise PermissionDenied('没有权限评论该项目的测试用例')
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        comment = serializer.save(testcase=testcase, author=request.user)
+        output = TestCaseCommentSerializer(comment, context=self.get_serializer_context())
+        return Response(output.data, status=status.HTTP_201_CREATED)
+
+
+class TestCaseAttachmentListCreateView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get_testcase(self, request, pk):
+        testcase = TestCase.objects.filter(
+            pk=pk, project__in=get_user_accessible_projects(request.user),
+        ).select_related('project').first()
+        if testcase is None:
+            raise NotFound()
+        return testcase
+
+    def get(self, request, pk):
+        testcase = self.get_testcase(request, pk)
+        attachments = TestCaseAttachment.objects.filter(testcase=testcase).select_related('uploaded_by')
+        return Response(TestCaseAttachmentSerializer(attachments, many=True, context={'request': request}).data)
+
+    def post(self, request, pk):
+        testcase = self.get_testcase(request, pk)
+        if not user_can_write_project(request.user, testcase.project):
+            raise PermissionDenied('没有权限上传该项目的测试用例附件')
+        if not request.FILES.get('file'):
+            raise ValidationError({'file': '请上传附件'})
+        serializer = TestCaseAttachmentUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        attachment = serializer.save(
+            testcase=testcase,
+            uploaded_by=request.user,
+            name=(serializer.validated_data.get('name') or request.FILES['file'].name).strip(),
+        )
+        output = TestCaseAttachmentSerializer(attachment, context={'request': request})
+        return Response(output.data, status=status.HTTP_201_CREATED)
+
+
+class TestCaseAttachmentDownloadView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk, attachment_id):
+        attachment = TestCaseAttachment.objects.filter(
+            pk=attachment_id,
+            testcase_id=pk,
+            testcase__project__in=get_user_accessible_projects(request.user),
+        ).select_related('testcase').first()
+        if attachment is None:
+            raise NotFound()
+        try:
+            stream = attachment.file.open('rb')
+        except (FileNotFoundError, ValueError) as exc:
+            raise NotFound('附件文件已不存在，请重新上传') from exc
+        return FileResponse(
+            stream, as_attachment=True, filename=attachment.name,
+        )
+
+
 class TestCaseImportTemplateDownloadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -350,6 +497,14 @@ class TestCaseImportRecordListCreateView(generics.ListCreateAPIView):
             return Response({'error': '请上传 Excel 文件'}, status=status.HTTP_400_BAD_REQUEST)
         if not import_file.name.lower().endswith('.xlsx'):
             return Response({'error': '仅支持 .xlsx 格式文件'}, status=status.HTTP_400_BAD_REQUEST)
+        file_size = getattr(import_file, 'size', None)
+        if not isinstance(file_size, int) or file_size < 0:
+            return Response({'error': '无法校验 Excel 文件大小'}, status=status.HTTP_400_BAD_REQUEST)
+        if file_size > MAX_IMPORT_FILE_BYTES:
+            return Response(
+                {'error': f'Excel 文件不能超过 {MAX_IMPORT_FILE_BYTES} bytes'},
+                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            )
 
         accessible_projects = writable_projects(request.user)
         project = accessible_projects.filter(pk=project_id).first()
@@ -364,7 +519,17 @@ class TestCaseImportRecordListCreateView(generics.ListCreateAPIView):
             template_version='v1'
         )
 
-        celery_task = import_testcases_from_excel.delay(record.id)
+        try:
+            celery_task = import_testcases_from_excel.delay(record.id)
+        except Exception:
+            logger.exception('Failed to publish testcase import task %s', record.pk)
+            record.status = 'failed'
+            record.error_message = '导入任务提交失败，请稍后重试'
+            record.completed_at = timezone.now()
+            record.save(update_fields=['status', 'error_message', 'completed_at', 'updated_at'])
+            serializer = self.get_serializer(record)
+            return Response(serializer.data, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
         record.celery_task_id = celery_task.id
         record.save(update_fields=['celery_task_id', 'updated_at'])
 

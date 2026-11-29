@@ -90,9 +90,19 @@ class ChatViewSet(viewsets.ViewSet):
             session=session,
             role='user',
             content=message,
-            conversation_id=session.conversation_id
+            conversation_id=session.conversation_id,
+            delivery_status='pending',
         )
-        
+
+        def fail_delivery(error_message, response_status):
+            user_message.delivery_status = 'failed'
+            user_message.delivery_error = error_message
+            user_message.save(update_fields=['delivery_status', 'delivery_error'])
+            return Response({
+                'error': error_message,
+                'user_message': ChatMessageSerializer(user_message).data,
+            }, status=response_status)
+
         try:
             # 调用Dify API
             headers = {
@@ -129,6 +139,14 @@ class ChatViewSet(viewsets.ViewSet):
                     session.conversation_id = data['conversation_id']
                     session.save()
                 
+                # Mark the persisted prompt as delivered only after Dify acknowledges it.
+                user_message.conversation_id = data.get('conversation_id') or user_message.conversation_id
+                user_message.delivery_status = 'sent'
+                user_message.delivery_error = ''
+                user_message.save(update_fields=[
+                    'conversation_id', 'delivery_status', 'delivery_error',
+                ])
+
                 # 保存助手回复
                 assistant_message = ChatMessage.objects.create(
                     session=session,
@@ -144,20 +162,17 @@ class ChatViewSet(viewsets.ViewSet):
                     'conversation_id': data.get('conversation_id')
                 })
             else:
-                return Response({
-                    'error': f'Dify API错误: {response.status_code}'
-                }, status=status.HTTP_502_BAD_GATEWAY)
+                return fail_delivery(
+                    f'Dify API错误: {response.status_code}',
+                    status.HTTP_502_BAD_GATEWAY,
+                )
                 
         except ValueError:
-            return Response({'error': 'Dify API 地址不可用'}, status=status.HTTP_400_BAD_REQUEST)
+            return fail_delivery('Dify API 地址不可用', status.HTTP_400_BAD_REQUEST)
         except requests.exceptions.Timeout:
-            return Response({
-                'error': 'API请求超时'
-            }, status=status.HTTP_408_REQUEST_TIMEOUT)
+            return fail_delivery('API请求超时', status.HTTP_408_REQUEST_TIMEOUT)
         except requests.exceptions.RequestException:
-            return Response({
-                'error': 'API请求失败'
-            }, status=status.HTTP_502_BAD_GATEWAY)
+            return fail_delivery('API请求失败', status.HTTP_502_BAD_GATEWAY)
 
 
 def assistant_view(request):

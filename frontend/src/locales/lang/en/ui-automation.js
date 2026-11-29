@@ -325,6 +325,7 @@ export default {
   // Test Suite
   suite: {
     title: 'Test Suite Management',
+    scriptCapability: 'Suite runs execute structured test cases only. Legacy linked scripts are retained but are not executed.',
     newSuite: 'New Suite',
     editSuite: 'Edit Test Suite',
     createSuite: 'Create Test Suite',
@@ -855,6 +856,17 @@ export default {
       title: 'Notification Configs',
       pageTitle: 'UI Automation Notification Config',
       pageDesc: 'Configure Feishu, WeCom, DingTalk Webhook robot addresses',
+      adminOnly: 'Only administrators can view or edit notification settings.',
+      invalidConfig: 'The notification settings are invalid. Check the HTTPS URL and secret length.',
+      invalidHttpsWebhookUrl: 'Enter a valid HTTPS URL.',
+      webhookReplacePlaceholder: 'Leave blank to keep the saved URL, or enter an HTTPS URL to replace it',
+      webhookConfigured: 'A URL is saved. Its value is hidden; leave blank to keep it.',
+      webhookNotConfigured: 'No URL is saved. Enter an HTTPS URL to configure this bot.',
+      clearWebhookUrl: 'Remove the saved webhook URL',
+      secretReplacePlaceholder: 'Leave blank to keep the saved secret, or enter a replacement',
+      secretConfigured: 'A signing secret is saved. Its value is hidden; leave blank to keep it.',
+      secretNotConfigured: 'No signing secret is saved.',
+      clearSecret: 'Remove the saved signing secret',
       newConfig: 'New Config',
       searchPlaceholder: 'Search config name',
       configName: 'Config Name',
@@ -934,6 +946,9 @@ export default {
   scriptEditor: {
     title: 'Smart Script Generation',
     elementLibrary: 'Element Library',
+    authoringOnly: 'Scripts can be edited and downloaded only. UI suites execute structured test cases, not saved script code.',
+    authoringActivity: 'Authoring Activity',
+    exportScript: 'Export',
     searchElement: 'Search elements...',
     clickToInsert: 'Click to insert code',
     executionLogs: 'Execution Logs',
@@ -1049,6 +1064,8 @@ export default {
   // Script Management
   script: {
     title: 'Script List',
+    capabilityNotice: 'Scripts can be authored and downloaded, but are not executed by this application.',
+    export: 'Export',
     newScript: 'New Script',
     index: 'No.',
     projectColumn: 'Project',

@@ -64,7 +64,11 @@ class AppDashboardViewSet(viewsets.ViewSet):
                 | Q(status='completed', result='failed')
             ).count()
             
-            pass_rate = round((success_executions / total_executions * 100) if total_executions > 0 else 0, 2)
+            evaluated_count = success_executions + failed_executions
+            pass_rate = round(
+                (success_executions / evaluated_count * 100) if evaluated_count > 0 else 0,
+                2,
+            )
             
             # 最近执行记录
             recent_executions = accessible_executions.order_by('-created_at')[:10]
@@ -95,6 +99,7 @@ class AppDashboardViewSet(viewsets.ViewSet):
                         'total': total_executions,
                         'success': success_executions,
                         'failed': failed_executions,
+                        'evaluated_count': evaluated_count,
                         'pass_rate': pass_rate
                     },
                     'recent_executions': recent_executions_data

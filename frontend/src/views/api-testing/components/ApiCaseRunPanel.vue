@@ -13,10 +13,14 @@
           <span>{{ tx('executionNumber', '执行记录') }} #{{ currentExecution.id }}</span>
           <span v-if="currentExecution.duration != null">{{ formatDuration(currentExecution.duration) }}</span>
         </div>
+        <el-button v-if="isRunning(currentExecution)" link type="danger" :loading="canceling" :disabled="canceling" @click="cancelExecution">
+          {{ tx('cancelExecution', 'Cancel execution') }}
+        </el-button>
         <el-button link @click="emit('history')">{{ tx('viewHistory', '查看历史') }}</el-button>
       </div>
+      <el-alert v-if="currentExecution.status === 'RUNNING'" :title="tx('cancelInFlightNote', 'Requests accepted before cancellation may start or finish; later requests are not accepted.')" type="warning" :closable="false" show-icon />
       <el-alert v-if="pollError" :title="pollError" type="warning" :closable="false" show-icon />
-      <el-alert v-if="currentExecution.error_message" :title="currentExecution.error_message" type="error" :closable="false" show-icon class="error-message" />
+      <el-alert v-if="currentExecution.error_message && currentExecution.status !== 'CANCELLED'" :title="currentExecution.error_message" type="error" :closable="false" show-icon class="error-message" />
       <el-descriptions :column="4" border class="execution-summary">
         <el-descriptions-item :label="tx('totalSteps', '步骤数')">{{ currentExecution.total_steps ?? 0 }}</el-descriptions-item>
         <el-descriptions-item :label="tx('passedSteps', '通过')">{{ currentExecution.passed_steps ?? 0 }}</el-descriptions-item>
@@ -56,7 +60,7 @@
         </el-table-column>
         <el-table-column prop="error" :label="tx('errorMessage', '错误信息')" min-width="220" show-overflow-tooltip />
       </el-table>
-      <el-empty v-if="!currentExecution.results?.length && ['COMPLETED', 'FAILED'].includes(currentExecution.status)" :description="tx('noStepResults', '没有步骤结果')" :image-size="56" />
+      <el-empty v-if="!currentExecution.results?.length && ['COMPLETED', 'FAILED', 'CANCELLED'].includes(currentExecution.status)" :description="tx('noStepResults', '没有步骤结果')" :image-size="56" />
     </template>
   </el-dialog>
 </template>
@@ -64,7 +68,7 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getApiCaseExecution } from '@/api/api-test-cases'
+import { cancelApiCaseExecution, getApiCaseExecution } from '@/api/api-test-cases'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -76,8 +80,10 @@ const emit = defineEmits(['update:visible', 'update:execution', 'terminal', 'his
 const { t } = useI18n()
 const currentExecution = ref(props.execution ? { ...props.execution } : null)
 const pollError = ref('')
+const canceling = ref(false)
 let timer = null
 let generation = 0
+let cancellationGeneration = 0
 let attempts = 0
 let alive = true
 
@@ -136,6 +142,8 @@ async function poll(token, executionId) {
 
 function startPolling() {
   stopPolling()
+  cancellationGeneration += 1
+  canceling.value = false
   attempts = 0
   pollError.value = ''
   currentExecution.value = props.execution ? { ...props.execution } : null
@@ -151,11 +159,39 @@ watch(() => props.execution?.status, status => {
   if (!['PENDING', 'RUNNING'].includes(status)) stopPolling()
 })
 
+async function cancelExecution() {
+  const target = currentExecution.value
+  if (!props.visible || !isRunning(target) || canceling.value) return
+  const token = generation
+  const request = ++cancellationGeneration
+  const isCurrent = () => alive && props.visible && token === generation
+    && request === cancellationGeneration && currentExecution.value?.id === target.id
+  canceling.value = true
+  try {
+    const response = await cancelApiCaseExecution(target.id)
+    if (!isCurrent()) return
+    const latest = responseData(response)
+    currentExecution.value = latest
+    pollError.value = ''
+    emit('update:execution', latest)
+    if (!isRunning(latest)) {
+      stopPolling()
+      emit('terminal', latest)
+    }
+  } catch (error) {
+    if (!isCurrent()) return
+    pollError.value = error?.response?.data?.detail || error?.message || tx('cancelFailed', 'Could not cancel execution')
+    emit('poll-error', error)
+  } finally {
+    if (request === cancellationGeneration) canceling.value = false
+  }
+}
+
 function statusType(status) {
   return ({ COMPLETED: 'success', FAILED: 'danger', RUNNING: 'warning' })[status] || 'info'
 }
 function statusLabel(status) {
-  return tx(`executionStatus.${String(status || 'PENDING').toLowerCase()}`, ({ PENDING: '等待中', RUNNING: '执行中', COMPLETED: '已完成', FAILED: '失败' })[status] || String(status || '等待中'))
+  return tx(`executionStatus.${String(status || 'PENDING').toLowerCase()}`, ({ PENDING: '等待中', RUNNING: '执行中', COMPLETED: '已完成', FAILED: '失败', CANCELLED: '已取消' })[status] || String(status || '等待中'))
 }
 function stepStatusType(status) {
   return ({ passed: 'success', failed: 'danger', skipped: 'info' })[status] || 'warning'

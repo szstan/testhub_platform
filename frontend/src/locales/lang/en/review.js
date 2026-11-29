@@ -73,6 +73,7 @@ export default {
     back: 'Back',
     edit: 'Edit',
     submitReview: 'Submit Review',
+    createFollowUp: 'Create Follow-up Review',
 
     // Basic Info Card
     basicInfo: 'Basic Information',
@@ -88,6 +89,8 @@ export default {
     none: 'None',
     createdAt: 'Created At',
     reviewDescription: 'Review Description',
+    previousRound: 'Previous Round',
+    followUpRounds: 'Follow-up Rounds',
 
     // Progress Card
     reviewProgress: 'Review Progress',
@@ -174,13 +177,18 @@ export default {
     submitFailed: 'Failed to submit review',
     addCommentSuccess: 'Comment added successfully',
     addCommentFailed: 'Failed to add comment',
-    commentRequired: 'Please enter comment content'
+    commentRequired: 'Please enter comment content',
+    testcaseRequired: 'Select a test case for a test case comment'
   },
 
   // Review Form Page
   reviewForm: {
     createTitle: 'New Review',
     editTitle: 'Edit Review',
+    followUpTitle: 'Create Follow-up Review',
+    followUpTitleValue: 'Re-review: {title}',
+    followUpOf: 'This is a new round linked to “{title}”. The previous round and its assignments remain unchanged.',
+    followUpUnavailable: 'This review cannot be used to create a follow-up round.',
     back: 'Back',
     save: 'Save',
 
@@ -237,7 +245,7 @@ export default {
     updateSuccess: 'Review updated successfully',
     saveFailed: 'Failed to save',
     fetchProjectsFailed: 'Failed to fetch projects',
-    fetchUsersFailed: 'Failed to fetch users',
+    fetchUsersFailed: 'Failed to fetch eligible project reviewers',
     fetchTestcasesFailed: 'Failed to fetch test cases',
     fetchTemplatesFailed: 'Failed to fetch templates',
     fetchReviewFailed: 'Failed to fetch review data'
@@ -298,6 +306,6 @@ export default {
     updateFailed: 'Failed to update template',
     fetchListFailed: 'Failed to fetch template list',
     fetchProjectsFailed: 'Failed to fetch projects',
-    fetchUsersFailed: 'Failed to fetch users'
+    fetchUsersFailed: 'Failed to fetch eligible project reviewers'
   }
 }

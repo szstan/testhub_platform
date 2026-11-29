@@ -16,6 +16,7 @@ import httpx
 import yaml
 from asgiref.sync import async_to_sync
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 from yaml.constructor import ConstructorError
@@ -778,6 +779,16 @@ def _testcase_values(document: dict, path: str) -> dict:
     }
 
 
+def _current_sync_actor(actor, project, *, lock=False):
+    users = get_user_model().objects
+    if lock:
+        users = users.select_for_update()
+    current_actor = users.filter(pk=actor.pk, is_active=True).first()
+    if current_actor is None or not user_can_write_project(current_actor, project):
+        raise _SyncProfileFenceError('项目写入权限已撤销')
+    return current_actor
+
+
 def _lock_current_sync_profile(profile, actor, expected_task_id=None):
     current = TestCaseSyncProfile.objects.select_for_update().select_related('project').filter(
         pk=profile.pk,
@@ -788,8 +799,11 @@ def _lock_current_sync_profile(profile, actor, expected_task_id=None):
         current.sync_task_id != expected_task_id or current.sync_status != 'running'
     ):
         raise _SyncProfileFenceError('同步任务已被替换')
-    if not user_can_write_project(actor, current.project):
-        raise _SyncProfileFenceError('项目写入权限已撤销')
+    _current_sync_actor(actor, current.project, lock=True)
+    if current.credential_configuration_fingerprint() != profile.credential_configuration_fingerprint():
+        raise _SyncProfileFenceError('同步配置已变化')
+    if current.token_env_ref and not current.has_valid_credential_binding():
+        raise _SyncProfileFenceError('服务凭据绑定已失效')
     return current
 
 
@@ -797,8 +811,9 @@ def sync_profile(profile: TestCaseSyncProfile, *, actor=None, expected_task_id=N
     if not profile.enabled:
         raise TestCaseSyncError('同步配置已禁用')
     actor = actor or profile.created_by
-    if not user_can_write_project(actor, profile.project):
-        raise TestCaseSyncError('项目写入权限已撤销')
+    _current_sync_actor(actor, profile.project)
+    if profile.token_env_ref and not profile.has_valid_credential_binding():
+        raise TestCaseSyncError('该服务凭据配置尚未由管理员绑定，请管理员保存该配置后重试')
 
     deadline = _sync_clock() + MAX_SYNC_SECONDS
     token = _token(profile)
@@ -841,10 +856,13 @@ def sync_profile(profile: TestCaseSyncProfile, *, actor=None, expected_task_id=N
                         project=current_profile.project, external_ref=ref,
                     ).first()
 
+                if binding and binding.source_hash == source_hash:
+                    skipped += 1
+                    continue
+
                 if (
                     testcase is not None and binding is not None
                     and testcase.updated_at > binding.last_synced_at
-                    and binding.source_hash != source_hash
                 ):
                     warnings.append(f'{path}: 检测到本地修改，跳过覆盖')
                     conflicts += 1

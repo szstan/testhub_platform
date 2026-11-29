@@ -1,5 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import authenticate
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from .models import User, UserProfile
 from .registration import (
     DuplicatePhoneError,
@@ -93,6 +95,29 @@ class UserSelfUpdateSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         return _update_user(instance, validated_data)
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=4096)
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False, min_length=8, max_length=128)
+    new_password_confirm = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+
+    def validate(self, attrs):
+        user = self.context['user']
+        if not user.check_password(attrs['current_password']):
+            raise serializers.ValidationError(
+                {'current_password': '当前密码不正确'},
+                code='incorrect',
+            )
+        if attrs['new_password'] != attrs['new_password_confirm']:
+            raise serializers.ValidationError({'new_password_confirm': '两次新密码不一致'})
+        if user.check_password(attrs['new_password']):
+            raise serializers.ValidationError({'new_password': '新密码不能与当前密码相同'})
+        try:
+            validate_password(attrs['new_password'], user=user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({'new_password': list(exc.messages)}) from exc
+        return attrs
 
 
 class UserCreateSerializer(serializers.ModelSerializer):

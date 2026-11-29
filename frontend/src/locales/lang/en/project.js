@@ -63,7 +63,21 @@ export default {
     no: 'No',
     fetchDetailFailed: 'Failed to fetch project details',
     memberDeleteSuccess: 'Member deleted successfully',
-    memberDeleteFailed: 'Failed to delete member'
+    memberDeleteFailed: 'Failed to delete member',
+    memberDeleteConfirm: 'Remove this project member?',
+    memberAddSuccess: 'Member added',
+    memberAddFailed: 'Failed to add member',
+    memberUsernamePlaceholder: 'Enter the exact username of an existing account',
+    memberUsernameRequired: 'Enter a username',
+    memberRoleRequired: 'Select a member role',
+    roles: { owner: 'Owner', admin: 'Administrator', developer: 'Developer', tester: 'Tester', viewer: 'Viewer' },
+    environmentNameRequired: 'Enter an environment name',
+    environmentUrlRequired: 'Enter a base URL',
+    environmentUrlInvalid: 'Enter a complete valid URL',
+    environmentAddSuccess: 'Environment added',
+    environmentAddFailed: 'Failed to add environment',
+    readOnly: 'Read only',
+    retry: 'Retry'
   },
   home: {
     // Header
@@ -134,6 +148,14 @@ export default {
     currentPassword: 'Current Password',
     newPassword: 'New Password',
     confirmPassword: 'Confirm Password',
-    changePasswordButton: 'Change Password'
+    changePasswordButton: 'Change Password',
+    invalidEmail: 'Enter a valid email address',
+    passwordRequired: 'Enter your current password',
+    passwordLength: 'Use 8 to 128 characters for the new password',
+    passwordMismatch: 'The new passwords do not match',
+    saveSuccess: 'Profile saved',
+    saveFailed: 'Failed to save profile',
+    passwordChanged: 'Password updated. Please sign in again.',
+    passwordChangeFailed: 'Failed to change password'
   }
 }

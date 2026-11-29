@@ -10,6 +10,7 @@ import * as elementLinks from '../../src/utils/app-automation-element-links.mjs'
 import * as uiSubmissions from '../../src/utils/ui-execution-submission.mjs'
 import * as uiOptions from '../../src/utils/ui-execution-options.mjs'
 import * as uiCaseRunner from '../../src/utils/ui-case-run-controller.mjs'
+import * as apiWebSocket from '../../src/utils/api-testing-websocket.mjs'
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -59,6 +60,16 @@ export async function loadSfcSetup(relativePath, imports = {}, globals = {}, set
         return Array.isArray(body) ? body : body?.results || []
       },
     },
+    '@/api/app-test-case-options': {
+      getAllAppTestCases: async (params = {}) => {
+        const api = imports['@/api/app-automation'] || imports['@/api/app-automation.js']
+        const response = await api?.getTestCaseList?.({ ...params, page: 1, page_size: 100 })
+        const body = response?.data?.data ?? response?.data ?? response
+        if (body?.success === false) throw new Error('Test case list request failed')
+        return Array.isArray(body) ? body : body?.results || []
+      },
+    },
+    '@/utils/api-testing-websocket.mjs': apiWebSocket,
     '@/utils/app-automation-element-links.mjs': elementLinks,
     '@/utils/ui-execution-submission.mjs': uiSubmissions,
     '@/utils/ui-execution-options.mjs': uiOptions,

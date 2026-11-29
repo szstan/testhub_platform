@@ -42,23 +42,39 @@ def _get_kb_path() -> Path:
     return _DEFAULT_KB_PATH
 
 
+def _path_version(path: Path) -> tuple:
+    try:
+        stat = path.stat()
+        return str(path.resolve()), stat.st_mtime_ns, stat.st_size, getattr(stat, 'st_ino', None)
+    except OSError:
+        return str(path), None, None, None
+
+
 def _load_kb() -> dict:
-    global _kb_cache
-    if _kb_cache is None:
-        kb_path = _get_kb_path()
+    """Reload local process cache when the shared KB file version changes.
+
+    Web and worker processes observe exports on their next score request; deployments
+    must point them at the same JUDGE_KB_DIR for that refresh to be cross-process.
+    """
+    global _kb_cache, _kb_cache_key
+    kb_path = _get_kb_path()
+    cache_key = (_path_version(kb_path), _path_version(_DEFAULT_KB_PATH))
+    if _kb_cache is None or cache_key != _kb_cache_key:
         try:
-            _kb_cache = json.loads(kb_path.read_text(encoding="utf-8"))
+            loaded = json.loads(kb_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
-            # 兜底：包内默认 KB
-            _kb_cache = json.loads(_DEFAULT_KB_PATH.read_text(encoding="utf-8"))
+            loaded = json.loads(_DEFAULT_KB_PATH.read_text(encoding="utf-8"))
             import logging as _logging
             _logging.getLogger(__name__).warning(
                 f'[gt_provider] 读取 KB {kb_path} 失败，回退包内默认 KB: {e}'
             )
+        _kb_cache = loaded
+        _kb_cache_key = cache_key
     return _kb_cache
 
 
 _kb_cache: dict | None = None
+_kb_cache_key: tuple | None = None
 
 
 def _match_company(question: str, kb: dict) -> Optional[str]:

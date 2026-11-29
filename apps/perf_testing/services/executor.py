@@ -578,10 +578,37 @@ def _refresh_script_ref(scenario, script_ref):
     return resolve_script_ref(scenario, raw)
 
 
+def _normalize_unified_execution(unified_execution):
+    if unified_execution is None:
+        return None
+    if not isinstance(unified_execution, dict) or set(unified_execution) != {
+        'job_id', 'attempt_id', 'worker_claim_id',
+    }:
+        raise ValueError('invalid trusted unified execution callback')
+    values = {}
+    for field in ('job_id', 'attempt_id'):
+        value = unified_execution[field]
+        if isinstance(value, bool):
+            raise ValueError('invalid trusted unified execution callback')
+        try:
+            values[field] = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError('invalid trusted unified execution callback') from exc
+        if values[field] < 1:
+            raise ValueError('invalid trusted unified execution callback')
+    claim_id = str(unified_execution['worker_claim_id'] or '').strip()
+    if not claim_id:
+        raise ValueError('invalid trusted unified execution callback')
+    values['worker_claim_id'] = claim_id
+    return values
+
+
 def start_execution(scenario, user=None, trigger_type='MANUAL', skip_preflight=False,
-                    scheduled_task=None, script_ref=None):
+                    scheduled_task=None, script_ref=None, unified_execution=None):
     """Validate and reserve one execution under the shared admission lock."""
     from ..models import PerfExecution, PerfScenario
+
+    trusted_callback = _normalize_unified_execution(unified_execution)
 
     if user is not None and getattr(user, 'is_authenticated', False):
         from ..access import can_access_project
@@ -618,6 +645,11 @@ def start_execution(scenario, user=None, trigger_type='MANUAL', skip_preflight=F
                         'estimated': {},
                     }
                     return None, check
+                if trusted_callback is not None:
+                    current_script_ref = dict(current_script_ref or {})
+                    current_script_ref['unified_execution'] = {
+                        **trusted_callback, 'callback_state': 'pending',
+                    }
 
                 # Both the uploaded path and its JMeter preflight must reflect
                 # the data-file row protected by this same admission lock.
@@ -1022,18 +1054,36 @@ def _db_sample_interval(planned_duration, sample_interval):
     return max(target, sample_interval)
 
 
+def _set_unified_callback_state(execution, state, error=''):
+    """Merge durable delivery state without replacing the trusted callback identity."""
+    from ..models import PerfExecution
+
+    with transaction.atomic():
+        current = PerfExecution.objects.select_for_update().get(pk=execution.pk)
+        script_ref = dict(current.script_ref or {})
+        unified = dict(script_ref.get('unified_execution') or {})
+        if not unified.get('job_id') or not unified.get('attempt_id'):
+            return
+        # A duplicate finalization must not turn acknowledged work into pending work.
+        if state == 'pending' and unified.get('callback_state') in {'delivered', 'orphaned'}:
+            return
+        unified['callback_state'] = state
+        if state == 'pending':
+            unified['callback_attempted_at'] = timezone.now().isoformat()
+        elif state == 'delivered':
+            unified['callback_delivered_at'] = timezone.now().isoformat()
+        if error:
+            unified['callback_error'] = error
+        else:
+            unified.pop('callback_error', None)
+        script_ref['unified_execution'] = unified
+        current.script_ref = script_ref
+        current.save(update_fields=['script_ref'])
+        execution.script_ref = script_ref
+
+
 def _mark_unified_callback_orphaned(execution, reason):
-    script_ref = dict(execution.script_ref or {})
-    unified = dict(script_ref.get('unified_execution') or {})
-    if unified.get('callback_state') == 'orphaned':
-        return
-    unified.update({
-        'callback_state': 'orphaned',
-        'callback_error': reason,
-    })
-    script_ref['unified_execution'] = unified
-    execution.script_ref = script_ref
-    execution.save(update_fields=['script_ref'])
+    _set_unified_callback_state(execution, 'orphaned', reason)
 
 
 def _publish_unified_completion(execution):
@@ -1041,12 +1091,13 @@ def _publish_unified_completion(execution):
     unified = dict((execution.script_ref or {}).get('unified_execution') or {})
     job_id = unified.get('job_id')
     attempt_id = unified.get('attempt_id')
-    if not job_id or not attempt_id:
-        return
+    if not job_id or not attempt_id or execution.status not in execution.FINAL_STATUSES:
+        return False
     try:
         from apps.executions.models import ExecutionAttempt, ExecutionJob
         from apps.executions.result_events import ResultEventIngestor
 
+        _set_unified_callback_state(execution, 'pending')
         job = ExecutionJob.objects.get(pk=job_id)
         attempt = ExecutionAttempt.objects.get(pk=attempt_id, job=job)
         if execution.status == 'STOPPED':
@@ -1079,6 +1130,7 @@ def _publish_unified_completion(execution):
             idempotency_key=f'performance:{execution.pk}:finished',
             worker_claim_id=unified.get('worker_claim_id') or None,
         )
+        _set_unified_callback_state(execution, 'delivered')
     except ObjectDoesNotExist as exc:
         _mark_unified_callback_orphaned(execution, 'unified job or attempt no longer exists')
         logger.warning(
@@ -1094,17 +1146,21 @@ def _publish_unified_completion(execution):
 
 
 def reconcile_unified_completions(limit=100):
-    """Retry terminal performance callbacks that previously failed to persist."""
+    """Retry undelivered callbacks; unrelated manual runs never consume the batch."""
+    from django.db.models import Q
     from ..models import PerfExecution
 
     candidates = PerfExecution.objects.filter(
+        Q(script_ref__unified_execution__callback_state__isnull=True)
+        | Q(script_ref__unified_execution__callback_state='pending'),
         status__in=PerfExecution.FINAL_STATUSES,
-    ).order_by('-created_at')[:max(int(limit), 1)]
+        script_ref__unified_execution__job_id__isnull=False,
+        script_ref__unified_execution__attempt_id__isnull=False,
+    ).order_by(
+        'script_ref__unified_execution__callback_attempted_at', 'created_at', 'pk',
+    )[:max(int(limit), 1)]
     attempted = 0
     for execution in candidates:
-        unified = dict((execution.script_ref or {}).get('unified_execution') or {})
-        if unified.get('callback_state') == 'orphaned':
-            continue
         if _publish_unified_completion(execution):
             attempted += 1
     return attempted

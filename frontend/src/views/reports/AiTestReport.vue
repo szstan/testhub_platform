@@ -13,7 +13,7 @@
         </el-select>
       </div>
       <div class="right-actions">
-        <el-button type="primary" @click="exportReport">
+        <el-button type="primary" :loading="exporting" :disabled="exporting" @click="exportReport">
           <el-icon><Download /></el-icon>
           {{ $t('report.exportReport') }}
         </el-button>
@@ -162,6 +162,7 @@ echarts.use([
   CanvasRenderer,
 ])
 import api from '@/utils/api'
+import { exportTestReport } from '@/api/reports'
 
 const { t } = useI18n()
 
@@ -174,6 +175,7 @@ const filters = reactive({
 const dashboardData = ref({})
 const failedCasesTop = ref([])
 const aiData = ref({})
+const exporting = ref(false)
 
 // 图表实例
 let statusChart = null
@@ -375,8 +377,54 @@ const handleFilterChange = () => {
   loadChartsData()
 }
 
-const exportReport = () => {
-  ElMessage.success(t('report.exportInDevelopment'))
+const reportFilename = headers => {
+  const disposition = headers?.['content-disposition'] || headers?.['Content-Disposition'] || ''
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+  const plain = disposition.match(/filename="?([^";]+)"?/i)?.[1]
+  let filename = encoded || plain || 'testhub-report.csv'
+  try {
+    filename = decodeURIComponent(filename.replace(/^"|"$/g, ''))
+  } catch {
+    filename = 'testhub-report.csv'
+  }
+  filename = filename.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').trim()
+  return filename.toLowerCase().endsWith('.csv') ? filename.slice(0, 128) : 'testhub-report.csv'
+}
+
+const exportReport = async () => {
+  if (exporting.value) return false
+  exporting.value = true
+  let objectUrl = ''
+  let link = null
+  try {
+    const days = Number(filters.days)
+    if (!Number.isSafeInteger(days) || days < 1 || days > 366) throw new Error('Choose a valid report date range.')
+    const params = { days }
+    if (filters.project !== null && filters.project !== undefined && filters.project !== '') {
+      params.project = filters.project
+    }
+    const response = await exportTestReport(params)
+    const blob = response?.data
+    if (!blob || typeof blob.size !== 'number' || blob.size === 0) throw new Error('The report export was empty.')
+
+    objectUrl = window.URL.createObjectURL(blob)
+    link = document.createElement('a')
+    link.href = objectUrl
+    link.download = reportFilename(response.headers)
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    link = null
+    return true
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || error.message || t('report.fetchDashboardFailed'))
+    return false
+  } finally {
+    if (link?.parentNode) document.body.removeChild(link)
+    if (objectUrl) window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000)
+    exporting.value = false
+  }
 }
 
 onMounted(async () => {

@@ -325,6 +325,7 @@ export default {
   // 测试套件
   suite: {
     title: '测试套件管理',
+    scriptCapability: '套件运行仅执行结构化测试用例。历史关联脚本会保留，但不会执行。',
     newSuite: '新增套件',
     editSuite: '编辑测试套件',
     createSuite: '新增测试套件',
@@ -855,6 +856,17 @@ export default {
       title: '通知配置',
       pageTitle: 'UI自动化通知配置',
       pageDesc: '配置飞书、企微、钉钉Webhook机器人地址',
+      adminOnly: '仅管理员可以查看或编辑通知配置。',
+      invalidConfig: '通知配置无效，请检查 HTTPS 地址和密钥长度。',
+      invalidHttpsWebhookUrl: '请输入有效的 HTTPS 地址。',
+      webhookReplacePlaceholder: '留空以保留已保存地址，或输入新的 HTTPS 地址进行替换',
+      webhookConfigured: '已保存地址。地址内容不会显示；留空即可保留。',
+      webhookNotConfigured: '尚未保存地址。请输入 HTTPS 地址以配置该机器人。',
+      clearWebhookUrl: '清除已保存的 Webhook 地址',
+      secretReplacePlaceholder: '留空以保留已保存密钥，或输入新密钥进行替换',
+      secretConfigured: '已保存签名密钥。密钥内容不会显示；留空即可保留。',
+      secretNotConfigured: '尚未保存签名密钥。',
+      clearSecret: '清除已保存的签名密钥',
       newConfig: '新建配置',
       searchPlaceholder: '搜索配置名称',
       configName: '配置名称',
@@ -934,6 +946,9 @@ export default {
   scriptEditor: {
     title: '智能脚本生成',
     elementLibrary: '元素库',
+    authoringOnly: '脚本仅支持编辑和下载。UI 套件运行的是结构化测试用例，不会执行已保存的脚本代码。',
+    authoringActivity: '编辑活动',
+    exportScript: '导出',
     searchElement: '搜索元素...',
     clickToInsert: '点击插入代码',
     executionLogs: '执行日志',
@@ -1049,6 +1064,8 @@ export default {
   // 脚本管理
   script: {
     title: '脚本列表',
+    capabilityNotice: '脚本支持编写和下载，本应用不会执行脚本。',
+    export: '导出',
     newScript: '新建脚本',
     index: '序号',
     projectColumn: '项目',

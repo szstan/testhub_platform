@@ -1,6 +1,8 @@
+import hashlib
+import uuid
+
 from django.db import models
 from django.utils import timezone
-import uuid
 from apps.users.models import User
 from apps.projects.models import Project
 from apps.versions.models import Version
@@ -190,9 +192,37 @@ class TestCaseSyncProfile(models.Model):
     sync_task_id = models.CharField(max_length=100, blank=True, default='')
     sync_result = models.JSONField(default=dict, blank=True)
     sync_error = models.TextField(blank=True, default='')
+    credential_bound_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='testcase_sync_profiles_credential_bound',
+    )
+    credential_binding_fingerprint = models.CharField(max_length=64, blank=True, default='')
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='testcase_sync_profiles_created')
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
+
+    def credential_configuration_fingerprint(self):
+        configuration = (
+            self.project_id,
+            self.provider,
+            self.repository_url,
+            self.api_base_url,
+            self.token_env_ref,
+            self.branch,
+            self.path,
+        )
+        return hashlib.sha256(repr(configuration).encode('utf-8')).hexdigest()
+
+    def has_valid_credential_binding(self):
+        return bool(
+            self.token_env_ref
+            and self.credential_bound_by_id
+            and self.credential_binding_fingerprint
+            and self.credential_binding_fingerprint == self.credential_configuration_fingerprint()
+        )
 
     class Meta:
         db_table = 'testcase_sync_profiles'

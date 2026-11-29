@@ -168,6 +168,10 @@
               <el-icon><Aim /></el-icon>
               <span>{{ $t('menu.elementManagement') }}</span>
             </el-menu-item>
+            <el-menu-item index="/ui-automation/page-objects">
+              <el-icon><Collection /></el-icon>
+              <span>{{ $t('menu.pageObjectManagement') }}</span>
+            </el-menu-item>
             <el-menu-item index="/ui-automation/test-cases">
               <el-icon><Document /></el-icon>
               <span>{{ $t('menu.caseManagement') }}</span>
@@ -278,7 +282,7 @@
                 <el-icon><MagicStick /></el-icon>
                 <span>{{ $t('menu.aiCaseGenerationConfig') }}</span>
               </template>
-              <el-menu-item index="/configuration/ai-model">
+              <el-menu-item v-if="userStore.isAdmin" index="/configuration/ai-model">
                 <el-icon><Cpu /></el-icon>
                 <span>{{ $t('menu.aiModelConfig') }}</span>
               </el-menu-item>
@@ -624,6 +628,7 @@ const breadcrumbTitle = computed(() => {
     '/ui-automation/dashboard': t('menu.dashboard'),
     '/ui-automation/projects': t('menu.projectManagement'),
     '/ui-automation/elements-enhanced': t('menu.elementManagement'),
+    '/ui-automation/page-objects': t('menu.pageObjectManagement'),
     '/ui-automation/test-cases': t('menu.caseManagement'),
     '/ui-automation/scripts-enhanced': t('menu.scriptGeneration'),
     '/ui-automation/scripts': t('menu.scriptList'),
