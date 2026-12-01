@@ -1,0 +1,223 @@
+{
+  "schema": "testhub-deferred-fixes/1",
+  "created_at": "2026-12-01T12:51:06.160373+00:00",
+  "baseline_head": "c756dc1c01269f9501187ac285d0669d7324bde4",
+  "source_fingerprint": "d0f6553f83a18ad87075a8fc9a566a22e019e167e767acc0111d0d50c59f7285",
+  "source_files": 6,
+  "verification_scope": "Six changed code/test paths over the recorded clean baseline; this is not a global source archive.",
+  "closed_candidates": [
+    "Collectionless scheduled request-owner candidate",
+    "ReviewForm reused-route stale-save candidate"
+  ],
+  "gates": [
+    {
+      "name": "backend-all",
+      "command": "ANALYTICS_ENABLED=true python -m pytest apps tests scripts/tests -q --tb=short",
+      "exit_code": 0,
+      "log": "logs/final-backend.log",
+      "required_log_text": [
+        "3375 passed, 12 skipped"
+      ]
+    },
+    {
+      "name": "api-module",
+      "command": "ANALYTICS_ENABLED=true python -m pytest apps/api_testing -q --tb=short",
+      "exit_code": 0,
+      "log": "logs/backend-api-all.log",
+      "required_log_text": [
+        "244 passed, 3 skipped"
+      ]
+    },
+    {
+      "name": "node-all",
+      "command": "node --test \"frontend/tests/*.test.mjs\"",
+      "exit_code": 0,
+      "log": "logs/final-node.log",
+      "required_log_text": [
+        "# tests 751",
+        "# pass 751",
+        "# fail 0"
+      ]
+    },
+    {
+      "name": "review-form-focused",
+      "command": "node --test frontend/tests/review-form-route-lifetime.test.mjs frontend/tests/manual-review-launch.test.mjs frontend/tests/launch-usability-reviews.test.mjs frontend/tests/manual-launch.test.mjs",
+      "exit_code": 0,
+      "log": "logs/frontend-after.log",
+      "required_log_text": [
+        "# pass 36",
+        "# fail 0"
+      ]
+    },
+    {
+      "name": "eslint",
+      "command": "npm --prefix frontend run lint -- --no-fix",
+      "exit_code": 0,
+      "log": "logs/frontend-lint.log"
+    },
+    {
+      "name": "production-build",
+      "command": "npm --prefix frontend run build",
+      "exit_code": 0,
+      "log": "logs/final-build.log",
+      "required_log_text": [
+        "built in"
+      ]
+    },
+    {
+      "name": "git-diff-check",
+      "command": "git -c core.safecrlf=false diff --check",
+      "exit_code": 0,
+      "log": "logs/diff-check.log"
+    }
+  ],
+  "production_release_approved": false,
+  "implementation_review": "Self-driven current-source review covering6/6; independent diagnosis is baseline evidence, not final patch approval.",
+  "failed_frontend_dispatch": "agent://7a4ade4d-3462-4941-8d43-3e9df67f29d0",
+  "failed_dispatch_counted_as_completion": false,
+  "baseline_identities": {
+    "reproduce-api.log": "Original baseline,2 expected failing owner assertions.",
+    "reproduce-review.log": "Original baseline,2 expected failing real-SFC assertions.",
+    "frontend-before.log": "Child repetition of original2-failure probe.",
+    "backend-before.log": "Original baseline with new23 tests:15failed/8passed.",
+    "frontend-partial-before.log": "Partial interrupted implementation with new18 tests:15failed/3passed; not the original baseline."
+  },
+  "limitations": [
+    "Windows/Python3.11/SQLite test settings;12skips and87warnings preserved, not counted as passes.",
+    "Controlled transport/SFC tests do not replace real HTTP or browser end-to-end acceptance.",
+    "Existing MySQL COMMENT migration compatibility and external/native integration conditions remain outside this change.",
+    "Historical evidence bundles retain their previous source/HEAD identity and were not regenerated for this change."
+  ],
+  "evidence_files": [
+    {
+      "path": "content-scan.json",
+      "sha256": "cbbbf0b013cfc5d7e98dbed46b93ae69fad57cf3f8106a4a2718c43c5bbaa4a6"
+    },
+    {
+      "path": "diagnosis/diagnosis.json",
+      "sha256": "2b3a76c425157af57c21f546084be6c966ae6b451342df05c9dabe238431ccd0"
+    },
+    {
+      "path": "diagnosis/fix-directions.json",
+      "sha256": "70b3b29122f02ebd6b00e110b7ab3f16a7d234a4ae208e10ccddaaddeedaa50b"
+    },
+    {
+      "path": "diagnosis/hypotheses.json",
+      "sha256": "d54781163ba2f7d929a794ea9d00a67fc305ba09264486d9e93a114576ca137c"
+    },
+    {
+      "path": "diagnosis/reproduction.json",
+      "sha256": "7fcc7b0e5d4c54af59ac8e01ecee470925fb3de78ef280c0803f5a00942d0dfa"
+    },
+    {
+      "path": "evidence-api.ndjson",
+      "sha256": "3bc019d884e3e409b5bf50731e8d5734e38c6e5f8908cac5f8a0968001548eb7"
+    },
+    {
+      "path": "evidence-review.ndjson",
+      "sha256": "6816d1b40a003165f05b52d115dde30c62812953dfb50b1267ebc5c3de0e727c"
+    },
+    {
+      "path": "evidence.ndjson",
+      "sha256": "d94f009a0cf6412ba6bd319c01a059d8214501839adaefbbefb938949946ccfe"
+    },
+    {
+      "path": "logs/backend-after.log",
+      "sha256": "fbed36f303a949a7527affe502fc66a5306d4e89d370c2225283b2b59f152e60"
+    },
+    {
+      "path": "logs/backend-api-all.log",
+      "sha256": "0216c75408a51ed0915f80998486a996e995e67fd449ebe4fd2c531db6262ccf"
+    },
+    {
+      "path": "logs/backend-before.log",
+      "sha256": "45f6ba1c8c212532025fba0cc4855aa1ade4a920060398997fd529c43a3384f1"
+    },
+    {
+      "path": "logs/diff-check.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/final-backend.log",
+      "sha256": "63ddea5aa15d8be1a7a2e3877e242112096ef0f604ee7f536e8e6abbc23fe64b"
+    },
+    {
+      "path": "logs/final-build.log",
+      "sha256": "4114f7403e3fd1c0ff4280004d77eebf93f5d537b544effc7ccd652510eab723"
+    },
+    {
+      "path": "logs/final-node.log",
+      "sha256": "79acfeb7ad32d5ccd4af40ee689679d352544a1b816b814df4534b2a4da7667b"
+    },
+    {
+      "path": "logs/frontend-after.log",
+      "sha256": "13748a9bd4eb4dc978cd3d22f1041a4dd91cd5ed6a81eff6a8d0f975038ce863"
+    },
+    {
+      "path": "logs/frontend-before.log",
+      "sha256": "cab0979ad8906cfc94c4e68db9ccd98bbbe7deb1a81ec7529f710af499861e9b"
+    },
+    {
+      "path": "logs/frontend-lint.log",
+      "sha256": "9e4aa2f659437d87616c0a3a5220f5876e4a73746ca5f086a8e9391ee4ff2bfb"
+    },
+    {
+      "path": "logs/frontend-partial-before.log",
+      "sha256": "e5532d203471cae55458a33caf379109128bde909ec302f606294ccc84da4c4e"
+    },
+    {
+      "path": "logs/reproduce-api.log",
+      "sha256": "8bfe19829d43ba14e7a0d7170c3583b72d11b9a4f4eca4f08eaba05e4b60688d"
+    },
+    {
+      "path": "logs/reproduce-review.log",
+      "sha256": "90a10705a665c8835ac1f70b8e63c870581fa9cfd5c64062205ec08bf273fde1"
+    },
+    {
+      "path": "report.md",
+      "sha256": "2f4d70e1aab246a4e0a28f6dab00effe1f00a91cd7aa78dd4d81f05e7f44c6fa"
+    },
+    {
+      "path": "review-preview.json",
+      "sha256": "b3efbbf346c6ca570bbca1e91293923897b586173fb07a087b395e05374c2866"
+    },
+    {
+      "path": "review-probe.test.mjs",
+      "sha256": "fd62c1b905ee263766de347679005230f3121eb6d274f6feb71649657c88776b"
+    },
+    {
+      "path": "review-rules.json",
+      "sha256": "6b7f8e6ba6d13b23b7f6aa451107b794bf7d20b7afe8a9c84af0a03d6cabae33"
+    },
+    {
+      "path": "review.json",
+      "sha256": "008494bf87a5e0eab43f8c8c1d8eab2c91829865be9bbb99a4eaba4227dc709f"
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "e3c048c5c192b4950c5b2289e1781958954f67ecd326da60547233b95743fd3b"
+    },
+    {
+      "path": "test_api_probe.py",
+      "sha256": "2106243aeba848555ad0b0367d5122104f15d7d62c5613405c7c48565ab96b18"
+    },
+    {
+      "path": "understanding-api.md",
+      "sha256": "c303c08b4a75178e20884fe94af08d18d452ca9d61d77580b4d4b182d33fcb2a"
+    },
+    {
+      "path": "understanding-review.md",
+      "sha256": "30917902f6650d9edc2b43b7b7c3b3f6886e681ff5a50e181937c11ce963f8b2"
+    },
+    {
+      "path": "verify_deferred.py",
+      "sha256": "d7a68d3bb058e152537a48ca09fa2be45efd13b2db7ef1d67577984e780edcca"
+    }
+  ],
+  "evidence_package": {
+    "path": "docs/reviews/2026-12-01-testhub-deferred-fixes-evidence.zip",
+    "sha256": "dee517d7fb2003d1499d7191b892ccd89449f1cd2d9ff7d12d613755813fef2d",
+    "bytes": 145000,
+    "entries": 38
+  }
+}
