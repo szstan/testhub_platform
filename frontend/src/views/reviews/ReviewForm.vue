@@ -207,7 +207,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, computed, nextTick } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
@@ -218,13 +218,36 @@ import api from '@/utils/api'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
-const isEdit = computed(() => !!route.params.id)
-const isFollowUp = computed(() => !isEdit.value && Boolean(route.query.parent_review))
+const routeContext = () => ({
+  id: route.params?.id ?? '',
+  parentReview: route.query?.parent_review ?? '',
+  template: route.query?.template ?? ''
+})
+const routeIdentity = () => {
+  const context = routeContext()
+  return JSON.stringify([context.id, context.parentReview, context.template])
+}
+const isEdit = computed(() => !!route.params?.id)
+const isFollowUp = computed(() => !isEdit.value && Boolean(route.query?.parent_review))
 
 const formRef = ref()
 const saving = ref(false)
 const testcaseSelectorVisible = ref(false)
 const testcaseSearchInDialog = ref('')
+let disposed = false
+let mounted = false
+let sessionGeneration = 0
+let activeRouteIdentity = routeIdentity()
+let saveRequestId = 0
+const requestIds = Object.create(null)
+const beginRequest = key => {
+  requestIds[key] = (requestIds[key] || 0) + 1
+  return requestIds[key]
+}
+const isSessionCurrent = session => !disposed && session === sessionGeneration &&
+  activeRouteIdentity === routeIdentity()
+const isRequestCurrent = (key, requestId, session) => isSessionCurrent(session) &&
+  requestIds[key] === requestId
 
 const projects = ref([])
 const projectLoadStatus = ref('loading')
@@ -238,7 +261,8 @@ const canSaveReview = computed(() => !isReadOnly.value && form.projects.length >
 const projectUsers = ref([])
 const eligibleReviewersLoading = ref(false)
 const followUpParent = ref(null)
-let reviewerRequestId = 0
+let reviewerSelectionGeneration = 0
+let templateSelectionGeneration = 0
 const templates = ref([])
 const testcases = ref([])              // 当前页用例数据
 const selectedTestcases = ref([])      // 跨页累计选中的用例（完整对象）
@@ -264,6 +288,50 @@ const form = reactive({
   template: ''
 })
 
+const resetFormSession = () => {
+  onTestcaseSearch.cancel?.()
+  reviewerSelectionGeneration += 1
+  templateSelectionGeneration += 1
+  Object.assign(form, {
+    title: '',
+    description: '',
+    projects: [],
+    priority: 'medium',
+    deadline: '',
+    testcases: [],
+    reviewers: [],
+    template: ''
+  })
+  projects.value = []
+  projectLoadStatus.value = 'loading'
+  editScopeLoaded.value = false
+  editScopeWritable.value = false
+  projectUsers.value = []
+  eligibleReviewersLoading.value = false
+  followUpParent.value = null
+  templates.value = []
+  testcases.value = []
+  selectedTestcases.value = []
+  testcaseSelectorVisible.value = false
+  testcaseSearchInDialog.value = ''
+  currentPage.value = 1
+  pageSize.value = 10
+  total.value = 0
+  testcaseLoading.value = false
+  saving.value = false
+  formRef.value?.clearValidate?.()
+  testcaseTableRef.value?.clearSelection?.()
+}
+
+const changeFormSession = identity => {
+  if (disposed || identity === activeRouteIdentity) return
+  activeRouteIdentity = identity
+  sessionGeneration += 1
+  saveRequestId += 1
+  resetFormSession()
+  if (mounted) void initializeFormSession(sessionGeneration)
+}
+
 const rules = computed(() => ({
   title: [{ required: true, message: t('reviewForm.titleRequired'), trigger: 'blur' }],
   projects: [{ required: true, message: t('reviewForm.projectRequired'), trigger: 'change' }],
@@ -272,17 +340,20 @@ const rules = computed(() => ({
   reviewers: [{ required: true, message: t('reviewForm.reviewersRequired'), trigger: 'change' }]
 }))
 
-const fetchProjects = async () => {
+const fetchProjects = async (session = sessionGeneration) => {
+  if (!isSessionCurrent(session)) return false
+  const requestId = beginRequest('projects')
   projectLoadStatus.value = 'loading'
   const rows = new Map()
   try {
     for (let page = 1; page <= 1000; page += 1) {
       const response = await api.get('/projects/', { params: { page, page_size: 100 } })
+      if (!isRequestCurrent('projects', requestId, session)) return false
       const data = response?.data
       if (Array.isArray(data)) {
         projects.value = data
         projectLoadStatus.value = 'loaded'
-        return
+        return true
       }
       if (!data || !Array.isArray(data.results)) throw new Error('Invalid paginated project response')
 
@@ -293,19 +364,23 @@ const fetchProjects = async () => {
       if (!hasMore) {
         projects.value = [...rows.values()]
         projectLoadStatus.value = 'loaded'
-        return
+        return true
       }
       if (!data.results.length || rows.size === previousSize) throw new Error('Project pagination did not advance')
     }
     throw new Error('Project pagination limit reached')
   } catch (error) {
-    projectLoadStatus.value = 'failed'
-    ElMessage.error(t('reviewForm.fetchProjectsFailed'))
+    if (isRequestCurrent('projects', requestId, session)) {
+      projectLoadStatus.value = 'failed'
+      ElMessage.error(t('reviewForm.fetchProjectsFailed'))
+    }
+    return false
   }
 }
 
-const fetchEligibleReviewers = async (projectIds = form.projects) => {
-  const requestId = ++reviewerRequestId
+const fetchEligibleReviewers = async (projectIds = form.projects, session = sessionGeneration) => {
+  if (!isSessionCurrent(session)) return false
+  const requestId = beginRequest('reviewers')
   const ids = [...new Set((projectIds || []).map(String).filter(Boolean))]
   if (!ids.length) {
     projectUsers.value = []
@@ -318,48 +393,53 @@ const fetchEligibleReviewers = async (projectIds = form.projects) => {
     const response = await api.get('/reviews/reviews/eligible-reviewers/', {
       params: { projects: ids.join(',') }
     })
-    if (requestId !== reviewerRequestId) return false
+    if (!isRequestCurrent('reviewers', requestId, session)) return false
     projectUsers.value = Array.isArray(response.data) ? response.data : response.data?.results || []
     return true
   } catch (error) {
-    if (requestId === reviewerRequestId) {
+    if (isRequestCurrent('reviewers', requestId, session)) {
       console.error('Fetch eligible reviewers failed:', error)
       ElMessage.error(t('reviewForm.fetchUsersFailed'))
       projectUsers.value = []
     }
     return false
   } finally {
-    if (requestId === reviewerRequestId) eligibleReviewersLoading.value = false
+    if (isRequestCurrent('reviewers', requestId, session)) eligibleReviewersLoading.value = false
   }
 }
 
-const fetchTestcases = async (projectIds) => {
-  // 未选项目则清空
-  if (!projectIds || projectIds.length === 0) {
+const fetchTestcases = async (projectIds, session = sessionGeneration) => {
+  if (!isSessionCurrent(session)) return false
+  const requestId = beginRequest('testcases')
+  const ids = [...(projectIds || [])]
+  if (!ids.length) {
     testcases.value = []
     total.value = 0
-    return
+    testcaseLoading.value = false
+    return false
   }
 
+  const params = {
+    project: ids.join(','),
+    page: currentPage.value,
+    page_size: pageSize.value,
+    search: testcaseSearchInDialog.value || undefined
+  }
   testcaseLoading.value = true
   try {
-    const response = await api.get('/testcases/', {
-      params: {
-        project: projectIds.join(','),
-        page: currentPage.value,
-        page_size: pageSize.value,
-        search: testcaseSearchInDialog.value || undefined
-      }
-    })
+    const response = await api.get('/testcases/', { params })
+    if (!isRequestCurrent('testcases', requestId, session)) return false
     testcases.value = response.data.results || []
     total.value = response.data.count || 0
-    // 数据回来后回填本页中已勾选的行
     await nextTick()
+    if (!isRequestCurrent('testcases', requestId, session)) return false
     restoreTableSelection()
+    return true
   } catch (error) {
-    console.error('Fetch testcases failed:', error)
+    if (isRequestCurrent('testcases', requestId, session)) console.error('Fetch testcases failed:', error)
+    return false
   } finally {
-    testcaseLoading.value = false
+    if (isRequestCurrent('testcases', requestId, session)) testcaseLoading.value = false
   }
 }
 
@@ -388,6 +468,7 @@ const handleSizeChange = (val) => {
 
 // 搜索（防抖，回到第 1 页）
 const onTestcaseSearch = debounce(() => {
+  if (disposed) return
   currentPage.value = 1
   fetchTestcases(form.projects)
 }, 300)
@@ -414,28 +495,27 @@ const onTestcaseSelectAll = (selection) => {
   })
 }
 
-const fetchTemplates = async (projectIds) => {
+const fetchTemplates = async (projectIds, session = sessionGeneration) => {
+  if (!isSessionCurrent(session)) return false
+  const requestId = beginRequest('templates')
+  const ids = [...(projectIds || [])]
+  if (!ids.length) {
+    templates.value = []
+    return false
+  }
+
   try {
-    // 如果没有选择项目，清空模板列表
-    if (!projectIds || projectIds.length === 0) {
-      templates.value = []
-      return
-    }
-
-    // 获取所有选中项目的模板
-    const promises = projectIds.map(projectId =>
+    const responses = await Promise.all(ids.map(projectId =>
       api.get('/reviews/review-templates/', { params: { project: projectId } })
-    )
-
-    const responses = await Promise.all(promises)
+    ))
+    if (!isRequestCurrent('templates', requestId, session)) return false
     const allTemplates = []
-
     responses.forEach(response => {
       const temps = response.data.results || response.data || []
       allTemplates.push(...temps)
     })
 
-    const selectedProjectIds = new Set(projectIds.map(String))
+    const selectedProjectIds = new Set(ids.map(String))
     templates.value = allTemplates.filter((template, index, self) => {
       const templateProjects = Array.isArray(template.project)
         ? template.project
@@ -445,31 +525,35 @@ const fetchTemplates = async (projectIds) => {
         templateProjectIds.every(id => selectedProjectIds.has(id)) &&
         self.findIndex(candidate => candidate.id === template.id) === index
     })
+    return true
   } catch (error) {
-    console.error('Fetch templates failed:', error)
+    if (isRequestCurrent('templates', requestId, session)) console.error('Fetch templates failed:', error)
+    return false
   }
 }
 
 const onProjectChange = async (projectIds) => {
+  const session = sessionGeneration
+  if (!isSessionCurrent(session)) return false
+  const requestId = beginRequest('projectOptions')
+  templateSelectionGeneration += 1
+  onTestcaseSearch.cancel?.()
   currentPage.value = 1
   testcaseSearchInDialog.value = ''
   selectedTestcases.value = []
   form.reviewers = []
   form.testcases = []
-
-  if (!projectIds || projectIds.length === 0) {
-    testcases.value = []
-    total.value = 0
-    templates.value = []
-    await fetchEligibleReviewers([])
-    return
-  }
+  testcases.value = []
+  total.value = 0
+  projectUsers.value = []
+  templates.value = []
 
   await Promise.all([
-    fetchTestcases(projectIds),
-    fetchTemplates(projectIds),
-    fetchEligibleReviewers(projectIds)
+    fetchTestcases(projectIds || [], session),
+    fetchTemplates(projectIds || [], session),
+    fetchEligibleReviewers(projectIds || [], session)
   ])
+  return isRequestCurrent('projectOptions', requestId, session)
 }
 
 const showTestcaseSelector = () => {
@@ -491,10 +575,12 @@ const confirmTestcaseSelection = () => {
 }
 
 const onReviewersChange = () => {
-  // 可以在这里添加评审人员变更的逻辑
+  reviewerSelectionGeneration += 1
 }
 
 const applyTemplate = async (templateId) => {
+  templateSelectionGeneration += 1
+  reviewerSelectionGeneration += 1
   if (!templateId) return
 
   try {
@@ -511,44 +597,51 @@ const applyTemplate = async (templateId) => {
 }
 
 const saveReview = async () => {
-  if (!formRef.value || !canSaveReview.value) return false
+  if (disposed || saving.value || !formRef.value || !canSaveReview.value) return false
+
+  const session = sessionGeneration
+  const context = routeContext()
+  const identity = routeIdentity()
+  const validator = formRef.value
+  const snapshot = JSON.parse(JSON.stringify({ ...form }))
+  const isEditSave = Boolean(context.id)
+  const isFollowUpSave = !isEditSave && Boolean(context.parentReview)
+  const payload = {
+    ...snapshot,
+    projects: [...snapshot.projects],
+    testcases: [...snapshot.testcases],
+    reviewers: [...snapshot.reviewers],
+    deadline: snapshot.deadline ? snapshot.deadline.replace(' ', 'T') : null,
+    template: snapshot.template || null,
+    ...(isFollowUpSave ? { parent_review_id: Number(context.parentReview) } : {})
+  }
+  const saveId = ++saveRequestId
+  const ownsSave = () => saveId === saveRequestId && isSessionCurrent(session) && identity === activeRouteIdentity
+  saving.value = true
 
   try {
-    await formRef.value.validate()
-    saving.value = true
+    const valid = await validator.validate()
+    if (valid === false || !ownsSave()) return false
 
-    // 截止日期预处理：未选则传 null（字段可空）；有值则转 ISO-8601 格式，
-    // 避免 "YYYY-MM-DD HH:mm:ss"（空格分隔）被后端 DateTimeField 判为格式错误
-    let deadline = null
-    if (form.deadline) {
-      deadline = form.deadline.replace(' ', 'T')
-    }
-
-    const data = {
-      ...form,
-      testcases: form.testcases,
-      reviewers: form.reviewers,
-      deadline,
-      template: form.template || null,
-      ...(isFollowUp.value ? { parent_review_id: Number(route.query.parent_review) } : {})
-    }
-
-    if (isEdit.value) {
-      await api.put(`/reviews/reviews/${route.params.id}/`, data)
+    if (isEditSave) {
+      await api.put(`/reviews/reviews/${context.id}/`, payload)
+      if (!ownsSave()) return false
       ElMessage.success(t('reviewForm.updateSuccess'))
     } else {
-      const response = await api.post('/reviews/reviews/', data)
+      const response = await api.post('/reviews/reviews/', payload)
+      if (!ownsSave()) return false
       ElMessage.success(t('reviewForm.createSuccess'))
-      if (isFollowUp.value && response.data?.id) {
+      if (isFollowUpSave && response.data?.id) {
         router.push(`/ai-generation/reviews/${response.data.id}`)
-        return
+        return true
       }
     }
 
+    if (!ownsSave()) return false
     router.push('/ai-generation/reviews')
     return true
-
   } catch (error) {
+    if (!ownsSave()) return false
     if (error.response?.data) {
       const errors = Object.values(error.response.data).flat()
       ElMessage.error(errors[0] || t('reviewForm.saveFailed'))
@@ -557,7 +650,7 @@ const saveReview = async () => {
     }
     return false
   } finally {
-    saving.value = false
+    if (ownsSave()) saving.value = false
   }
 }
 
@@ -609,127 +702,154 @@ const findMatchingTemplate = (review, templateList) => {
   return bestScore > 0 ? bestMatch : null
 }
 
-const fetchFollowUpReview = async (reviewId) => {
+const validReviewData = (review, reviewId) => review && String(review.id) === String(reviewId) &&
+  Array.isArray(review.projects) && Array.isArray(review.testcases) && Array.isArray(review.assignments)
+const sameProjects = projectIds => JSON.stringify(projectIds.map(String)) === JSON.stringify(form.projects.map(String))
+
+const fetchFollowUpReview = async (reviewId, session = sessionGeneration) => {
+  if (!isSessionCurrent(session)) return false
+  const requestId = beginRequest('detail')
+  const isCurrent = () => isRequestCurrent('detail', requestId, session)
   try {
     const response = await api.get(`/reviews/reviews/${reviewId}/`)
+    if (!isCurrent()) return false
     const parent = response.data
-    const canWriteProjects = Array.isArray(parent.projects) && parent.projects.length > 0 &&
-      parent.projects.every(project => project.can_write === true)
-    if (
-      parent.status !== 'rejected' ||
-      !canWriteProjects
-    ) {
+    if (!validReviewData(parent, reviewId)) throw new Error('Invalid review detail response')
+    const canWriteProjects = parent.projects.length > 0 && parent.projects.every(project => project.can_write === true)
+    if (parent.status !== 'rejected' || !canWriteProjects) {
       ElMessage.error(t('reviewForm.followUpUnavailable'))
       router.push('/ai-generation/reviews')
-      return
+      return false
     }
 
+    const projectIds = parent.projects.map(project => project.id)
     followUpParent.value = parent
     form.title = t('reviewForm.followUpTitleValue', { title: parent.title })
     form.description = parent.description || ''
-    form.projects = parent.projects.map(project => project.id)
+    form.projects = projectIds
     form.priority = parent.priority
     form.deadline = parent.deadline || ''
     form.testcases = parent.testcases.map(testcase => testcase.id)
     selectedTestcases.value = [...parent.testcases]
     form.template = parent.template?.id || ''
+    form.reviewers = []
 
+    const optionsRequest = beginRequest('projectOptions')
+    const selection = reviewerSelectionGeneration
     await Promise.all([
-      fetchEligibleReviewers(form.projects),
-      fetchTestcases(form.projects),
-      fetchTemplates(form.projects)
+      fetchEligibleReviewers(projectIds, session),
+      fetchTestcases(projectIds, session),
+      fetchTemplates(projectIds, session)
     ])
-    const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
-    form.reviewers = parent.assignments
-      .map(assignment => assignment.reviewer.id)
-      .filter(id => eligibleIds.has(String(id)))
+    if (!isCurrent() || !isRequestCurrent('projectOptions', optionsRequest, session) || !sameProjects(projectIds)) return false
+    if (selection === reviewerSelectionGeneration) {
+      const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
+      form.reviewers = parent.assignments.map(assignment => assignment.reviewer.id)
+        .filter(id => eligibleIds.has(String(id)))
+    }
+    return true
   } catch (error) {
+    if (!isCurrent()) return false
     console.error('Fetch follow-up review failed:', error)
     ElMessage.error(t('reviewForm.fetchReviewFailed'))
     router.push('/ai-generation/reviews')
+    return false
   }
 }
 
-const fetchReviewData = async (reviewId) => {
+const fetchReviewData = async (reviewId, session = sessionGeneration) => {
+  if (!isSessionCurrent(session)) return false
+  const requestId = beginRequest('detail')
+  const isCurrent = () => isRequestCurrent('detail', requestId, session)
+  editScopeLoaded.value = false
+  editScopeWritable.value = false
   try {
     const response = await api.get(`/reviews/reviews/${reviewId}/`)
+    if (!isCurrent()) return false
     const review = response.data
-    editScopeWritable.value = Array.isArray(review.projects) && review.projects.length > 0 &&
-      review.projects.every(project => project.can_write === true)
+    if (!validReviewData(review, reviewId)) throw new Error('Invalid review detail response')
+    const projectIds = review.projects.map(project => project.id)
+    editScopeWritable.value = projectIds.length > 0 && review.projects.every(project => project.can_write === true)
     editScopeLoaded.value = true
-
-    // 填充表单数据
     form.title = review.title
-    form.description = review.description
-    form.projects = review.projects.map(p => p.id)
+    form.description = review.description || ''
+    form.projects = projectIds
     form.priority = review.priority
-    form.deadline = review.deadline
-    form.reviewers = review.assignments.map(a => a.reviewer.id)
+    form.deadline = review.deadline || ''
+    form.reviewers = review.assignments.map(assignment => assignment.reviewer.id)
+    selectedTestcases.value = [...review.testcases]
+    form.testcases = review.testcases.map(testcase => testcase.id)
+    form.template = review.template?.id || ''
 
-    // 处理测试用例
-    selectedTestcases.value = review.testcases
-    form.testcases = review.testcases.map(tc => tc.id)
-
-    // 加载项目相关数据
-    if (form.projects.length > 0) {
-      await Promise.all([
-        fetchEligibleReviewers(form.projects),
-        fetchTestcases(form.projects),
-        fetchTemplates(form.projects)
-      ])
-
-      // 在模板加载完成后，尝试找到匹配的模板
+    const optionsRequest = beginRequest('projectOptions')
+    const selection = templateSelectionGeneration
+    await Promise.all([
+      fetchEligibleReviewers(projectIds, session),
+      fetchTestcases(projectIds, session),
+      fetchTemplates(projectIds, session)
+    ])
+    if (!isCurrent() || !isRequestCurrent('projectOptions', optionsRequest, session) || !sameProjects(projectIds)) return false
+    if (!form.template && selection === templateSelectionGeneration) {
       const matchingTemplate = findMatchingTemplate(review, templates.value)
-      if (matchingTemplate) {
-        form.template = matchingTemplate.id
-      }
+      if (matchingTemplate) form.template = matchingTemplate.id
     }
-
+    return true
   } catch (error) {
+    if (!isCurrent()) return false
     console.error('Fetch review data failed:', error)
     ElMessage.error(t('reviewForm.fetchReviewFailed'))
     router.push('/ai-generation/reviews')
+    return false
   }
 }
 
-onMounted(async () => {
-  await fetchProjects()
+const initializeFormSession = async (session = sessionGeneration) => {
+  if (!isSessionCurrent(session)) return false
+  const context = routeContext()
+  if (!await fetchProjects(session) || !isSessionCurrent(session)) return false
+  if (context.id) return fetchReviewData(context.id, session)
+  if (context.parentReview) return fetchFollowUpReview(context.parentReview, session)
+  if (!context.template) return true
 
-  if (isEdit.value) {
-    await fetchReviewData(route.params.id)
-  } else if (isFollowUp.value) {
-    await fetchFollowUpReview(route.query.parent_review)
-  } else {
-    const templateId = route.query.template
-    if (templateId) {
-      try {
-        // 获取模板详情
-        const response = await api.get(`/reviews/review-templates/${templateId}/`)
-        const template = response.data
-
-        // 设置模板ID到表单
-        form.template = parseInt(templateId)
-
-        // 自动填充项目
-        if (template.project && template.project.length > 0) {
-          form.projects = template.project.map(p => p.id)
-
-          // 触发项目变更，加载对应的用例和模板
-          await onProjectChange(form.projects)
-
-          // 应用模板的默认评审人
-          if (template.default_reviewers && template.default_reviewers.length > 0) {
-            const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
-            form.reviewers = template.default_reviewers
-              .map(user => user.id)
-              .filter(id => eligibleIds.has(String(id)))
-          }
-        }
-      } catch (error) {
-        console.error('加载模板失败:', error)
-      }
+  const requestId = beginRequest('templateDetail')
+  const isCurrent = () => isRequestCurrent('templateDetail', requestId, session)
+  try {
+    const response = await api.get(`/reviews/review-templates/${context.template}/`)
+    if (!isCurrent()) return false
+    const template = response.data
+    if (!template || String(template.id) !== String(context.template) || !Array.isArray(template.project)) {
+      throw new Error('Invalid review template response')
     }
+    form.template = Number(context.template)
+    form.projects = template.project.map(project => project.id)
+    const selection = reviewerSelectionGeneration
+    if (!await onProjectChange(form.projects) || !isCurrent()) return false
+    if (selection === reviewerSelectionGeneration && Array.isArray(template.default_reviewers)) {
+      const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
+      form.reviewers = template.default_reviewers.map(user => user.id).filter(id => eligibleIds.has(String(id)))
+    }
+    return true
+  } catch (error) {
+    if (isCurrent()) console.error('Load review template failed:', error)
+    return false
   }
+}
+
+watch(routeIdentity, changeFormSession, { flush: 'sync' })
+onBeforeUnmount(() => {
+  disposed = true
+  mounted = false
+  sessionGeneration += 1
+  saveRequestId += 1
+  onTestcaseSearch.cancel?.()
+  saving.value = false
+  testcaseLoading.value = false
+  eligibleReviewersLoading.value = false
+})
+onMounted(() => {
+  if (disposed) return false
+  mounted = true
+  return initializeFormSession()
 })
 </script>
 
