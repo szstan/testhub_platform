@@ -105,7 +105,8 @@
               </div>
               <div><dt>{{ $t('requirementAnalysis.autoReview') }}</dt><dd>{{ $t(showReviewStep ? 'requirementAnalysis.reviewEnabled' : 'requirementAnalysis.reviewDisabled') }}</dd></div>
             </dl>
-            <button v-if="!configReady" type="button" class="button secondary full-width" @click="goToConfig">{{ $t('configGuide.goToConfig') }}</button>
+            <button v-if="!configReady && isAdmin" type="button" class="button secondary full-width" @click="goToConfig">{{ $t('configGuide.goToConfig') }}</button>
+            <p v-else-if="!configReady" class="field-hint" role="status">{{ $t('requirementAnalysis.contactAdministrator') }}</p>
             <button type="button" class="text-button" @click="checkConfigStatus">{{ $t('requirementAnalysis.refreshConfiguration') }}</button>
           </template>
         </section>
@@ -254,6 +255,7 @@ export default {
     }
   },
   computed: {
+    isAdmin() { return Boolean(useUserStore().isAdmin) },
     configItems() {
       const keys = ['writer_model', 'writer_prompt', ...(this.showReviewStep ? ['reviewer_model', 'reviewer_prompt'] : [])]
       const labels = { writer_model: 'requirementAnalysis.writerModel', writer_prompt: 'requirementAnalysis.writerPrompt', reviewer_model: 'requirementAnalysis.reviewerModel', reviewer_prompt: 'requirementAnalysis.reviewerPrompt' }
@@ -357,6 +359,7 @@ export default {
       }
     },
     goToConfig() {
+      if (!this.isAdmin) return
       const missing = this.configItems.find(item => !item.ready)
       this.$router.push(missing?.key.endsWith('prompt') ? '/configuration/prompt-config' : '/configuration/ai-model')
     },

@@ -94,9 +94,9 @@ test('template edit preserves all associated project IDs', async t => {
   })
   t.after(h.dispose)
 
-  h.state.editTemplate({
+  await h.state.editTemplate({
     id: 12, name: 'Multi-project', description: '',
-    project: [{ id: 3 }, { id: 7 }], checklist: [], default_reviewers: []
+    project: [{ id: 3, can_write: true }, { id: 7, can_write: true }], checklist: [], default_reviewers: []
   })
 
   assert.deepEqual(plain(h.state.templateForm.project), [3, 7])

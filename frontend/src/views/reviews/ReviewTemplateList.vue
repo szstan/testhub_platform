@@ -3,12 +3,20 @@
     <div class="page-header">
       <h1 class="page-title">{{ $t('reviewTemplate.title') }}</h1>
       <div>
-        <el-button type="primary" @click="createTemplate">
+        <el-button type="primary" @click="createTemplate" :disabled="projectLoadStatus !== 'loaded' || writableProjects.length === 0">
           <el-icon><Plus /></el-icon>
           {{ $t('reviewTemplate.createTemplate') }}
         </el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="projectLoadStatus === 'loaded' && writableProjects.length === 0"
+      class="readonly-notice"
+      type="info"
+      :closable="false"
+      :title="$t('reviewTemplate.readOnlyNoWritableProjects')"
+    />
 
     <div class="filter-bar">
       <el-form :inline="true" :model="filters" class="filter-form">
@@ -35,10 +43,12 @@
         <template #header>
           <div class="card-header">
             <span class="template-name">{{ template.name }}</span>
+            <el-tag v-if="!canWriteTemplate(template)" size="small" type="info">{{ $t('reviewTemplate.readOnly') }}</el-tag>
             <div class="card-actions">
-              <el-button link type="primary" @click="useTemplate(template)">{{ $t('reviewTemplate.useTemplate') }}</el-button>
-              <el-button link type="warning" @click="editTemplate(template)">{{ $t('reviewTemplate.edit') }}</el-button>
+              <el-button v-if="canWriteTemplate(template)" link type="primary" @click="useTemplate(template)">{{ $t('reviewTemplate.useTemplate') }}</el-button>
+              <el-button v-if="canWriteTemplate(template)" link type="warning" @click="editTemplate(template)">{{ $t('reviewTemplate.edit') }}</el-button>
               <el-popconfirm
+                v-if="canWriteTemplate(template)"
                 :title="$t('reviewTemplate.deleteConfirm')"
                 @confirm="deleteTemplate(template.id)"
               >
@@ -138,6 +148,7 @@
                   :key="project.id"
                   :label="project.name"
                   :value="project.id"
+                  :disabled="project.can_write !== true"
                 />
               </el-select>
             </el-form-item>
@@ -203,7 +214,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
@@ -216,6 +227,8 @@ const { t } = useI18n()
 
 const templates = ref([])
 const projects = ref([])
+const writableProjects = computed(() => projects.value.filter(project => project.can_write === true))
+const projectLoadStatus = ref('loading')
 const projectUsers = ref([])
 let reviewerRequestId = 0
 const loading = ref(false)
@@ -224,6 +237,7 @@ const templateFormRef = ref()
 const saving = ref(false)
 const isEdit = ref(false)
 const editingTemplateId = ref(null)
+const editingTemplateCanWrite = ref(false)
 
 const filters = reactive({
   project: ''
@@ -260,10 +274,33 @@ const fetchTemplates = async () => {
 }
 
 const fetchProjects = async () => {
+  projectLoadStatus.value = 'loading'
+  const rows = new Map()
   try {
-    const response = await api.get('/projects/')
-    projects.value = response.data.results || response.data || []
+    for (let page = 1; page <= 1000; page += 1) {
+      const response = await api.get('/projects/', { params: { page, page_size: 100 } })
+      const data = response?.data
+      if (Array.isArray(data)) {
+        projects.value = data
+        projectLoadStatus.value = 'loaded'
+        return
+      }
+      if (!data || !Array.isArray(data.results)) throw new Error('Invalid paginated project response')
+
+      const previousSize = rows.size
+      data.results.forEach(project => rows.set(project?.id ?? `${page}:${rows.size}`, project))
+      const count = Number(data.count)
+      const hasMore = Boolean(data.next) || (Number.isFinite(count) && rows.size < count)
+      if (!hasMore) {
+        projects.value = [...rows.values()]
+        projectLoadStatus.value = 'loaded'
+        return
+      }
+      if (!data.results.length || rows.size === previousSize) throw new Error('Project pagination did not advance')
+    }
+    throw new Error('Project pagination limit reached')
   } catch (error) {
+    projectLoadStatus.value = 'failed'
     ElMessage.error(t('reviewTemplate.fetchProjectsFailed'))
   }
 }
@@ -293,14 +330,25 @@ const fetchEligibleReviewers = async (projectIds) => {
   }
 }
 
+const canWriteTemplate = (template) => {
+  const templateProjects = Array.isArray(template?.project)
+    ? template.project
+    : template?.project ? [template.project] : []
+  return templateProjects.length > 0 && templateProjects.every(project => project.can_write === true)
+}
+
 const createTemplate = () => {
+  if (projectLoadStatus.value !== 'loaded' || writableProjects.value.length === 0) return false
   isEdit.value = false
   resetTemplateForm()
   templateDialogVisible.value = true
+  return true
 }
 
 const editTemplate = async (template) => {
+  if (!canWriteTemplate(template)) return false
   isEdit.value = true
+  editingTemplateCanWrite.value = true
   editingTemplateId.value = template.id
 
   templateForm.name = template.name
@@ -315,18 +363,23 @@ const editTemplate = async (template) => {
   const eligibleIds = new Set(projectUsers.value.map(user => String(user.id)))
   templateForm.default_reviewers = templateForm.default_reviewers
     .filter(id => eligibleIds.has(String(id)))
+  return true
 }
 
 const useTemplate = (template) => {
-  // 使用模板创建评审
+  if (!canWriteTemplate(template)) return false
   router.push({
     path: '/ai-generation/reviews/create',
     query: { template: template.id }
   })
+  return true
 }
 
 const saveTemplate = async () => {
-  if (!templateFormRef.value) return
+  const selectedProjectIds = templateForm.project.map(String)
+  const selectedProjectsWritable = projectLoadStatus.value === 'loaded' && selectedProjectIds.length > 0 &&
+    selectedProjectIds.every(id => writableProjects.value.some(project => String(project.id) === id))
+  if (!templateFormRef.value || !selectedProjectsWritable || (isEdit.value && !editingTemplateCanWrite.value)) return false
 
   try {
     await templateFormRef.value.validate()
@@ -347,23 +400,29 @@ const saveTemplate = async () => {
     }
 
     templateDialogVisible.value = false
-    fetchTemplates()
+    await fetchTemplates()
+    return true
 
   } catch (error) {
     console.error('保存模板失败:', error)
     ElMessage.error(isEdit.value ? t('reviewTemplate.updateFailed') : t('reviewTemplate.createFailed'))
+    return false
   } finally {
     saving.value = false
   }
 }
 
 const deleteTemplate = async (id) => {
+  const template = templates.value.find(item => String(item.id) === String(id))
+  if (!canWriteTemplate(template)) return false
   try {
     await api.delete(`/reviews/review-templates/${id}/`)
     ElMessage.success(t('reviewTemplate.deleteSuccess'))
-    fetchTemplates()
+    await fetchTemplates()
+    return true
   } catch (error) {
     ElMessage.error(t('reviewTemplate.deleteFailed'))
+    return false
   }
 }
 
@@ -374,6 +433,7 @@ const resetTemplateForm = () => {
   templateForm.checklist = ['']
   templateForm.default_reviewers = []
   editingTemplateId.value = null
+  editingTemplateCanWrite.value = false
 }
 
 const addChecklistItem = () => {
@@ -398,10 +458,7 @@ const formatDate = (dateString) => {
 }
 
 
-onMounted(() => {
-  fetchTemplates()
-  fetchProjects()
-})
+onMounted(() => Promise.all([fetchTemplates(), fetchProjects()]))
 </script>
 
 <style lang="scss" scoped>

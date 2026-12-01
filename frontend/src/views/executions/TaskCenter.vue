@@ -66,11 +66,20 @@
         <el-table-column prop="created_at" :label="$t('execution.taskCenter.createdAt')" width="180">
           <template #default="scope">{{ formatDate(scope.row.created_at) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('execution.taskCenter.actions')" width="240" fixed="right">
+        <el-table-column :label="$t('execution.taskCenter.actions')" width="390" fixed="right">
           <template #default="scope">
             <el-button link type="primary" @click.stop="openTimeline(scope.row)">{{ $t('execution.taskCenter.view') }}</el-button>
             <el-button v-if="canCancel(scope.row)" link type="warning" @click.stop="cancelJob(scope.row)">{{ $t('execution.taskCenter.cancel') }}</el-button>
-            <el-button v-if="canRetry(scope.row)" link type="success" @click.stop="retryJob(scope.row)">{{ $t('execution.taskCenter.retry') }}</el-button>
+            <el-tooltip v-if="canRetryStatus(scope.row)" :content="retryBlockedReason(scope.row)" :disabled="canRetry(scope.row)">
+              <span>
+                <el-button link type="success" :disabled="!canRetry(scope.row)" @click.stop="retryJob(scope.row)">
+                  {{ canRetry(scope.row) ? $t('execution.taskCenter.retry') : thisMessage('execution.taskCenter.retryUnavailable', null, 'Retry unavailable') }}
+                </el-button>
+              </span>
+            </el-tooltip>
+            <el-button v-if="canReviewFailures(scope.row)" link type="primary" @click.stop="openFailureReview(scope.row)">
+              {{ thisMessage('execution.taskCenter.reviewFailures', null, 'Review failures') }}
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -441,7 +450,7 @@ const cancelJob = async row => {
 
 const retryJob = async row => {
   const sessionIsCurrent = captureSession()
-  if (!sessionIsCurrent() || row?.can_write !== true) return
+  if (!sessionIsCurrent() || !canRetry(row)) return
   try {
     await retryExecutionJob(row.id)
     if (!sessionIsCurrent()) return
@@ -703,7 +712,23 @@ const statusType = value => ({
   unsupported: 'warning', cancelled: 'info', cancel_requested: 'warning', running: 'warning', queued: 'warning', pending: 'info',
 }[value] || 'info')
 const canCancel = row => row?.can_write === true && !terminalStatuses.has(row.status)
-const canRetry = row => row?.can_write === true && ['failed', 'blocked', 'cancelled', 'unsupported'].includes(row.status)
+const canRetryStatus = row => ['failed', 'blocked', 'cancelled', 'unsupported'].includes(row?.status)
+const canRetry = row => row?.can_write === true
+  && canRetryStatus(row)
+  && row?.executor_status === 'ready'
+  && row?.execution_supported === true
+const retryBlockedReason = row => {
+  if (row?.can_write !== true) return thisMessage('execution.taskCenter.retryRequiresWrite', null, 'Write access to this project is required to retry.')
+  if (row?.executor_status !== 'ready' || row?.execution_supported !== true) {
+    return thisMessage('execution.taskCenter.retryNotReady', { status: readinessLabel(row?.executor_status || 'unsupported') }, 'Retry is unavailable because the executor is not ready: {status}.')
+  }
+  return ''
+}
+const canReviewFailures = row => ['failed', 'blocked'].includes(row?.final_status || row?.status)
+const openFailureReview = row => router.push({
+  name: 'ExecutionFailureReview',
+  query: { job: String(row.id) },
+})
 const formatDate = value => value ? new Date(value).toLocaleString() : '-'
 const bindingLabel = binding => `${sourceLabel(binding.source_type)} · ${binding.source_id}`
 const readinessLabel = value => ({

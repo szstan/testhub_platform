@@ -129,7 +129,8 @@ export default {
     featureInDevelopment: 'Feature is under development......',
     mobileTipTitle: 'Please use on desktop',
     mobileTipDesc: 'TestHub must be used in a desktop browser. Please switch to a computer to continue.',
-    mobileTipOk: 'Got it'
+    mobileTipOk: 'Got it',
+    "qualityIntelligenceDesc": "Explore quality signals, execution results and failure analysis"
   },
   profile: {
     // Page

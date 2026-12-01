@@ -100,7 +100,8 @@ export default {
     dimensionScores: 'Dimension Scores',
     submitAnother: 'Judge Another',
     exampleFill: 'Fill Example',
-    cacheHitTip: 'Cache hit, returned instantly'
+    cacheHitTip: 'Cache hit, returned instantly',
+    "partialVerdict": "Partial judge result ({valid} valid, {failed} failed votes)."
   },
   // Batch
   batch: {

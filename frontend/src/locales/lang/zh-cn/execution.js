@@ -8,6 +8,8 @@ export default {
 
   // Actions
   newPlan: '新建测试计划',
+  planReadOnly: '只读',
+  planWriteRequired: '需要对计划关联的所有项目具有写权限。',
   batchDelete: '批量删除',
   viewExecution: '查看',
   createPlan: '创建',
@@ -187,7 +189,11 @@ export default {
     model: '模型',
     hash: '确定性哈希',
     noAiSuggestions: '暂无已审计 AI 建议',
-    empty: '暂无统一执行任务'
+    empty: '暂无统一执行任务',
+    "retryUnavailable": "暂不可重试",
+    "retryRequiresWrite": "需要此项目的写入权限才能重试。",
+    "retryNotReady": "执行器尚未就绪，暂不能重试：{status}。",
+    "reviewFailures": "复核失败"
   },
 
   qualityLoop: {
@@ -239,7 +245,12 @@ export default {
     empty: '暂无失败聚类',
     dialogTitle: '记录失败反馈',
     caseKey: 'Case key',
-    note: '备注'
+    note: '备注',
+    "readOnly": "你对该项目只有只读权限，无法保存失败反馈。",
+    "invalidJob": "请输入有效的任务 ID。",
+    "loadFailed": "无法加载此任务的失败分析。",
+    "saved": "反馈已保存。",
+    "saveFailed": "无法保存反馈。"
   },
   traceability: {
     title: '质量追踪',
@@ -523,5 +534,10 @@ export default {
     permissionDenied: '没有权限访问此项目或执行此操作。',
     loadFailed: '加载执行治理数据失败。',
     retryLoad: '重试加载'
-  }
+  },
+  "planFromSuiteTitle": "已将套件“{name}”中的用例加入此计划",
+  "planFromSuiteOrderNote": "按用例 ID 复用套件成员；计划执行不保证沿用套件顺序。",
+  "planFromSuiteNoWrite": "需要拥有该套件项目的写入权限才能创建计划。",
+  "planFromSuiteFailed": "无法加载此套件以创建计划。",
+  "planSuffix": "执行计划"
 }

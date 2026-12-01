@@ -4,9 +4,17 @@
       <h1 class="page-title">{{ isFollowUp ? $t('reviewForm.followUpTitle') : (isEdit ? $t('reviewForm.editTitle') : $t('reviewForm.createTitle')) }}</h1>
       <div>
         <el-button @click="$router.back()">{{ $t('reviewForm.back') }}</el-button>
-        <el-button type="primary" @click="saveReview" :loading="saving">{{ $t('reviewForm.save') }}</el-button>
+        <el-button type="primary" @click="saveReview" :loading="saving" :disabled="isReadOnly || !canSaveReview">{{ $t('reviewForm.save') }}</el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="projectLoadStatus === 'loaded' && isReadOnly"
+      class="readonly-notice"
+      type="info"
+      :closable="false"
+      :title="$t('reviewForm.readOnly')"
+    />
 
     <el-alert
       v-if="followUpParent"
@@ -17,7 +25,7 @@
     />
 
     <div class="form-container">
-      <el-form :model="form" :rules="rules" ref="formRef" label-width="120px">
+      <el-form :model="form" :rules="rules" ref="formRef" label-width="120px" :disabled="isReadOnly">
         <el-row :gutter="24">
           <el-col :span="12">
             <el-form-item :label="$t('reviewForm.reviewTitle')" prop="title">
@@ -38,6 +46,7 @@
                   :key="project.id"
                   :label="project.name"
                   :value="project.id"
+                  :disabled="project.can_write !== true"
                 />
               </el-select>
             </el-form-item>
@@ -113,7 +122,7 @@
             v-model="form.reviewers"
             multiple
             :placeholder="$t('reviewForm.selectReviewers')"
-            :disabled="eligibleReviewersLoading || !form.projects.length"
+            :disabled="eligibleReviewersLoading || !form.projects.length || isReadOnly"
             @change="onReviewersChange"
           >
             <el-option
@@ -218,6 +227,14 @@ const testcaseSelectorVisible = ref(false)
 const testcaseSearchInDialog = ref('')
 
 const projects = ref([])
+const projectLoadStatus = ref('loading')
+const writableProjects = computed(() => projects.value.filter(project => project.can_write === true))
+const editScopeLoaded = ref(false)
+const editScopeWritable = ref(false)
+const isReadOnly = computed(() => projectLoadStatus.value !== 'loaded' || writableProjects.value.length === 0 ||
+  (isEdit.value && (!editScopeLoaded.value || !editScopeWritable.value)))
+const canSaveReview = computed(() => !isReadOnly.value && form.projects.length > 0 &&
+  form.projects.every(id => writableProjects.value.some(project => String(project.id) === String(id))))
 const projectUsers = ref([])
 const eligibleReviewersLoading = ref(false)
 const followUpParent = ref(null)
@@ -256,10 +273,33 @@ const rules = computed(() => ({
 }))
 
 const fetchProjects = async () => {
+  projectLoadStatus.value = 'loading'
+  const rows = new Map()
   try {
-    const response = await api.get('/projects/')
-    projects.value = response.data.results || response.data
+    for (let page = 1; page <= 1000; page += 1) {
+      const response = await api.get('/projects/', { params: { page, page_size: 100 } })
+      const data = response?.data
+      if (Array.isArray(data)) {
+        projects.value = data
+        projectLoadStatus.value = 'loaded'
+        return
+      }
+      if (!data || !Array.isArray(data.results)) throw new Error('Invalid paginated project response')
+
+      const previousSize = rows.size
+      data.results.forEach(project => rows.set(project?.id ?? `${page}:${rows.size}`, project))
+      const count = Number(data.count)
+      const hasMore = Boolean(data.next) || (Number.isFinite(count) && rows.size < count)
+      if (!hasMore) {
+        projects.value = [...rows.values()]
+        projectLoadStatus.value = 'loaded'
+        return
+      }
+      if (!data.results.length || rows.size === previousSize) throw new Error('Project pagination did not advance')
+    }
+    throw new Error('Project pagination limit reached')
   } catch (error) {
+    projectLoadStatus.value = 'failed'
     ElMessage.error(t('reviewForm.fetchProjectsFailed'))
   }
 }
@@ -471,7 +511,7 @@ const applyTemplate = async (templateId) => {
 }
 
 const saveReview = async () => {
-  if (!formRef.value) return
+  if (!formRef.value || !canSaveReview.value) return false
 
   try {
     await formRef.value.validate()
@@ -506,6 +546,7 @@ const saveReview = async () => {
     }
 
     router.push('/ai-generation/reviews')
+    return true
 
   } catch (error) {
     if (error.response?.data) {
@@ -514,6 +555,7 @@ const saveReview = async () => {
     } else {
       ElMessage.error(t('reviewForm.saveFailed'))
     }
+    return false
   } finally {
     saving.value = false
   }
@@ -612,6 +654,9 @@ const fetchReviewData = async (reviewId) => {
   try {
     const response = await api.get(`/reviews/reviews/${reviewId}/`)
     const review = response.data
+    editScopeWritable.value = Array.isArray(review.projects) && review.projects.length > 0 &&
+      review.projects.every(project => project.can_write === true)
+    editScopeLoaded.value = true
 
     // 填充表单数据
     form.title = review.title

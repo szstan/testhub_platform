@@ -4,14 +4,14 @@
       <h1 class="page-title">{{ $t('version.title') }}</h1>
       <div class="header-actions">
         <el-button
-          v-if="selectedVersions.length > 0"
+          v-if="selectedVersions.length > 0 && selectedVersions.every(isVersionWritable)"
           type="danger"
           @click="batchDeleteVersions"
           :disabled="isDeleting">
           <el-icon><Delete /></el-icon>
           {{ $t('version.batchDelete') }} ({{ selectedVersions.length }})
         </el-button>
-        <el-button type="primary" @click="createVersion">
+        <el-button v-if="writableProjects.length > 0" type="primary" @click="createVersion">
           <el-icon><Plus /></el-icon>
           {{ $t('version.newVersion') }}
         </el-button>
@@ -57,7 +57,7 @@
         v-loading="loading"
         style="width: 100%"
         @selection-change="handleSelectionChange">
-        <el-table-column type="selection" width="55" />
+        <el-table-column type="selection" width="55" :selectable="isVersionWritable" />
         <el-table-column type="index" :label="$t('version.serialNumber')" width="80" :index="getSerialNumber" />
         <el-table-column prop="name" :label="$t('version.versionName')" min-width="100">
           <template #default="{ row }">
@@ -102,8 +102,11 @@
         </el-table-column>
         <el-table-column :label="$t('project.actions')" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="editVersion(row)">{{ $t('common.edit') }}</el-button>
-            <el-button size="small" type="danger" @click="deleteVersion(row)">{{ $t('common.delete') }}</el-button>
+            <template v-if="isVersionWritable(row)">
+              <el-button size="small" @click="editVersion(row)">{{ $t('common.edit') }}</el-button>
+              <el-button size="small" type="danger" @click="deleteVersion(row)">{{ $t('common.delete') }}</el-button>
+            </template>
+            <span v-else>{{ $t('project.readOnly') }}</span>
           </template>
         </el-table-column>
       </el-table>
@@ -139,7 +142,7 @@
             style="width: 100%"
           >
             <el-option
-              v-for="project in projects"
+              v-for="project in writableProjects"
               :key="project.id"
               :label="project.name"
               :value="project.id"
@@ -181,6 +184,7 @@ const { t } = useI18n()
 const loading = ref(false)
 const versions = ref([])
 const projects = ref([])
+const writableProjects = computed(() => projects.value.filter(project => project?.can_write === true))
 const currentPage = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -208,18 +212,69 @@ const versionRules = {
   project_ids: [{ required: true, message: computed(() => t('version.projectRequired')), trigger: 'change' }]
 }
 
-const fetchVersions = async () => {
+const hasWritableProjectIds = ids => {
+  if (!Array.isArray(ids) || ids.length === 0) return false
+  const writableIds = new Set(writableProjects.value.map(project => String(project.id)))
+  return ids.every(id => writableIds.has(String(id)))
+}
+
+const isVersionWritable = version => (
+  version?.can_write === true
+  && Array.isArray(version.projects)
+  && version.projects.length > 0
+  && hasWritableProjectIds(version.projects.map(project => project.id))
+)
+
+const fetchVersions = async ({ excludeIds = [] } = {}) => {
+  const excludedIds = new Set(excludeIds.map(id => String(id)))
+  if (excludedIds.size > 0) {
+    versions.value = versions.value.filter(version => !excludedIds.has(String(version.id)))
+  }
+
   loading.value = true
+  let page = Math.max(1, currentPage.value)
   try {
-    const params = {
-      page: currentPage.value,
-      search: searchText.value,
-      projects: projectFilter.value,
-      is_baseline: baselineFilter.value
+    while (page >= 1) {
+      let response
+      try {
+        const params = {
+          page,
+          search: searchText.value,
+          projects: projectFilter.value,
+          is_baseline: baselineFilter.value
+        }
+        response = await api.get('/versions/', { params })
+      } catch (error) {
+        if (error.response?.status === 404 && page > 1) {
+          page -= 1
+          currentPage.value = page
+          continue
+        }
+        throw error
+      }
+
+      const results = Array.isArray(response.data?.results) ? response.data.results : []
+      const count = Number.isFinite(Number(response.data?.count)) ? Number(response.data.count) : results.length
+      const lastPage = Math.max(1, Math.ceil(count / pageSize.value))
+      if (page > lastPage) {
+        page = lastPage
+        currentPage.value = page
+        continue
+      }
+
+      const currentResults = results.filter(version => !excludedIds.has(String(version.id)))
+      if (page > 1 && currentResults.length === 0 && (count > 0 || results.length > 0)) {
+        page -= 1
+        currentPage.value = page
+        continue
+      }
+
+      versions.value = currentResults
+      total.value = count
+      currentPage.value = page
+      selectedVersions.value = selectedVersions.value.filter(isVersionWritable)
+      return
     }
-    const response = await api.get('/versions/', { params })
-    versions.value = response.data.results || []
-    total.value = response.data.count || 0
   } catch (error) {
     ElMessage.error(t('version.fetchListFailed'))
   } finally {
@@ -251,12 +306,15 @@ const handlePageChange = () => {
 }
 
 const createVersion = () => {
+  if (writableProjects.value.length === 0) return false
   isEdit.value = false
   resetVersionForm()
   versionDialogVisible.value = true
+  return true
 }
 
 const editVersion = (version) => {
+  if (!isVersionWritable(version)) return false
   isEdit.value = true
   editingVersionId.value = version.id
   
@@ -266,10 +324,12 @@ const editVersion = (version) => {
   versionForm.is_baseline = version.is_baseline
   
   versionDialogVisible.value = true
+  return true
 }
 
 const saveVersion = async () => {
-  if (!versionFormRef.value) return
+  if (!versionFormRef.value || !hasWritableProjectIds(versionForm.project_ids)) return false
+  if (isEdit.value && !isVersionWritable(versions.value.find(version => version.id === editingVersionId.value))) return false
 
   try {
     await versionFormRef.value.validate()
@@ -284,7 +344,8 @@ const saveVersion = async () => {
     }
 
     versionDialogVisible.value = false
-    fetchVersions()
+    await fetchVersions()
+    return true
 
   } catch (error) {
     if (error.response?.data) {
@@ -299,6 +360,7 @@ const saveVersion = async () => {
 }
 
 const deleteVersion = async (version) => {
+  if (!isVersionWritable(version)) return false
   try {
     await ElMessageBox.confirm(t('version.deleteConfirm'), t('common.warning'), {
       confirmButtonText: t('common.confirm'),
@@ -307,18 +369,23 @@ const deleteVersion = async (version) => {
     })
 
     await api.delete(`/versions/${version.id}/`)
+    versions.value = versions.value.filter(row => String(row.id) !== String(version.id))
+    total.value = Math.max(0, total.value - 1)
     ElMessage.success(t('version.deleteSuccess'))
-    fetchVersions()
+    selectedVersions.value = selectedVersions.value.filter(row => String(row.id) !== String(version.id))
+    await fetchVersions({ excludeIds: [version.id] })
+    return true
   } catch (error) {
     if (error !== 'cancel') {
       ElMessage.error(t('version.deleteFailed'))
     }
+    return false
   }
 }
 
 // 处理选择变化
 const handleSelectionChange = (selection) => {
-  selectedVersions.value = selection
+  selectedVersions.value = selection.filter(isVersionWritable)
 }
 
 // 获取序号
@@ -328,14 +395,16 @@ const getSerialNumber = (index) => {
 
 // 批量删除
 const batchDeleteVersions = async () => {
-  if (selectedVersions.value.length === 0) {
+  const selected = [...selectedVersions.value]
+  if (selected.length === 0) {
     ElMessage.warning(t('version.selectVersionsFirst'))
-    return
+    return false
   }
+  if (!selected.every(isVersionWritable)) return false
 
   try {
     await ElMessageBox.confirm(
-      t('version.batchDeleteConfirm', { count: selectedVersions.value.length }),
+      t('version.batchDeleteConfirm', { count: selected.length }),
       t('common.warning'),
       {
         confirmButtonText: t('common.confirm'),
@@ -347,11 +416,13 @@ const batchDeleteVersions = async () => {
     isDeleting.value = true
     let successCount = 0
     let failCount = 0
+    const deletedIds = []
 
     // 逐个删除选中的版本
-    for (const version of selectedVersions.value) {
+    for (const version of selected) {
       try {
         await api.delete(`/versions/${version.id}/`)
+        deletedIds.push(version.id)
         successCount++
       } catch (error) {
         console.error(`删除版本 ${version.id} 失败:`, error)
@@ -366,15 +437,21 @@ const batchDeleteVersions = async () => {
       ElMessage.error(t('version.batchDeleteFailed'))
     }
 
-    // 清空选择并重新加载列表
     selectedVersions.value = []
-    fetchVersions()
+    if (deletedIds.length > 0) {
+      const deletedIdSet = new Set(deletedIds.map(id => String(id)))
+      versions.value = versions.value.filter(version => !deletedIdSet.has(String(version.id)))
+      total.value = Math.max(0, total.value - deletedIds.length)
+      await fetchVersions({ excludeIds: deletedIds })
+    }
+    return successCount > 0
 
   } catch (error) {
     if (error !== 'cancel') {
       console.error('批量删除失败:', error)
       ElMessage.error(t('version.batchDeleteFailed') + ': ' + (error.message || t('common.error')))
     }
+    return false
   } finally {
     isDeleting.value = false
   }

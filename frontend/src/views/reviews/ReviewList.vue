@@ -3,12 +3,20 @@
     <div class="page-header">
       <h1 class="page-title">{{ $t('reviewList.title') }}</h1>
       <div>
-        <el-button type="primary" @click="createReview">
+        <el-button type="primary" @click="createReview" :disabled="projectLoadStatus !== 'loaded' || writableProjects.length === 0">
           <el-icon><Plus /></el-icon>
           {{ $t('reviewList.createReview') }}
         </el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="projectLoadStatus === 'loaded' && writableProjects.length === 0"
+      class="readonly-notice"
+      type="info"
+      :closable="false"
+      :title="$t('reviewList.readOnlyNoWritableProjects')"
+    />
 
     <div class="filter-bar">
       <el-form :inline="true" :model="filters" class="filter-form">
@@ -93,6 +101,7 @@
         <el-table-column :label="$t('reviewList.actions')" width="200" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="viewReview(row.id)">{{ $t('reviewList.detail') }}</el-button>
+            <el-tag v-if="!canWriteReview(row)" size="small" type="info">{{ $t('reviewList.readOnly') }}</el-tag>
             <el-button v-if="canReview(row)" link type="success" @click="submitReview(row)">{{ $t('reviewList.review') }}</el-button>
             <el-button v-if="canEdit(row)" link type="warning" @click="editReview(row.id)">{{ $t('reviewList.edit') }}</el-button>
             <el-popconfirm
@@ -148,7 +157,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -163,6 +172,8 @@ const { t } = useI18n()
 
 const reviews = ref([])
 const projects = ref([])
+const writableProjects = computed(() => projects.value.filter(project => project.can_write === true))
+const projectLoadStatus = ref('loading')
 const users = ref([])
 const loading = ref(false)
 const reviewDialogVisible = ref(false)
@@ -207,10 +218,33 @@ const fetchReviews = async () => {
 }
 
 const fetchProjects = async () => {
+  projectLoadStatus.value = 'loading'
+  const rows = new Map()
   try {
-    const response = await api.get('/projects/')
-    projects.value = response.data.results || response.data || []
+    for (let page = 1; page <= 1000; page += 1) {
+      const response = await api.get('/projects/', { params: { page, page_size: 100 } })
+      const data = response?.data
+      if (Array.isArray(data)) {
+        projects.value = data
+        projectLoadStatus.value = 'loaded'
+        return
+      }
+      if (!data || !Array.isArray(data.results)) throw new Error('Invalid paginated project response')
+
+      const previousSize = rows.size
+      data.results.forEach(project => rows.set(project?.id ?? `${page}:${rows.size}`, project))
+      const count = Number(data.count)
+      const hasMore = Boolean(data.next) || (Number.isFinite(count) && rows.size < count)
+      if (!hasMore) {
+        projects.value = [...rows.values()]
+        projectLoadStatus.value = 'loaded'
+        return
+      }
+      if (!data.results.length || rows.size === previousSize) throw new Error('Project pagination did not advance')
+    }
+    throw new Error('Project pagination limit reached')
   } catch (error) {
+    projectLoadStatus.value = 'failed'
     console.error('获取项目列表失败:', error)
   }
 }
@@ -253,7 +287,9 @@ const onPageSizeChange = () => {
 }
 
 const createReview = () => {
+  if (projectLoadStatus.value !== 'loaded' || writableProjects.value.length === 0) return false
   router.push('/ai-generation/reviews/create')
+  return true
 }
 
 const viewReview = (id) => {
@@ -261,7 +297,10 @@ const viewReview = (id) => {
 }
 
 const editReview = (id) => {
+  const review = reviews.value.find(item => String(item.id) === String(id))
+  if (!canEdit(review)) return false
   router.push(`/ai-generation/reviews/${id}/edit`)
+  return true
 }
 
 const submitReview = (review) => {
@@ -286,14 +325,18 @@ const confirmSubmitReview = async () => {
 }
 
 const deleteReview = async (id) => {
+  const review = reviews.value.find(item => String(item.id) === String(id))
+  if (!canDelete(review)) return false
   try {
     await api.delete(`/reviews/reviews/${id}/`)
     ElMessage.success(t('reviewList.deleteSuccess'))
     pagination.total = Math.max(0, pagination.total - 1)
     pagination.page = Math.min(pagination.page, Math.max(1, Math.ceil(pagination.total / pagination.size)))
     await fetchReviews()
+    return true
   } catch (error) {
     ElMessage.error(t('reviewList.deleteFailed'))
+    return false
   }
 }
 
@@ -367,11 +410,7 @@ const formatDate = (dateString) => {
   return dayjs(dateString).format('YYYY-MM-DD HH:mm')
 }
 
-onMounted(() => {
-  fetchReviews()
-  fetchProjects()
-  fetchEligibleReviewers()
-})
+onMounted(() => Promise.all([fetchReviews(), fetchProjects(), fetchEligibleReviewers()]))
 </script>
 
 <style lang="scss" scoped>

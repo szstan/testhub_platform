@@ -216,7 +216,11 @@ export default {
       deleteConfirm: 'Confirm delete project "{name}"? This action cannot be undone',
       deleteTitle: 'Delete Confirmation',
       deleted: 'Deleted'
-    }
+    },
+    "appiumEnabled": "Enable Appium engine",
+    "appiumDisabled": "Appium engine disabled",
+    "appiumReadiness": "Device readiness",
+    "appiumEnabledHint": "Enabling Appium only allows Appium-based case authoring. Device operations still require a reachable Appium service, a ready Android device, an application package, and valid capabilities; this setting does not indicate device readiness."
   },
 
   // device
@@ -543,7 +547,8 @@ export default {
       confirmRunTitle: 'Confirm Run',
       submitted: 'Suite submitted for execution',
       executeFailed: 'Execution failed',
-      reportPathNotFound: 'Report path does not exist'
+      reportPathNotFound: 'Report path does not exist',
+      "executionContextOpenFailed": "The suite was submitted, but the live execution list could not be opened."
     }
   },
 
@@ -1081,7 +1086,21 @@ export default {
       unsavedConfirm: 'This scene has unsaved changes. Leave anyway?',
       unsavedTitle: 'Unsaved Changes',
       resetConfirm: 'Resetting clears the current scene edits. Continue?'
-    }
+    },
+    "projectLoading": "Loading APP projects…",
+    "projectLoadFailed": "Could not load APP projects. Retry before selecting an Appium project.",
+    "projectListEmpty": "No APP projects are available.",
+    "retryProjectList": "Retry project list",
+    "packageLoading": "Loading application packages…",
+    "packageLoadFailed": "Could not load application packages. Retry before saving an Appium case.",
+    "packageListEmpty": "No application packages are available.",
+    "retryPackageList": "Retry package list",
+    "deviceLoading": "Loading devices…",
+    "deviceLoadFailed": "Could not load devices. Device actions are unavailable until the list is retried successfully.",
+    "deviceListEmpty": "No devices are available for recorder actions.",
+    "retryDeviceList": "Retry device list",
+    "appiumProjectNotReady": "Select a loaded project with Appium enabled before saving this Appium case.",
+    "appPackageUnavailable": "The selected application package is no longer available. Choose a listed package."
   },
 
   // execution
@@ -1206,7 +1225,8 @@ export default {
       loadCaseFailed: 'Failed to load case reports',
       noAllureReportForRecord: 'This record has no Allure report',
       deleteCaseConfirm: 'Are you sure to delete this execution report?'
-    }
+    },
+    "terminalOnly": "Terminal only"
   },
 
   // scheduledTask

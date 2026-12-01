@@ -24,8 +24,10 @@ const notificationHarness = async (isAdmin, api = {}) => loadSfcSetup(
   { URL },
 )
 
-test('version selectors load the full access-scoped project option list', async t => {
-  const projects = Array.from({ length: 37 }, (_, index) => ({ id: index + 1, name: `Project ${index + 1}` }))
+test('version selectors retain all readable projects and use writable scope for edits', async t => {
+  const projects = Array.from({ length: 37 }, (_, index) => ({
+    id: index + 1, name: `Project ${index + 1}`, can_write: index !== 0,
+  }))
   const calls = []
   const h = await loadSfcSetup('src/views/versions/VersionList.vue', {
     '@/utils/api': { default: { get: async (...args) => {
@@ -41,8 +43,11 @@ test('version selectors load the full access-scoped project option list', async 
 
   assert.deepEqual(calls[0], ['/projects/all/'])
   assert.equal(h.state.projects.value.length, 37)
+  assert.equal(h.state.writableProjects.value.length, 36)
+  assert.equal(h.state.writableProjects.value[0].id, 2)
   const source = await readFile(resolve(root, 'src/views/versions/VersionList.vue'), 'utf8')
-  assert.equal((source.match(/v-for="project in projects"/g) || []).length, 2)
+  assert.equal((source.match(/v-for="project in projects"/g) || []).length, 1)
+  assert.equal((source.match(/v-for="project in writableProjects"/g) || []).length, 1)
 })
 
 test('notification editor hydrates safe configured metadata and omits blank credentials', async t => {

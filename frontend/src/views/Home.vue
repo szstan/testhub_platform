@@ -68,128 +68,136 @@
 
       <div class="cards-container">
         <!-- AI用例生成 -->
-        <div class="nav-card" @click="handleNavigate('ai')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('ai')">
           <div class="card-icon ai-icon">
             <el-icon><MagicStick /></el-icon>
           </div>
           <h3>{{ $t('home.aiCaseGeneration') }}</h3>
           <p>{{ $t('home.aiCaseGenerationDesc') }}</p>
-        </div>
+        </button>
 
         <!-- 接口测试 -->
-        <div class="nav-card" @click="handleNavigate('api')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('api')">
           <div class="card-icon api-icon">
             <el-icon><Link /></el-icon>
           </div>
           <h3>{{ $t('home.apiTesting') }}</h3>
           <p>{{ $t('home.apiTestingDesc') }}</p>
-        </div>
+        </button>
 
         <!-- UI自动化测试 -->
-        <div class="nav-card" @click="handleNavigate('ui')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('ui')">
           <div class="card-icon ui-icon">
             <el-icon><Monitor /></el-icon>
           </div>
           <h3>{{ $t('home.uiAutomation') }}</h3>
           <p>{{ $t('home.uiAutomationDesc') }}</p>
-        </div>
+        </button>
 
         <!-- Bug缺陷管理 -->
-        <div class="nav-card" @click="handleNavigate('defects')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('defects')">
           <div class="card-icon defects-icon">
             <el-icon><Tickets /></el-icon>
           </div>
           <h3>{{ $t('home.defectManagement') }}</h3>
           <p>{{ $t('home.defectManagementDesc') }}</p>
-        </div>
+        </button>
 
         <!-- 数据工厂 -->
-        <div class="nav-card" @click="handleNavigate('data')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('data')">
           <div class="card-icon data-icon">
             <el-icon><DataLine /></el-icon>
           </div>
           <h3>{{ $t('home.dataFactory') }}</h3>
           <p>{{ $t('home.dataFactoryDesc') }}</p>
-        </div>
+        </button>
 
         <!-- APP自动化测试 -->
-        <div class="nav-card" @click="handleNavigate('app')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('app')">
           <div class="card-icon app-icon">
             <el-icon><Cellphone /></el-icon>
           </div>
           <h3>{{ $t('home.appAutomation') }}</h3>
           <p>{{ $t('home.appAutomationDesc') }}</p>
-        </div>
+        </button>
 
         <!-- AI 智能模式 -->
-        <div class="nav-card" @click="handleNavigate('ai-intelligent')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('ai-intelligent')">
           <div class="card-icon ai-intelligent-icon">
             <el-icon><Cpu /></el-icon>
           </div>
           <h3>{{ $t('home.aiIntelligentMode') }}</h3>
           <p>{{ $t('home.aiIntelligentModeDesc') }}</p>
-        </div>
+        </button>
         <!-- AI评测师 -->
-        <div class="nav-card" @click="handleNavigate('assistant')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('assistant')">
           <div class="card-icon assistant-icon">
             <el-icon><ChatDotRound /></el-icon>
           </div>
           <h3>{{ $t('home.aiEvaluator') }}</h3>
           <p>{{ $t('home.aiEvaluatorDesc') }}</p>
-        </div>
+        </button>
         <!-- 配置中心 -->
-        <div class="nav-card" @click="handleNavigate('config')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('config')">
           <div class="card-icon config-icon">
             <el-icon><Setting /></el-icon>
           </div>
           <h3>{{ $t('home.configCenter') }}</h3>
           <p>{{ $t('home.configCenterDesc') }}</p>
-        </div>
+        </button>
 
         <!-- 智能评分器 -->
-        <div class="nav-card" @click="handleNavigate('judge')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('judge')">
           <div class="card-icon judge-icon">
             <el-icon><Select /></el-icon>
           </div>
           <h3>{{ $t('llmJudge.title') }}</h3>
           <p>{{ $t('llmJudge.subtitle') }}</p>
-        </div>
+        </button>
 
         <!-- 性能测试 -->
-        <div class="nav-card" @click="handleNavigate('performance')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('performance')">
           <div class="card-icon perf-icon">
             <el-icon><Odometer /></el-icon>
           </div>
           <h3>{{ $t('home.performanceTesting') }}</h3>
           <p>{{ $t('home.performanceTestingDesc') }}</p>
-        </div>
+        </button>
 
         <!-- 监控中心 -->
-        <div class="nav-card" @click="handleNavigate('monitor')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('monitor')">
           <div class="card-icon monitor-icon">
             <el-icon><Odometer /></el-icon>
           </div>
           <h3>{{ $t('home.monitorCenter') }}</h3>
           <p>{{ $t('home.monitorCenterDesc') }}</p>
-        </div>
+        </button>
+
+        <button v-if="qualityIntelligenceEnabled" type="button" class="nav-card" @click="handleNavigate('quality')">
+          <div class="card-icon quality-icon">
+            <el-icon><DataLine /></el-icon>
+          </div>
+          <h3>{{ $t('modules.qualityIntelligence') }}</h3>
+          <p>{{ $t('home.qualityIntelligenceDesc') }}</p>
+        </button>
 
         <!-- MCP 管理端 -->
-        <div class="nav-card" @click="handleNavigate('mcp')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('mcp')">
           <div class="card-icon mcp-icon">
             <el-icon><Connection /></el-icon>
           </div>
           <h3>{{ $t('home.mcpConsole') }}</h3>
           <p>{{ $t('home.mcpConsoleDesc') }}</p>
-        </div>
+        </button>
 
         <!-- 文档中心 -->
-        <div class="nav-card" @click="handleNavigate('docs')" role="button" tabindex="0">
+        <button type="button" class="nav-card" @click="handleNavigate('docs')">
           <div class="card-icon docs-icon">
             <el-icon><Document /></el-icon>
           </div>
           <h3>{{ $t('home.docsCenter') }}</h3>
           <p>{{ $t('home.docsCenterDesc') }}</p>
-        </div>
+        </button>
       </div>
     </div>
 
@@ -232,6 +240,7 @@ const route = useRoute()
 const { t } = useI18n()
 const userStore = useUserStore()
 const appStore = useAppStore()
+const qualityIntelligenceEnabled = String(import.meta.env.VITE_QUALITY_INTELLIGENCE_ENABLED || '').toLowerCase() === 'true'
 
 // 当前语言
 const currentLanguage = computed(() => appStore.language)
@@ -324,7 +333,8 @@ const handleNavigate = (type) => {
     'app': '/app-automation/dashboard',
     'ai-intelligent': '/ai-intelligent-mode/testing',
     'assistant': '/ai-generation/assistant',
-    'config': userStore.isAdmin ? '/configuration/ai-model' : '/configuration/scheduled-task',
+    'config': '/configuration/overview',
+    'quality': qualityIntelligenceEnabled ? '/quality-intelligence/dashboard' : null,
     'judge': '/llm-judge/dashboard',
     'data': '/data-factory',
     'performance': '/performance-testing/dashboard',
@@ -511,6 +521,11 @@ const handleNavigate = (type) => {
 }
 
 .nav-card {
+  appearance: none;
+  border: 0;
+  font: inherit;
+  text-align: center;
+  width: 100%;
   background: rgba(255, 255, 255, 0.9);
   border-radius: 16px;
   padding: 40px 20px;
@@ -520,6 +535,11 @@ const handleNavigate = (type) => {
   display: flex;
   flex-direction: column;
   align-items: center;
+
+  &:focus-visible {
+    outline: 3px solid #1677ff;
+    outline-offset: 4px;
+  }
 
   &:hover {
     transform: translateY(-10px);
@@ -614,6 +634,11 @@ const handleNavigate = (type) => {
   &.docs-icon {
     background: #f0f5ff;
     color: #2f54eb;
+  }
+
+  &.quality-icon {
+    background: #f0f9eb;
+    color: #529b2e;
   }
 
   &.perf-icon {

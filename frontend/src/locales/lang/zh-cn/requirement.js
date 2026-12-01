@@ -216,7 +216,8 @@ export default {
     pending: '待处理',
     processing: '处理中',
     completed: '已完成',
-    failed: '失败'
+    failed: '失败',
+    "contactAdministrator": "提示词或模型尚未配置，请联系管理员完成配置。"
   },
   generatedTestCases: {
     // Page
@@ -388,7 +389,10 @@ export default {
 
     // Selection
     selectAll: '全选',
-    selectedCount: '已选择 {count} 项'
+    selectedCount: '已选择 {count} 项',
+    "statusRevising": "改进中",
+    "loadingStats": "正在加载统计信息…",
+    "retryStats": "重试"
   },
   promptConfig: {
     // Page

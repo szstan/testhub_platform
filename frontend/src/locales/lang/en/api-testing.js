@@ -290,7 +290,9 @@ export default {
     },
     // Others
     newRequest: 'New Request',
-    assertion: 'Assertion'
+    assertion: 'Assertion',
+    "webSocketSessionOnly": "WebSocket messages shown here are session-only and are not persisted when you leave or switch requests.",
+    "invalidJsonBody": "The request body is not valid JSON. Fix it, or explicitly switch to Text mode to send raw text."
   },
 
   // Automation Testing
@@ -470,7 +472,13 @@ export default {
     clearSucceeded: 'Deleted {count} {type} history records.',
     clearPartial: 'Deleted {deleted} {type} history records; {remaining} remain. Clear again to continue.',
     clearFailed: 'Request history could not be cleared.',
-    error: 'Error'
+    error: 'Error',
+    "rerunCurrentDefinition": "Rerun current definition",
+    "rerunCurrentDefinitionNotice": "Rerunning uses the currently saved request definition and current values in the selected environment. It does not replay the redacted historical request snapshot.",
+    "confirmRerunCurrentDefinitionTitle": "Rerun current definition",
+    "confirmRerunCurrentDefinition": "Rerun “{requestName}” using its currently saved definition and the current values in “{environmentName}”? Recorded request data, including redacted values, will not be replayed.",
+    "webSocketSessionOnly": "WebSocket workbench messages are kept only for the current page session and are not saved to request history.",
+    "websocketRerunUnsupported": "WebSocket workbench messages cannot be rerun through the HTTP history action. Reconnect and send from the workbench."
   },
 
   // Environment Management
@@ -767,7 +775,8 @@ export default {
       executionTime: 'Execution Time',
       viewDetail: 'View Detail',
       retryRequest: 'Retry',
-      delete: 'Delete'
+      delete: 'Delete',
+      "rerunCurrentDefinition": "Rerun current definition"
     },
     environmentTable: {
       environmentName: 'Environment Name',

@@ -164,17 +164,54 @@ const rules = {
   ]
 }
 
-const fetchProjects = async () => {
+const fetchProjects = async ({ excludeIds = [] } = {}) => {
+  const excludedIds = new Set(excludeIds.map(id => String(id)))
+  if (excludedIds.size > 0) {
+    projects.value = projects.value.filter(project => !excludedIds.has(String(project.id)))
+  }
+
   loading.value = true
+  let page = Math.max(1, currentPage.value)
   try {
-    const params = {
-      page: currentPage.value,
-      search: searchText.value,
-      status: statusFilter.value
+    while (page >= 1) {
+      let response
+      try {
+        const params = {
+          page,
+          search: searchText.value,
+          status: statusFilter.value
+        }
+        response = await api.get('/projects/', { params })
+      } catch (error) {
+        if (error.response?.status === 404 && page > 1) {
+          page -= 1
+          currentPage.value = page
+          continue
+        }
+        throw error
+      }
+
+      const results = Array.isArray(response.data?.results) ? response.data.results : []
+      const count = Number.isFinite(Number(response.data?.count)) ? Number(response.data.count) : results.length
+      const lastPage = Math.max(1, Math.ceil(count / pageSize.value))
+      if (page > lastPage) {
+        page = lastPage
+        currentPage.value = page
+        continue
+      }
+
+      const currentResults = results.filter(project => !excludedIds.has(String(project.id)))
+      if (page > 1 && currentResults.length === 0 && (count > 0 || results.length > 0)) {
+        page -= 1
+        currentPage.value = page
+        continue
+      }
+
+      projects.value = currentResults
+      total.value = count
+      currentPage.value = page
+      return
     }
-    const response = await api.get('/projects/', { params })
-    projects.value = response.data.results
-    total.value = response.data.count
   } catch (error) {
     ElMessage.error(t('project.fetchListFailed'))
   } finally {
@@ -267,8 +304,10 @@ const deleteProject = async (project) => {
     })
 
     await api.delete(`/projects/${project.id}/`)
+    projects.value = projects.value.filter(row => String(row.id) !== String(project.id))
+    total.value = Math.max(0, total.value - 1)
     ElMessage.success(t('project.deleteSuccess'))
-    fetchProjects()
+    await fetchProjects({ excludeIds: [project.id] })
   } catch (error) {
     if (error !== 'cancel') {
       ElMessage.error(t('project.deleteFailed'))

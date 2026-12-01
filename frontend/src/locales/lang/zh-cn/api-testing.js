@@ -302,7 +302,9 @@ export default {
     },
     // 其他
     newRequest: '新建请求',
-    assertion: '断言'
+    assertion: '断言',
+    "webSocketSessionOnly": "此处的 WebSocket 消息记录仅在当前工作台会话中保留，离开或切换接口后不会持久化。",
+    "invalidJsonBody": "请求体不是有效 JSON。请修正 JSON，或明确切换到 Text 模式发送原始文本。"
   },
 
   // 自动化测试
@@ -481,7 +483,13 @@ export default {
     clearSucceeded: '已删除 {count} 条 {type} 请求历史。',
     clearPartial: '已删除 {deleted} 条 {type} 请求历史，剩余 {remaining} 条。可再次清除。',
     clearFailed: '请求历史清除失败。',
-    error: '错误'
+    error: '错误',
+    "rerunCurrentDefinition": "重新运行当前定义",
+    "rerunCurrentDefinitionNotice": "重新运行将使用接口当前保存的定义和所选环境的当前变量，不会重放已脱敏的历史请求快照。",
+    "confirmRerunCurrentDefinitionTitle": "重新运行当前定义",
+    "confirmRerunCurrentDefinition": "将使用接口“{requestName}”当前保存的定义及环境“{environmentName}”的当前变量重新执行。历史快照中的请求数据（包括已脱敏值）不会被重放。是否继续？",
+    "webSocketSessionOnly": "WebSocket 工作台中的消息记录仅保留在当前页面会话，不会保存到请求历史。",
+    "websocketRerunUnsupported": "WebSocket 工作台消息不能通过 HTTP 历史重跑；请在工作台中重新连接并发送。"
   },
 
   // 环境管理
@@ -778,7 +786,8 @@ export default {
       executionTime: '执行时间',
       viewDetail: '查看详情',
       retryRequest: '重新发送',
-      delete: '删除'
+      delete: '删除',
+      "rerunCurrentDefinition": "重新运行当前定义"
     },
     environmentTable: {
       environmentName: '环境名称',

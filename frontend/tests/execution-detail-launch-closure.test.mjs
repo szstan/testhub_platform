@@ -26,6 +26,7 @@ test('editing an existing plan validates its own project and testcase state', as
     name: 'Existing plan',
     description: '',
     projects: ['Project One'],
+    project_ids: [5],
     version: null,
     testcases: [{ id: 301 }],
     assignees: [],
@@ -49,7 +50,7 @@ test('editing an existing plan validates its own project and testcase state', as
   t.after(h.dispose)
   await compileView(path, await readFile(new URL(`../${path}`, import.meta.url), 'utf8'))
 
-  h.state.projects.value = [{ id: 5, name: 'Project One' }]
+  h.state.projects.value = [{ id: 5, name: 'Project One', can_write: true }]
   await h.state.editPlan({ id: plan.id })
   assert.equal(h.state.newPlanForm.projects.length, 0)
   assert.deepEqual(Array.from(h.state.editPlanForm.projects), [5])
@@ -71,6 +72,7 @@ test('editing an existing plan validates its own project and testcase state', as
 })
 
 const reportHarness = async (exporter, environment) => loadSfcSetup('src/views/reports/AiTestReport.vue', {
+  'vue-router': { useRouter: () => ({ push() {} }) },
   '@element-plus/icons-vue': icons,
   'echarts/core': { use() {}, init() { return {} } },
   'echarts/charts': { BarChart: {}, LineChart: {}, PieChart: {} },

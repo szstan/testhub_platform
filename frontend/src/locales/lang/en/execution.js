@@ -8,6 +8,8 @@ export default {
 
   // Actions
   newPlan: 'New Test Plan',
+  planReadOnly: 'Read only',
+  planWriteRequired: 'Write access is required for every project associated with this plan.',
   batchDelete: 'Batch Delete',
   viewExecution: 'View',
   createPlan: 'Create',
@@ -187,7 +189,11 @@ export default {
     model: 'Model',
     hash: 'Deterministic hash',
     noAiSuggestions: 'No audited AI suggestions',
-    empty: 'No unified execution jobs'
+    empty: 'No unified execution jobs',
+    "retryUnavailable": "Retry unavailable",
+    "retryRequiresWrite": "Write access to this project is required to retry.",
+    "retryNotReady": "Retry is unavailable because the executor is not ready: {status}.",
+    "reviewFailures": "Review failures"
   },
 
   qualityLoop: {
@@ -239,7 +245,12 @@ export default {
     empty: 'No failure clusters',
     dialogTitle: 'Record failure feedback',
     caseKey: 'Case key',
-    note: 'Note'
+    note: 'Note',
+    "readOnly": "This project is read-only for your account; failure feedback cannot be saved.",
+    "invalidJob": "Enter a valid Job ID.",
+    "loadFailed": "Unable to load failure analysis for this job.",
+    "saved": "Feedback saved.",
+    "saveFailed": "Unable to save feedback."
   },
   traceability: {
     title: 'Quality Traceability',
@@ -523,5 +534,10 @@ export default {
     permissionDenied: 'You do not have permission to access this project or operation.',
     loadFailed: 'Failed to load governance data.',
     retryLoad: 'Retry loading'
-  }
+  },
+  "planFromSuiteTitle": "Cases from {name} added to this plan",
+  "planFromSuiteOrderNote": "Suite membership is reused by case ID; execution order is not carried into the plan.",
+  "planFromSuiteNoWrite": "You need write access to the suite project to create a plan.",
+  "planFromSuiteFailed": "Unable to load this suite for a plan.",
+  "planSuffix": "execution plan"
 }

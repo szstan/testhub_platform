@@ -59,7 +59,17 @@
             </el-select>
           </el-col>
           <el-col :xs="12" :sm="6" :md="4">
-            <el-select v-model="filters.assignee" placeholder="处理人" filterable clearable>
+            <el-select
+              v-model="filters.assignee"
+              placeholder="处理人"
+              filterable
+              remote
+              clearable
+              reserve-keyword
+              :remote-method="searchAssignees"
+              :loading="assigneeOptionsLoading"
+              @visible-change="handleAssigneeVisibleChange"
+            >
               <el-option v-for="user in users" :key="user.id" :label="user.username || user.name" :value="user.id" />
             </el-select>
           </el-col>
@@ -67,6 +77,11 @@
             <el-button type="primary" class="full-width" @click="handleSearch">查询</el-button>
           </el-col>
         </el-row>
+        <el-alert v-if="assigneeOptionsError" class="directory-error" type="error" :title="assigneeOptionsError" :closable="false" show-icon>
+          <template #default>
+            <el-button size="small" link @click="fetchUsers()">重试</el-button>
+          </template>
+        </el-alert>
       </div>
 
       <div v-if="selectedRows.length" class="batch-bar">
@@ -83,12 +98,22 @@
           v-model="batchPayload.assignee_id"
           size="small"
           filterable
+          remote
           clearable
+          reserve-keyword
           placeholder="处理人"
           class="batch-input"
+          :remote-method="searchBatchAssignees"
+          :loading="batchAssigneeOptionsLoading"
+          @visible-change="handleBatchAssigneeVisibleChange"
         >
-          <el-option v-for="user in users" :key="user.id" :label="user.username || user.name" :value="user.id" />
+          <el-option v-for="user in batchUsers" :key="user.id" :label="user.username || user.name" :value="user.id" />
         </el-select>
+        <el-alert v-if="batchAssigneeOptionsError" class="directory-error" type="error" :title="batchAssigneeOptionsError" :closable="false" show-icon>
+          <template #default>
+            <el-button size="small" link @click="fetchBatchUsers()">重试</el-button>
+          </template>
+        </el-alert>
         <el-select
           v-if="batchAction === 'set_priority'"
           v-model="batchPayload.priority"
@@ -170,12 +195,13 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, Plus, Search } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import api from '@/utils/api'
+import * as defectApi from '@/api/defects'
 import { bulkActionDefects, exportDefects, getDefects } from '@/api/defects'
 import {
   getOptionLabel,
@@ -191,6 +217,13 @@ const defects = ref([])
 const projects = ref([])
 const versions = ref([])
 const users = ref([])
+const batchUsers = ref([])
+const assigneeOptionsLoading = ref(false)
+const batchAssigneeOptionsLoading = ref(false)
+const assigneeOptionsError = ref('')
+const batchAssigneeOptionsError = ref('')
+const userSearch = ref('')
+const batchUserSearch = ref('')
 const selectedRows = ref([])
 const currentPage = ref(1)
 const pageSize = ref(20)
@@ -228,13 +261,14 @@ const buildParams = () => ({
 })
 
 const normalizeList = (data) => data?.results || data || []
+let directoryUnmounted = false
 
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
-    projects.value = normalizeList(response.data)
+    const response = await api.get('/projects/all/')
+    if (!directoryUnmounted) projects.value = normalizeList(response.data)
   } catch (error) {
-    projects.value = []
+    if (!directoryUnmounted) projects.value = []
   }
 }
 
@@ -252,13 +286,105 @@ const fetchVersions = async (projectId = filters.project) => {
   }
 }
 
-const fetchUsers = async () => {
+let userOptionsRequest = 0
+let batchUserOptionsRequest = 0
+const assigneePageSize = 20
+const getAssigneeDirectory = (params) => defectApi.getDefectAssignees
+  ? defectApi.getDefectAssignees(params)
+  : api.get('/defects/defects/assignees/', { params })
+
+const mergeAssigneeOptions = (response, selectedId, preservedUser = null) => {
+  const data = response?.data || {}
+  const options = Array.isArray(data.results) ? [...data.results] : []
+  if (preservedUser) options.unshift(preservedUser)
+  if (data.selected && String(data.selected.id) === String(selectedId)) options.unshift(data.selected)
+  return [...new Map(options.filter(user => user?.id).map(user => [String(user.id), user])).values()]
+}
+
+const fetchUsers = async (search = userSearch.value) => {
+  if (directoryUnmounted) return
+  const request = ++userOptionsRequest
+  const projectId = filters.project
+  const selectedId = filters.assignee
+  assigneeOptionsLoading.value = true
+  assigneeOptionsError.value = ''
   try {
-    const response = await api.get('/users/')
-    users.value = normalizeList(response.data)
+    const response = await getAssigneeDirectory({
+      page: 1,
+      page_size: assigneePageSize,
+      search: search || undefined,
+      project_id: projectId || undefined,
+      selected_id: selectedId || undefined
+    })
+    if (directoryUnmounted || request !== userOptionsRequest || String(projectId || '') !== String(filters.project || '')) return
+    const data = response?.data || {}
+    const currentSelectedId = filters.assignee
+    const selectionUnchanged = String(currentSelectedId || '') === String(selectedId || '')
+    const invalidatedSelection = Boolean(selectedId) && data.selected === null && selectionUnchanged
+    const preservedUser = currentSelectedId
+      ? users.value.find(user => String(user.id) === String(currentSelectedId))
+      : null
+    if (invalidatedSelection) filters.assignee = ''
+    users.value = mergeAssigneeOptions(response, selectedId, invalidatedSelection ? null : preservedUser)
   } catch (error) {
-    users.value = []
+    if (!directoryUnmounted && request === userOptionsRequest && String(projectId || '') === String(filters.project || '')) {
+      assigneeOptionsError.value = '处理人选项加载失败'
+      ElMessage.error(assigneeOptionsError.value)
+    }
+  } finally {
+    if (!directoryUnmounted && request === userOptionsRequest) assigneeOptionsLoading.value = false
   }
+}
+
+const searchAssignees = (search) => {
+  userSearch.value = search
+  return fetchUsers(search)
+}
+
+const handleAssigneeVisibleChange = (visible) => {
+  if (visible) void fetchUsers()
+}
+
+const fetchBatchUsers = async (search = batchUserSearch.value) => {
+  if (directoryUnmounted) return
+  const request = ++batchUserOptionsRequest
+  const selectedId = batchPayload.assignee_id
+  batchAssigneeOptionsLoading.value = true
+  batchAssigneeOptionsError.value = ''
+  try {
+    const response = await getAssigneeDirectory({
+      page: 1,
+      page_size: assigneePageSize,
+      search: search || undefined,
+      selected_id: selectedId || undefined
+    })
+    if (directoryUnmounted || request !== batchUserOptionsRequest) return
+    const data = response?.data || {}
+    const currentSelectedId = batchPayload.assignee_id
+    const selectionUnchanged = String(currentSelectedId || '') === String(selectedId || '')
+    const invalidatedSelection = Boolean(selectedId) && data.selected === null && selectionUnchanged
+    const preservedUser = currentSelectedId
+      ? batchUsers.value.find(user => String(user.id) === String(currentSelectedId))
+      : null
+    if (invalidatedSelection) batchPayload.assignee_id = ''
+    batchUsers.value = mergeAssigneeOptions(response, selectedId, invalidatedSelection ? null : preservedUser)
+  } catch (error) {
+    if (!directoryUnmounted && request === batchUserOptionsRequest) {
+      batchAssigneeOptionsError.value = '处理人选项加载失败'
+      ElMessage.error(batchAssigneeOptionsError.value)
+    }
+  } finally {
+    if (!directoryUnmounted && request === batchUserOptionsRequest) batchAssigneeOptionsLoading.value = false
+  }
+}
+
+const searchBatchAssignees = (search) => {
+  batchUserSearch.value = search
+  return fetchBatchUsers(search)
+}
+
+const handleBatchAssigneeVisibleChange = (visible) => {
+  if (visible) void fetchBatchUsers()
 }
 
 const fetchDefects = async () => {
@@ -285,7 +411,11 @@ const handleSearch = () => {
 const handleProjectFilterChange = async () => {
   filters.version = ''
   batchPayload.version_id = ''
-  await fetchVersions()
+  const selectedUser = users.value.find(user => String(user.id) === String(filters.assignee || ''))
+  users.value = selectedUser ? [selectedUser] : []
+  assigneeOptionsError.value = ''
+  userSearch.value = ''
+  await Promise.all([fetchVersions(), fetchUsers('')])
 }
 
 const getUserName = (user) => {
@@ -362,9 +492,19 @@ const exportList = async () => {
 }
 
 onMounted(() => {
-  fetchProjects()
-  fetchUsers()
+  directoryUnmounted = false
+  void fetchProjects().then(() => {
+    if (!directoryUnmounted) void fetchUsers()
+  })
   fetchDefects()
+})
+
+onUnmounted(() => {
+  directoryUnmounted = true
+  userOptionsRequest += 1
+  batchUserOptionsRequest += 1
+  assigneeOptionsLoading.value = false
+  batchAssigneeOptionsLoading.value = false
 })
 </script>
 
@@ -395,6 +535,10 @@ onMounted(() => {
   padding: 10px 12px;
   border-radius: 8px;
   background: #f5f7fa;
+}
+
+.directory-error {
+  margin-top: 8px;
 }
 
 .batch-select {

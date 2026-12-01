@@ -101,6 +101,12 @@
             <el-option :label="$t('appAutomation.status.completed')" value="COMPLETED" />
           </el-select>
         </el-form-item>
+        <el-form-item :label="$t('appAutomation.project.appiumEnabled')">
+          <div>
+            <el-switch v-model="form.appium_enabled" />
+            <p class="appium-readiness-hint">{{ $t('appAutomation.project.appiumEnabledHint') }}</p>
+          </div>
+        </el-form-item>
         <el-form-item :label="$t('appAutomation.project.startDate')">
           <el-date-picker v-model="form.start_date" type="date" :placeholder="$t('appAutomation.project.selectStartDate')" value-format="YYYY-MM-DD" style="width:100%" />
         </el-form-item>
@@ -128,6 +134,10 @@
           <el-descriptions-item :label="$t('appAutomation.project.testSuites')">{{ selectedProject.test_suite_count || 0 }} {{ $t('appAutomation.project.countUnit') }}</el-descriptions-item>
           <el-descriptions-item :label="$t('appAutomation.project.startDate')">{{ selectedProject.start_date || $t('appAutomation.project.notSet') }}</el-descriptions-item>
           <el-descriptions-item :label="$t('appAutomation.project.endDate')">{{ selectedProject.end_date || $t('appAutomation.project.notSet') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('appAutomation.project.appiumEnabled')">
+            {{ selectedProject.appium_enabled ? $t('appAutomation.project.appiumEnabled') : $t('appAutomation.project.appiumDisabled') }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="$t('appAutomation.project.appiumReadiness')" :span="2">{{ $t('appAutomation.project.appiumEnabledHint') }}</el-descriptions-item>
           <el-descriptions-item :label="$t('appAutomation.common.createTime')" :span="2">{{ formatDateTime(selectedProject.created_at) }}</el-descriptions-item>
           <el-descriptions-item :label="$t('appAutomation.project.projectDesc')" :span="2">{{ selectedProject.description || $t('appAutomation.project.noDescription') }}</el-descriptions-item>
         </el-descriptions>
@@ -164,6 +174,7 @@ const form = reactive({
   name: '',
   description: '',
   status: 'IN_PROGRESS',
+  appium_enabled: false,
   start_date: null,
   end_date: null,
 })
@@ -196,7 +207,7 @@ async function loadProjects() {
 function openCreateDialog() {
   isEdit.value = false
   editId.value = null
-  Object.assign(form, { name: '', description: '', status: 'IN_PROGRESS', start_date: null, end_date: null })
+  Object.assign(form, { name: '', description: '', status: 'IN_PROGRESS', appium_enabled: false, start_date: null, end_date: null })
   dialogVisible.value = true
 }
 
@@ -207,6 +218,7 @@ function openEditDialog(row) {
     name: row.name,
     description: row.description || '',
     status: row.status,
+    appium_enabled: row.appium_enabled === true,
     start_date: row.start_date || null,
     end_date: row.end_date || null,
   })
@@ -270,4 +282,5 @@ function formatDateTime(dt) {
 .card-container { background: #fff; border-radius: 8px; padding: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
 .filter-bar { margin-bottom: 20px; }
 .pagination-container { margin-top: 20px; display: flex; justify-content: flex-end; }
+.appium-readiness-hint { max-width: 390px; margin: 8px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 </style>

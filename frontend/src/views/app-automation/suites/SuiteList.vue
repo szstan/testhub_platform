@@ -303,6 +303,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import * as vueRouter from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { Plus, Refresh, Search, Check, Close, Rank } from '@element-plus/icons-vue'
@@ -338,6 +339,7 @@ import { useUserStore } from '@/stores/user'
 
 const { t } = useI18n()
 const userStore = useUserStore()
+const router = vueRouter.useRouter?.()
 
 // ===== 响应式数据 =====
 const loading = ref(false)
@@ -689,6 +691,20 @@ const runSuite = async (suite) => {
     if (data.success) {
       updateExecutionDevice(data.device)
       ElMessage.success(data.message || t('appAutomation.suite.messages.submitted'))
+      const acceptedExecutionIds = data.data?.execution_ids ?? data.execution_ids
+      const executionIds = (Array.isArray(acceptedExecutionIds) ? acceptedExecutionIds : [])
+        .filter(id => (typeof id === 'number' && Number.isSafeInteger(id) && id > 0)
+          || (typeof id === 'string' && /^[1-9]\d*$/.test(id)))
+        .map(String)
+      if (executionIds.length) {
+        if (router?.push) {
+          try {
+            await router.push({ name: 'AppExecutionList', query: { execution_ids: executionIds.join(',') } })
+          } catch {
+            ElMessage.warning(t('appAutomation.suite.messages.executionContextOpenFailed'))
+          }
+        }
+      }
       setTimeout(() => {
         if (isExecutionIdentityCurrent(executionIdentity)) loadSuites()
       }, 2000)

@@ -11,6 +11,7 @@ import * as uiSubmissions from '../../src/utils/ui-execution-submission.mjs'
 import * as uiOptions from '../../src/utils/ui-execution-options.mjs'
 import * as uiCaseRunner from '../../src/utils/ui-case-run-controller.mjs'
 import * as apiWebSocket from '../../src/utils/api-testing-websocket.mjs'
+import * as planForm from '../../src/views/executions/plan-form.mjs'
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -74,6 +75,7 @@ export async function loadSfcSetup(relativePath, imports = {}, globals = {}, set
     '@/utils/ui-execution-submission.mjs': uiSubmissions,
     '@/utils/ui-execution-options.mjs': uiOptions,
     '@/utils/ui-case-run-controller.mjs': uiCaseRunner,
+    './plan-form.mjs': planForm,
     '../components/SceneDataPanel.vue': { default: {} },
     '../components/NativeElementInspector.vue': { default: {} },
     ...imports,
@@ -137,6 +139,7 @@ export async function loadSfcSetup(relativePath, imports = {}, globals = {}, set
   const state = typeof component.setup === 'function'
     ? scope.run(() => component.setup(setupProps, { expose() {}, emit: (...args) => events.push(args) }))
     : null
+  let disposed = false
   return {
     component,
     state,
@@ -148,9 +151,17 @@ export async function loadSfcSetup(relativePath, imports = {}, globals = {}, set
     timers,
     mount: () => Promise.all(mounted.map(callback => callback())),
     dispose() {
-      beforeUnmount.forEach(callback => callback())
-      unmounted.forEach(callback => callback())
-      scope.stop()
+      if (disposed) return
+      disposed = true
+      try {
+        beforeUnmount.forEach(callback => callback())
+      } finally {
+        try {
+          unmounted.forEach(callback => callback())
+        } finally {
+          scope.stop()
+        }
+      }
     },
   }
 }

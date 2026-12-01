@@ -11,12 +11,21 @@
           :disabled="isDeleting">
           {{ $t('execution.batchDelete') }} ({{ selectedPlans.length }})
         </el-button>
-        <el-button type="primary" @click="openCreatePlanDialog">
+        <el-button v-if="writableProjects.length" type="primary" @click="openCreatePlanDialog">
           <el-icon><Plus /></el-icon>
           {{ $t('execution.newPlan') }}
         </el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="suitePrefillName"
+      class="suite-prefill-notice"
+      type="info"
+      :closable="false"
+      :title="message('execution.planFromSuiteTitle', { name: suitePrefillName }, 'Cases from {name} added to this plan')"
+      :description="message('execution.planFromSuiteOrderNote', null, 'Suite membership is reused by case ID; execution order is not carried into the plan.')"
+    />
 
     <div class="filter-bar">
       <el-form :inline="true">
@@ -43,7 +52,7 @@
       style="width: 100%"
       v-loading="loading"
       @selection-change="handleSelectionChange">
-      <el-table-column type="selection" width="55" />
+      <el-table-column type="selection" width="55" :selectable="canWritePlan" />
       <el-table-column
         type="index"
         :label="$t('execution.serialNumber')"
@@ -83,10 +92,12 @@
           <el-button size="small" type="primary" @click="viewPlan(scope.row.id)">
             {{ $t('execution.viewExecution') }}
           </el-button>
-          <el-button size="small" type="warning" @click="editPlan(scope.row)">
+          <el-tag v-if="!canWritePlan(scope.row)" size="small" type="info">{{ $t('execution.planReadOnly') }}</el-tag>
+          <el-button v-if="canWritePlan(scope.row)" size="small" type="warning" @click="editPlan(scope.row)">
             {{ $t('common.edit') }}
           </el-button>
           <el-button
+            v-if="canWritePlan(scope.row)"
             size="small"
             :type="scope.row.is_active ? 'danger' : 'success'"
             @click="togglePlanStatus(scope.row)">
@@ -123,19 +134,24 @@
             :placeholder="$t('execution.planDescriptionPlaceholder')">
           </el-input>
         </el-form-item>
-        <el-form-item :label="$t('execution.relatedProjects')" prop="projects">
+        <el-form-item :label="$t('execution.relatedProjects')" prop="projects" :error="newPlanFieldErrors.projects">
           <el-select
             v-model="newPlanForm.projects"
             multiple
             :placeholder="$t('execution.selectProjects')"
             style="width: 100%"
-            @change="handleProjectChange">
-            <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id"></el-option>
+            @change="handleProjectChange('create', $event)">
+            <el-option v-for="item in writableProjects" :key="item.id" :label="item.name" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('execution.relatedVersion')">
-          <el-select v-model="newPlanForm.version" :placeholder="$t('execution.selectVersion')" style="width: 100%">
-            <el-option v-for="item in versions" :key="item.id" :label="item.name" :value="item.id"></el-option>
+        <el-form-item :label="$t('execution.relatedVersion')" prop="version" :error="newPlanFieldErrors.version">
+          <el-select
+            v-model="newPlanForm.version"
+            :placeholder="$t('execution.selectVersion')"
+            :disabled="newPlanForm.projects.length === 0"
+            style="width: 100%"
+            @change="clearPlanFieldError('create', 'version')">
+            <el-option v-for="item in createPlanVersions" :key="item.id" :label="item.name" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('execution.testCases')" prop="testcases">
@@ -166,7 +182,7 @@
           </div>
         </el-form-item>
         <el-form-item :label="$t('execution.assignees')">
-          <el-select v-model="newPlanForm.assignees" multiple :placeholder="$t('execution.selectAssignees')" style="width: 100%">
+          <el-select v-model="newPlanForm.assignees" multiple :placeholder="$t('execution.selectAssignees')" style="width: 100%" @change="handleAssigneeSelectionChange">
             <el-option v-for="item in users" :key="item.id" :label="item.username" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
@@ -193,14 +209,24 @@
             :placeholder="$t('execution.planDescriptionPlaceholder')">
           </el-input>
         </el-form-item>
-        <el-form-item :label="$t('execution.relatedProjects')" prop="projects">
-          <el-select v-model="editPlanForm.projects" multiple :placeholder="$t('execution.selectProjects')" style="width: 100%">
-            <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id"></el-option>
+        <el-form-item :label="$t('execution.relatedProjects')" prop="projects" :error="editPlanFieldErrors.projects">
+          <el-select
+            v-model="editPlanForm.projects"
+            multiple
+            :placeholder="$t('execution.selectProjects')"
+            style="width: 100%"
+            @change="handleProjectChange('edit', $event)">
+            <el-option v-for="item in writableProjects" :key="item.id" :label="item.name" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('execution.relatedVersion')">
-          <el-select v-model="editPlanForm.version" :placeholder="$t('execution.selectVersion')" style="width: 100%">
-            <el-option v-for="item in versions" :key="item.id" :label="item.name" :value="item.id"></el-option>
+        <el-form-item :label="$t('execution.relatedVersion')" prop="version" :error="editPlanFieldErrors.version">
+          <el-select
+            v-model="editPlanForm.version"
+            :placeholder="$t('execution.selectVersion')"
+            :disabled="editPlanForm.projects.length === 0"
+            style="width: 100%"
+            @change="clearPlanFieldError('edit', 'version')">
+            <el-option v-for="item in editPlanVersions" :key="item.id" :label="item.name" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('execution.testCases')" prop="testcases">
@@ -231,7 +257,7 @@
           </div>
         </el-form-item>
         <el-form-item :label="$t('execution.assignees')">
-          <el-select v-model="editPlanForm.assignees" multiple :placeholder="$t('execution.selectAssignees')" style="width: 100%">
+          <el-select v-model="editPlanForm.assignees" multiple :placeholder="$t('execution.selectAssignees')" style="width: 100%" @change="handleAssigneeSelectionChange">
             <el-option v-for="item in users" :key="item.id" :label="item.username" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
@@ -336,13 +362,14 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, watch, computed, nextTick } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import api from '@/utils/api'
 import { buildPlanRules } from '@/utils/execution-workflows.mjs'
+import { createPlanEditRequestGate, filterVersionsForProjects, retainCoveredVersion, selectSuiteCaseIds } from './plan-form.mjs'
 
 const { t } = useI18n()
 
@@ -352,11 +379,16 @@ const creating = ref(false)
 const updating = ref(false)
 const testPlans = ref([])
 const projects = ref([])
+const writableProjects = computed(() => projects.value.filter(project => project.can_write === true))
+const canWritePlan = (plan) => Array.isArray(plan?.project_ids) && plan.project_ids.length > 0 &&
+  plan.project_ids.every(id => writableProjects.value.some(project => String(project.id) === String(id)))
 const versions = ref([])
 const testcases = ref([])
 const filteredTestcases = ref([])
 const loadingTestcases = ref(false)
 const users = ref([])
+const eligibleAssigneesRequestSequence = ref(0)
+const assigneeSelectionSequence = ref(0)
 const selectedPlans = ref([])
 const isDeleting = ref(false)
 const testcaseSelectorVisible = ref(false)
@@ -369,6 +401,9 @@ const testcaseSelectorFilters = reactive({
   priority: '',
   test_type: ''
 })
+let testcaseRequestSequence = 0
+let createPlanFlow = 0
+let disposed = false
 
 // 分页
 const currentPage = ref(1)
@@ -386,7 +421,9 @@ const isCreatePlanDialogOpen = ref(false)
 const isEditPlanDialogOpen = ref(false)
 const planFormRef = ref()
 const editPlanFormRef = ref()
-const currentEditingPlan = ref(null)
+const newPlanFieldErrors = ref({})
+const editPlanFieldErrors = ref({})
+const suitePrefillName = ref('')
 const newPlanForm = reactive({
   name: '',
   description: '',
@@ -407,8 +444,13 @@ const editPlanForm = reactive({
   is_active: true
 })
 
+const editPlanRequestGate = createPlanEditRequestGate()
+const captureEditPlanContext = () => JSON.stringify({ form: editPlanForm, dialogOpen: isEditPlanDialogOpen.value })
+
 const newPlanRules = computed(() => buildPlanRules(newPlanForm, t))
 const editPlanRules = computed(() => buildPlanRules(editPlanForm, t))
+const createPlanVersions = computed(() => filterVersionsForProjects(versions.value, newPlanForm.projects))
+const editPlanVersions = computed(() => filterVersionsForProjects(versions.value, editPlanForm.projects))
 
 const fetchTestPlans = async () => {
   loading.value = true
@@ -435,26 +477,72 @@ const fetchTestPlans = async () => {
   }
 }
 
+const fetchAllPlanOptions = async (url) => {
+  const rows = new Map()
+  for (let page = 1; page <= 1000; page += 1) {
+    const response = await api.get(url, { params: { page, page_size: 100 } })
+    const data = response.data
+    if (Array.isArray(data)) return data
+    if (!data || !Array.isArray(data.results)) throw new Error('Invalid option list response')
+    const previousSize = rows.size
+    data.results.forEach(row => rows.set(row?.id ?? `${page}:${rows.size}`, row))
+    const count = Number(data.count)
+    const hasMore = Boolean(data.next) || (Number.isFinite(count) && rows.size < count)
+    if (!hasMore) return [...rows.values()]
+    if (!data.results.length || rows.size === previousSize) throw new Error('Option pagination did not advance')
+  }
+  throw new Error('Option pagination limit reached')
+}
+
 const fetchBasicData = async () => {
   try {
-    const [projectsRes, versionsRes, usersRes] = await Promise.all([
-      api.get('/projects/'), // 只显示用户参与的项目
-      api.get('/versions/'),
-      api.get('/users/users/') // 修正用户API路径
+    const [projectRows, versionRows] = await Promise.all([
+      fetchAllPlanOptions('/projects/'),
+      fetchAllPlanOptions('/versions/')
     ])
-    
-    projects.value = (projectsRes.data.results || projectsRes.data || []).filter(item => item !== null && item !== undefined)
-    versions.value = (versionsRes.data.results || versionsRes.data || []).filter(item => item !== null && item !== undefined)
-    users.value = (usersRes.data.results || usersRes.data || []).filter(item => item !== null && item !== undefined)
+    projects.value = projectRows.filter(item => item !== null && item !== undefined)
+    versions.value = versionRows.filter(item => item !== null && item !== undefined)
   } catch (error) {
     console.error('获取基础数据失败:', error)
+    ElMessage.error(t('execution.fetchListFailed'))
   }
+}
+
+const clearEligibleAssignees = () => {
+  eligibleAssigneesRequestSequence.value += 1
+  users.value = []
+}
+
+const loadEligibleAssignees = async (projectIds, targetForm = null) => {
+  const requestSequence = ++eligibleAssigneesRequestSequence.value
+  const selectionSequence = assigneeSelectionSequence.value
+  const selectedAssignees = targetForm ? [...targetForm.assignees] : []
+  const selectedProjectIds = [...new Set((projectIds || []).map(String))]
+  if (!selectedProjectIds.length) {
+    users.value = []
+    if (targetForm && selectionSequence === assigneeSelectionSequence.value) targetForm.assignees = []
+    return []
+  }
+
+  const params = new URLSearchParams()
+  selectedProjectIds.forEach(id => params.append('project_ids', id))
+  const response = await api.get(`/executions/plans/eligible-assignees/?${params.toString()}`)
+  if (requestSequence !== eligibleAssigneesRequestSequence.value) return null
+  const rows = Array.isArray(response.data) ? response.data : response.data?.results || []
+  users.value = rows.filter(item => item !== null && item !== undefined)
+  if (targetForm && selectionSequence === assigneeSelectionSequence.value) {
+    const eligibleIds = new Set(users.value.map(user => String(user.id)))
+    targetForm.assignees = selectedAssignees.filter(id => eligibleIds.has(String(id)))
+  }
+  return users.value
 }
 
 // 根据选中的项目加载测试用例
 const loadTestcasesByProjects = async (projectIds) => {
+  const requestSequence = ++testcaseRequestSequence
   if (!projectIds || projectIds.length === 0) {
     filteredTestcases.value = []
+    loadingTestcases.value = false
     return
   }
 
@@ -464,14 +552,11 @@ const loadTestcasesByProjects = async (projectIds) => {
     const params = new URLSearchParams()
     projectIds.forEach(id => params.append('project_ids', id))
 
-    console.log('API URL:', `/executions/plans/testcases_by_projects/?${params.toString()}`)
-
     const response = await api.get(`/executions/plans/testcases_by_projects/?${params.toString()}`)
-    console.log('API Response:', response.data)
-
+    if (requestSequence !== testcaseRequestSequence) return
     filteredTestcases.value = response.data.results || []
-    console.log('Filtered testcases:', filteredTestcases.value)
   } catch (error) {
+    if (requestSequence !== testcaseRequestSequence) return
     console.error('Load testcases error:', error)
     if (error.response?.status === 400) {
       ElMessage.warning(error.response.data.detail || t('execution.selectProjectFirst'))
@@ -482,21 +567,55 @@ const loadTestcasesByProjects = async (projectIds) => {
     }
     filteredTestcases.value = []
   } finally {
-    loadingTestcases.value = false
+    if (requestSequence === testcaseRequestSequence) loadingTestcases.value = false
   }
 }
 
-// 处理项目选择变化
-const handleProjectChange = (selectedProjects) => {
-  // 清空已选择的测试用例
-  newPlanForm.testcases = []
-  
-  // 加载新项目的测试用例
-  if (selectedProjects && selectedProjects.length > 0) {
-    loadTestcasesByProjects(selectedProjects)
-  } else {
-    filteredTestcases.value = []
+const clearPlanFieldError = (mode, field) => {
+  const errors = mode === 'edit' ? editPlanFieldErrors : newPlanFieldErrors
+  if (errors.value[field]) {
+    const next = { ...errors.value }
+    delete next[field]
+    errors.value = next
   }
+}
+
+const clearPlanValidation = (mode, fields) => {
+  const formRef = mode === 'edit' ? editPlanFormRef : planFormRef
+  const errors = mode === 'edit' ? editPlanFieldErrors : newPlanFieldErrors
+  errors.value = { ...errors.value, ...Object.fromEntries(fields.map(field => [field, ''])) }
+  fields.forEach(field => clearPlanFieldError(mode, field))
+  formRef.value?.clearValidate(fields)
+}
+
+const handleProjectChange = (mode, selectedProjects) => {
+  const form = mode === 'edit' ? editPlanForm : newPlanForm
+  form.testcases = []
+  form.version = retainCoveredVersion(form.version, versions.value, selectedProjects)
+  clearPlanValidation(mode, ['projects', 'version', 'testcases'])
+  const assigneeOptions = loadEligibleAssignees(selectedProjects, form).catch(error => {
+    console.error('Load eligible assignees error:', error)
+    ElMessage.error(error.response?.data?.detail || t('execution.fetchListFailed'))
+    return []
+  })
+  return Promise.all([loadTestcasesByProjects(selectedProjects), assigneeOptions])
+}
+
+const handleAssigneeSelectionChange = () => {
+  assigneeSelectionSequence.value += 1
+}
+
+const setPlanFieldErrors = (target, error) => {
+  const data = error.response?.data || {}
+  const fields = ['name', 'description', 'projects', 'version', 'testcases', 'assignees']
+  target.value = Object.fromEntries(fields
+    .filter(field => data[field] !== undefined)
+    .map(field => [field, Array.isArray(data[field]) ? data[field].join(' ') : String(data[field])]))
+}
+
+const message = (key, values, fallback) => {
+  const translated = t(key, values)
+  return translated !== key ? translated : fallback.replace(/\{(\w+)\}/g, (_match, name) => String(values?.[name] ?? `{${name}}`))
 }
 
 const testcaseSelectorList = computed(() => {
@@ -606,7 +725,8 @@ const createPlan = async () => {
     fetchTestPlans()
   } catch (error) {
     if (error.name !== 'ValidateError') {
-      ElMessage.error(t('execution.createFailed'))
+      setPlanFieldErrors(newPlanFieldErrors, error)
+      ElMessage.error(error.response?.data?.detail || t('execution.createFailed'))
     }
   } finally {
     creating.value = false
@@ -618,37 +738,52 @@ const viewPlan = (id) => {
 }
 
 const editPlan = async (plan) => {
+  const requestedId = String(plan?.id)
+  const request = editPlanRequestGate.begin(requestedId, captureEditPlanContext())
+  const isCurrentRequest = () => editPlanRequestGate.isCurrent(
+    request, plan?.id, captureEditPlanContext(),
+  )
+
   try {
-    // 获取完整的测试计划详情
-    const response = await api.get(`/executions/plans/${plan.id}/`)
+    const response = await api.get(`/executions/plans/${requestedId}/`)
+    if (!isCurrentRequest()) return false
+
     const planDetail = response.data
+    if (!canWritePlan(planDetail)) {
+      ElMessage.warning(t('execution.planWriteRequired'))
+      return false
+    }
 
-    // 设置当前编辑的计划
-    currentEditingPlan.value = planDetail
+    const projectIds = planDetail.project_ids || planDetail.projects?.map(projectName => {
+      const project = projects.value.find(item => item.name === projectName)
+      return project ? project.id : projectName
+    }) || []
+    await Promise.all([
+      loadTestcasesByProjects(projectIds),
+      loadEligibleAssignees(projectIds)
+    ])
+    if (!isCurrentRequest()) return false
 
-    // 填充编辑表单数据
+    const eligibleAssigneeIds = new Set(users.value.map(user => String(user.id)))
     Object.assign(editPlanForm, {
       id: planDetail.id,
       name: planDetail.name,
       description: planDetail.description || '',
-      projects: planDetail.projects?.map(p => {
-        // 如果是字符串，需要找到对应的项目ID
-        const project = projects.value.find(proj => proj.name === p)
-        return project ? project.id : p
-      }) || [],
-      version: planDetail.version ? versions.value.find(v => v.name === planDetail.version)?.id : null,
-      testcases: planDetail.testcases?.map(tc => tc.id) || [],
-      assignees: planDetail.assignees || [],
+      projects: projectIds,
+      version: planDetail.version_id ?? (planDetail.version ? versions.value.find(version => version.name === planDetail.version)?.id : null),
+      testcases: planDetail.testcases?.map(testcase => testcase.id) || [],
+      assignees: (planDetail.assignees || []).filter(id => eligibleAssigneeIds.has(String(id))),
       is_active: planDetail.is_active
     })
-
-    if (editPlanForm.projects.length > 0) {
-      await loadTestcasesByProjects(editPlanForm.projects)
-    }
-
+    editPlanForm.version = retainCoveredVersion(editPlanForm.version, versions.value, editPlanForm.projects)
+    editPlanFieldErrors.value = {}
+    editPlanFormRef.value?.clearValidate()
     isEditPlanDialogOpen.value = true
+    return true
   } catch (error) {
+    if (!isCurrentRequest()) return false
     ElMessage.error(t('execution.fetchDetailFailed'))
+    return false
   }
 }
 
@@ -674,7 +809,8 @@ const updatePlan = async () => {
     fetchTestPlans()
   } catch (error) {
     if (error.name !== 'ValidateError') {
-      ElMessage.error(t('execution.updateFailed'))
+      setPlanFieldErrors(editPlanFieldErrors, error)
+      ElMessage.error(error.response?.data?.detail || t('execution.updateFailed'))
     }
   } finally {
     updating.value = false
@@ -682,6 +818,11 @@ const updatePlan = async () => {
 }
 
 const resetEditForm = () => {
+  editPlanRequestGate.invalidate()
+  clearEligibleAssignees()
+  testcaseRequestSequence += 1
+  filteredTestcases.value = []
+  loadingTestcases.value = false
   Object.assign(editPlanForm, {
     id: null,
     name: '',
@@ -692,11 +833,12 @@ const resetEditForm = () => {
     assignees: [],
     is_active: true
   })
-  currentEditingPlan.value = null
+  editPlanFieldErrors.value = {}
   editPlanFormRef.value?.resetFields()
 }
 
 const togglePlanStatus = async (plan) => {
+  if (!canWritePlan(plan)) return false
   try {
     const action = plan.is_active ? t('execution.closePlan') : t('execution.activatePlan')
     await ElMessageBox.confirm(t('execution.toggleStatusConfirm', { action }), t('common.confirm'), {
@@ -717,11 +859,15 @@ const togglePlanStatus = async (plan) => {
 }
 
 const openCreatePlanDialog = () => {
+  if (!writableProjects.value.length) return false
   resetPlanForm()
   isCreatePlanDialogOpen.value = true
 }
 
 const resetPlanForm = () => {
+  createPlanFlow += 1
+  testcaseRequestSequence += 1
+  clearEligibleAssignees()
   Object.assign(newPlanForm, {
     name: '',
     description: '',
@@ -732,7 +878,51 @@ const resetPlanForm = () => {
   })
   filteredTestcases.value = [] // 清空过滤后的测试用例
   loadingTestcases.value = false // 重置加载状态
+  newPlanFieldErrors.value = {}
+  suitePrefillName.value = ''
   planFormRef.value?.resetFields()
+}
+
+const prefillPlanFromSuite = async () => {
+  const rawSuiteId = router.currentRoute.value.query.suite_id
+  const suiteId = Number(Array.isArray(rawSuiteId) ? rawSuiteId[0] : rawSuiteId)
+  if (!Number.isSafeInteger(suiteId) || suiteId <= 0 || disposed || isCreatePlanDialogOpen.value) return false
+
+  resetPlanForm()
+  const request = createPlanFlow
+  const isCurrent = () => {
+    const currentSuiteId = router.currentRoute.value.query.suite_id
+    return !disposed && request === createPlanFlow && !isCreatePlanDialogOpen.value &&
+      Number(Array.isArray(currentSuiteId) ? currentSuiteId[0] : currentSuiteId) === suiteId
+  }
+  try {
+    const response = await api.get(`/testsuites/${suiteId}/`)
+    if (!isCurrent()) return false
+    const suite = response.data || {}
+    const projectId = Number(suite.project?.id ?? suite.project_id)
+    const project = projects.value.find(item => Number(item.id) === projectId)
+    if (!project || project.can_write !== true) {
+      ElMessage.warning(message('execution.planFromSuiteNoWrite', null, 'You need write access to the suite project to create a plan.'))
+      return false
+    }
+
+    suitePrefillName.value = suite.name || ''
+    newPlanForm.name = `${suite.name || ''} - ${message('execution.planSuffix', null, 'execution plan')}`.trim()
+    newPlanForm.description = suite.description || ''
+    newPlanForm.projects = [projectId]
+    await Promise.all([
+      loadTestcasesByProjects([projectId]),
+      loadEligibleAssignees([projectId])
+    ])
+    if (!isCurrent()) return false
+    const availableCaseIds = filteredTestcases.value.map(testCase => testCase.id)
+    newPlanForm.testcases = selectSuiteCaseIds(suite, availableCaseIds)
+    isCreatePlanDialogOpen.value = true
+    return true
+  } catch (error) {
+    if (isCurrent()) ElMessage.error(error.response?.data?.detail || message('execution.planFromSuiteFailed', null, 'Unable to load this suite for a plan.'))
+    return false
+  }
 }
 
 const applyFilters = () => {
@@ -777,6 +967,10 @@ const getSerialNumber = (index) => {
 
 // 批量删除
 const batchDeletePlans = async () => {
+  if (selectedPlans.value.some(plan => !canWritePlan(plan))) {
+    ElMessage.warning(t('execution.planWriteRequired'))
+    return false
+  }
   if (selectedPlans.value.length === 0) {
     ElMessage.warning(t('execution.selectFirst'))
     return
@@ -830,38 +1024,12 @@ const batchDeletePlans = async () => {
   }
 }
 
-// 监听项目选择变化
-watch(
-  () => newPlanForm.projects,
-  (newProjects) => {
-    // 清空已选择的测试用例
-    newPlanForm.testcases = []
-    
-    // 加载新项目的测试用例
-    if (newProjects && newProjects.length > 0) {
-      loadTestcasesByProjects(newProjects)
-    } else {
-      filteredTestcases.value = []
-    }
-  },
-  { deep: true }
-)
-
-watch(
-  () => editPlanForm.projects,
-  (newProjects, oldProjects) => {
-    if (!isEditPlanDialogOpen.value) return
-    if (JSON.stringify(newProjects || []) === JSON.stringify(oldProjects || [])) return
-
-    editPlanForm.testcases = []
-    if (newProjects && newProjects.length > 0) {
-      loadTestcasesByProjects(newProjects)
-    } else {
-      filteredTestcases.value = []
-    }
-  },
-  { deep: true }
-)
+watch(isEditPlanDialogOpen, (open) => {
+  if (!open) {
+    editPlanRequestGate.invalidate()
+    clearEligibleAssignees()
+  }
+})
 
 watch(testcaseSelectorList, () => {
   if (testcaseSelectorVisible.value) {
@@ -869,15 +1037,29 @@ watch(testcaseSelectorList, () => {
   }
 })
 
-onMounted(() => {
+onBeforeUnmount(() => {
+  disposed = true
+  createPlanFlow += 1
+  testcaseRequestSequence += 1
+  clearEligibleAssignees()
+  editPlanRequestGate.invalidate()
+  loadingTestcases.value = false
+})
+
+onMounted(async () => {
   fetchTestPlans()
-  fetchBasicData()
+  await fetchBasicData()
+  await prefillPlanFromSuite()
 })
 </script>
 
 <style scoped>
 .execution-list {
   padding: 20px;
+}
+
+.suite-prefill-notice {
+  margin-bottom: 16px;
 }
 
 .header {

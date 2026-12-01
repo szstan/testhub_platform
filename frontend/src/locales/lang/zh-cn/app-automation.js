@@ -216,7 +216,11 @@ export default {
       deleteConfirm: '确认删除项目「{name}」？此操作不可恢复',
       deleteTitle: '删除确认',
       deleted: '已删除'
-    }
+    },
+    "appiumEnabled": "启用 Appium 引擎",
+    "appiumDisabled": "Appium 引擎未启用",
+    "appiumReadiness": "设备就绪状态",
+    "appiumEnabledHint": "启用 Appium 仅允许编写 Appium 用例。实际设备操作仍需要可访问的 Appium 服务、就绪的 Android 设备、应用包和有效能力配置；此开关不代表设备已就绪。"
   },
 
   // device
@@ -543,7 +547,8 @@ export default {
       confirmRunTitle: '确认执行',
       submitted: '套件已提交执行',
       executeFailed: '执行失败',
-      reportPathNotFound: '报告路径不存在'
+      reportPathNotFound: '报告路径不存在',
+      "executionContextOpenFailed": "套件已提交，但无法打开实时执行列表。"
     }
   },
 
@@ -1081,7 +1086,21 @@ export default {
       unsavedConfirm: '当前场景有未保存的更改，确定离开吗？',
       unsavedTitle: '未保存的更改',
       resetConfirm: '重置将清除当前场景的编辑内容，确定继续吗？'
-    }
+    },
+    "projectLoading": "正在加载 APP 项目…",
+    "projectLoadFailed": "无法加载 APP 项目。选择 Appium 项目前请重试。",
+    "projectListEmpty": "当前没有可用的 APP 项目。",
+    "retryProjectList": "重试加载项目",
+    "packageLoading": "正在加载应用包…",
+    "packageLoadFailed": "无法加载应用包。保存 Appium 用例前请重试。",
+    "packageListEmpty": "当前没有可用的应用包。",
+    "retryPackageList": "重试加载应用包",
+    "deviceLoading": "正在加载设备…",
+    "deviceLoadFailed": "无法加载设备。成功重试设备列表前，设备操作不可用。",
+    "deviceListEmpty": "当前没有可用于录制操作的设备。",
+    "retryDeviceList": "重试加载设备",
+    "appiumProjectNotReady": "保存此 Appium 用例前，请选择已成功加载且启用了 Appium 的项目。",
+    "appPackageUnavailable": "所选应用包已不可用。请选择列表中的应用包。"
   },
 
   // execution
@@ -1206,7 +1225,8 @@ export default {
       loadCaseFailed: '加载用例报告失败',
       noAllureReportForRecord: '该记录没有 Allure 报告',
       deleteCaseConfirm: '确认删除该执行报告？'
-    }
+    },
+    "terminalOnly": "仅显示终态记录"
   },
 
   // scheduledTask

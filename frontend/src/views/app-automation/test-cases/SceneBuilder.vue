@@ -57,6 +57,19 @@
                             >
                                 <el-option v-for="p in projectList" :key="p.id" :label="p.name" :value="p.id" />
                             </el-select>
+                            <el-alert
+                                v-if="projectListStatus !== 'loaded'"
+                                :title="$t(projectListMessageKey)"
+                                :type="projectListStatus === 'failed' ? 'error' : 'info'"
+                                :closable="false"
+                                show-icon
+                            >
+                                <template #default>
+                                    <el-button v-if="projectListStatus !== 'loading'" link type="primary" @click="loadProjectList">
+                                        {{ $t('appAutomation.sceneBuilder.retryProjectList') }}
+                                    </el-button>
+                                </template>
+                            </el-alert>
                         </el-form-item>
                     </el-col>
                     <el-col :span="6">
@@ -75,6 +88,19 @@
                                     :value="pkg.id"
                                 />
                             </el-select>
+                            <el-alert
+                                v-if="packageListStatus !== 'loaded'"
+                                :title="$t(packageListMessageKey)"
+                                :type="packageListStatus === 'failed' ? 'error' : 'info'"
+                                :closable="false"
+                                show-icon
+                            >
+                                <template #default>
+                                    <el-button v-if="packageListStatus !== 'loading'" link type="primary" @click="loadScenePackageList">
+                                        {{ $t('appAutomation.sceneBuilder.retryPackageList') }}
+                                    </el-button>
+                                </template>
+                            </el-alert>
                         </el-form-item>
                     </el-col>
                     <el-col :span="6">
@@ -258,6 +284,19 @@
                             <strong>{{ $t('appAutomation.recorder.owner') }}:</strong>
                             {{ recorderOwnershipLabel }}
                         </p>
+                        <el-alert
+                            v-if="recorderDevicesStatus !== 'loaded'"
+                            :title="$t(recorderDevicesMessageKey)"
+                            :type="recorderDevicesStatus === 'failed' ? 'error' : 'info'"
+                            :closable="false"
+                            show-icon
+                        >
+                            <template #default>
+                                <el-button v-if="recorderDevicesStatus !== 'loading'" link type="primary" @click="loadRecorderDevices">
+                                    {{ $t('appAutomation.sceneBuilder.retryDeviceList') }}
+                                </el-button>
+                            </template>
+                        </el-alert>
                     </div>
                     <el-alert
                         v-if="recorderErrorKey"
@@ -1231,6 +1270,8 @@ const recorderDevices = ref([])
 const expandedOptionalPanels = ref([])
 const recorderDeviceId = ref(null)
 const recorderDevicesLoading = ref(false)
+const recorderDevicesStatus = ref('loading')
+let recorderDevicesLoadGeneration = 0
 const recorderStarting = ref(false)
 const recorderEnabled = ref(false)
 const recorderStopOperations = ref(0)
@@ -1261,6 +1302,7 @@ const recorderHasOwnedLease = computed(() => Boolean(
 const canStartRecorder = computed(() => Boolean(
     !recorderEnabled.value && !recorderStarting.value && !recorderInteractionContext.value
     && !deferredRecorderRelease.value && currentRecorderUserId() !== null
+    && recorderDevicesStatus.value === 'loaded' && !recorderDevicesLoading.value
     && recorderSelectedDevice.value && canSelectRecorderDevice(recorderSelectedDevice.value)
 ))
 const recorderOwnershipLabel = computed(() => {
@@ -1277,6 +1319,25 @@ const paletteTab = ref("base")
 const paletteSearch = ref("")
 const projectList = ref([])
 const appPackageList = ref([])
+const projectListStatus = ref('loading')
+const packageListStatus = ref('loading')
+let projectListLoadGeneration = 0
+let packageListLoadGeneration = 0
+const projectListMessageKey = computed(() => ({
+    loading: 'appAutomation.sceneBuilder.projectLoading',
+    failed: 'appAutomation.sceneBuilder.projectLoadFailed',
+    empty: 'appAutomation.sceneBuilder.projectListEmpty',
+})[projectListStatus.value])
+const packageListMessageKey = computed(() => ({
+    loading: 'appAutomation.sceneBuilder.packageLoading',
+    failed: 'appAutomation.sceneBuilder.packageLoadFailed',
+    empty: 'appAutomation.sceneBuilder.packageListEmpty',
+})[packageListStatus.value])
+const recorderDevicesMessageKey = computed(() => ({
+    loading: 'appAutomation.sceneBuilder.deviceLoading',
+    failed: 'appAutomation.sceneBuilder.deviceLoadFailed',
+    empty: 'appAutomation.sceneBuilder.deviceListEmpty',
+})[recorderDevicesStatus.value])
 const expandedAdvancedPanels = ref([])
 const diagnosticRouteNotice = ref('')
 const sceneForm = ref({
@@ -1593,6 +1654,85 @@ onBeforeRouteLeave(async () => {
     }
 })
 
+const loadCompleteAppOptionList = async (requestPage, isCurrent) => {
+    const items = new Map()
+    const pageSize = 100
+    for (let page = 1; page <= 1000; page += 1) {
+        if (!isCurrent()) return null
+        const response = await requestPage({ page, page_size: pageSize })
+        if (!isCurrent()) return null
+        let body = response?.data?.data ?? response?.data ?? response
+        if (body?.success === false) throw new Error('App option list request failed')
+        if (body?.success === true && body.data !== undefined) body = body.data
+        const rows = Array.isArray(body) ? body : body?.results
+        if (!Array.isArray(rows)) throw new Error('Invalid app option list response')
+        const previousSize = items.size
+        for (const item of rows) {
+            if (item?.id === null || item?.id === undefined) throw new Error('App option is missing an id')
+            items.set(String(item.id), item)
+        }
+        const count = !Array.isArray(body) && body?.count !== null && body?.count !== undefined
+            ? Number(body.count)
+            : undefined
+        if (Number.isFinite(count) && items.size > count) throw new Error('Inconsistent app option count')
+        const needsMore = Boolean(!Array.isArray(body) && body?.next)
+            || (Number.isFinite(count) ? items.size < count : rows.length >= pageSize)
+        if (!needsMore) return [...items.values()]
+        if (!rows.length || items.size === previousSize) throw new Error('App option pagination did not advance')
+    }
+    throw new Error('App option pagination limit reached')
+}
+
+const loadProjectList = async () => {
+    const generation = ++projectListLoadGeneration
+    const identity = { ...captureAccountIdentity(), accessToken: userStore.accessToken }
+    const isCurrent = () => generation === projectListLoadGeneration && !sceneBuilderUnmounted
+        && isAccountIdentityCurrent(identity) && userStore.accessToken === identity.accessToken
+    projectListStatus.value = 'loading'
+    try {
+        const projects = await loadCompleteAppOptionList(
+            params => getAppProjects(params),
+            isCurrent,
+        )
+        if (!isCurrent() || projects === null) return
+        projectList.value = projects
+        projectListStatus.value = projects.length ? 'loaded' : 'empty'
+    } catch {
+        if (!isCurrent()) return
+        projectList.value = []
+        projectListStatus.value = 'failed'
+    }
+}
+
+const loadScenePackageList = async () => {
+    const generation = ++packageListLoadGeneration
+    const identity = { ...captureAccountIdentity(), accessToken: userStore.accessToken }
+    const isCurrent = () => generation === packageListLoadGeneration && !sceneBuilderUnmounted
+        && isAccountIdentityCurrent(identity) && userStore.accessToken === identity.accessToken
+    packageListStatus.value = 'loading'
+    try {
+        const packages = await loadCompleteAppOptionList(
+            params => getPackageList(params),
+            isCurrent,
+        )
+        if (!isCurrent() || packages === null) return
+        appPackageList.value = packages
+        packageListStatus.value = packages.length ? 'loaded' : 'empty'
+    } catch {
+        if (!isCurrent()) return
+        appPackageList.value = []
+        packageListStatus.value = 'failed'
+    }
+}
+
+watch([currentRecorderUserId, currentRecorderSessionGeneration, () => userStore.accessToken], () => {
+    if (sceneBuilderUnmounted) return
+    projectList.value = []
+    appPackageList.value = []
+    void loadProjectList()
+    void loadScenePackageList()
+})
+
 onMounted(async () => {
     if (typeof window !== 'undefined') window.addEventListener('beforeunload', beforeUnloadHandler)
     const initialDraftSnapshot = getSceneSnapshot()
@@ -1604,20 +1744,12 @@ onMounted(async () => {
         editingCaseId.value = caseId
         caseDetailCaseId.value = caseId
     }
-    const optionalLoads = [
+    void Promise.allSettled([
         loadImageCategoryOptions(),
         loadRecorderDevices(),
-        getAppProjects({ page_size: 100 })
-            .then(res => { projectList.value = res.data.results || res.data || [] })
-            .catch(error => { console.error('加载项目列表失败:', error) }),
-        getPackageList({ page_size: 100 })
-            .then(res => {
-                const body = res.data?.data ?? res.data ?? res
-                appPackageList.value = body?.results || (Array.isArray(body) ? body : [])
-            })
-            .catch(error => { console.error('加载应用包名失败:', error) }),
-    ]
-    void optionalLoads
+        loadProjectList(),
+        loadScenePackageList(),
+    ])
 
     const paletteLoads = await Promise.allSettled([
         loadComponentPalette(),
@@ -1646,6 +1778,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
     sceneBuilderUnmounted = true
+    projectListLoadGeneration += 1
+    packageListLoadGeneration += 1
     sceneContextGeneration.value += 1
     if (typeof window !== 'undefined') window.removeEventListener('beforeunload', beforeUnloadHandler)
     void stopRecorder({ silent: true, refresh: false })
@@ -1695,10 +1829,15 @@ const mapRecorderError = (operation, status) => {
 }
 
 const loadRecorderDevices = async () => {
+    const generation = ++recorderDevicesLoadGeneration
     recorderDevicesLoading.value = true
+    recorderDevicesStatus.value = 'loading'
     try {
         const devices = await getAllAppDevices()
+        if (generation !== recorderDevicesLoadGeneration || sceneBuilderUnmounted) return []
         recorderDevices.value = Array.isArray(devices) ? devices : []
+        recorderDevicesStatus.value = recorderDevices.value.length ? 'loaded' : 'empty'
+        if (recorderErrorKey.value === 'appAutomation.recorder.errors.deviceListFailed') recorderErrorKey.value = ''
         if (recorderLease.value) {
             const ownedDevice = recorderDevices.value.find(device => sameId(device.id, recorderLease.value.deviceId))
             if (!ownedDevice || ownedDevice.maintenance_mode || ownedDevice.status === 'offline'
@@ -1711,10 +1850,12 @@ const loadRecorderDevices = async () => {
         }
         return recorderDevices.value
     } catch {
+        if (generation !== recorderDevicesLoadGeneration || sceneBuilderUnmounted) return []
+        recorderDevicesStatus.value = 'failed'
         recorderErrorKey.value = 'appAutomation.recorder.errors.deviceListFailed'
         return []
     } finally {
-        recorderDevicesLoading.value = false
+        if (generation === recorderDevicesLoadGeneration) recorderDevicesLoading.value = false
     }
 }
 
@@ -4269,11 +4410,36 @@ const saveScene = async () => {
         ElMessage.warning(t('appAutomation.sceneBuilder.messages.addAtLeastOneStep'))
         return
     }
-    if (sceneForm.value.engine === 'appium' && (!sceneProjectAppiumEnabled.value || !sceneForm.value.app_package)) {
-        ElMessage.warning(t(!sceneProjectAppiumEnabled.value
-            ? 'appAutomation.nativeInspector.projectDisabled'
-            : 'appAutomation.sceneBuilder.messages.appPackageRequired'))
-        return
+    if (sceneForm.value.engine === 'appium') {
+        const projectSelectionUnverified = projectListStatus.value === 'failed'
+            || (!selectedSceneProject.value && projectListStatus.value !== 'loaded')
+        if (projectSelectionUnverified) {
+            ElMessage.warning(t(projectListMessageKey.value))
+            return
+        }
+        if (!sceneForm.value.project || !selectedSceneProject.value) {
+            ElMessage.warning(t('appAutomation.sceneBuilder.appiumProjectNotReady'))
+            return
+        }
+        if (!sceneProjectAppiumEnabled.value) {
+            ElMessage.warning(t('appAutomation.nativeInspector.projectDisabled'))
+            return
+        }
+        const selectedPackageAvailable = appPackageList.value.some(pkg => sameId(pkg.id, sceneForm.value.app_package))
+        const packageSelectionUnverified = packageListStatus.value === 'failed'
+            || (packageListStatus.value !== 'loaded' && !selectedPackageAvailable)
+        if (packageSelectionUnverified) {
+            ElMessage.warning(t(packageListMessageKey.value))
+            return
+        }
+        if (!sceneForm.value.app_package) {
+            ElMessage.warning(t('appAutomation.sceneBuilder.messages.appPackageRequired'))
+            return
+        }
+        if (!appPackageList.value.some(pkg => sameId(pkg.id, sceneForm.value.app_package))) {
+            ElMessage.warning(t('appAutomation.sceneBuilder.appPackageUnavailable'))
+            return
+        }
     }
     const variableIssue = validateSceneVariables()
     if (variableIssue) {

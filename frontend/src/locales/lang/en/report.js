@@ -57,5 +57,9 @@ export default {
   failureCount: 'Failure Count',
   exportInDevelopment: 'Report export feature under development...',
   fetchProjectsFailed: 'Failed to fetch projects',
-  fetchDashboardFailed: 'Failed to fetch dashboard data'
+  fetchDashboardFailed: 'Failed to fetch dashboard data',
+  "manualScopeTitle": "Manual test statistics",
+  "manualScopeDescription": "This dashboard and its CSV export use legacy test plans, runs, and run cases. Unified execution jobs are reported separately.",
+  "unifiedResultsLink": "Unified execution results",
+  "executionEvidenceLink": "Execution evidence"
 }

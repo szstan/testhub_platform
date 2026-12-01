@@ -256,5 +256,8 @@ export default {
       offline: 'Offline',
       unknown: 'Unknown'
     }
+  },
+  "targetConfig": {
+    "jsonObjectRequired": "Configuration must be a JSON object."
   }
 }

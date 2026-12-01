@@ -57,5 +57,9 @@ export default {
   failureCount: '失败次数',
   exportInDevelopment: '报告导出功能开发中...',
   fetchProjectsFailed: '获取项目失败',
-  fetchDashboardFailed: '获取概览数据失败'
+  fetchDashboardFailed: '获取概览数据失败',
+  "manualScopeTitle": "手工测试统计",
+  "manualScopeDescription": "此看板和 CSV 导出统计传统测试计划、执行和执行用例；统一执行任务单独展示，不合并计算。",
+  "unifiedResultsLink": "统一执行结果",
+  "executionEvidenceLink": "执行证据"
 }

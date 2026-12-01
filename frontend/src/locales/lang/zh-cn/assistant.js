@@ -41,6 +41,13 @@ export default {
     deleteSessionFailed: '删除会话失败',
     retry: '重试发送',
     sendFailed: '发送失败，请重试',
-    loadHistoryFailed: '加载历史失败'
-  }
+    loadHistoryFailed: '加载历史失败',
+    "loadingHistory": "正在加载会话消息…",
+    "historyEmpty": "此会话暂无消息。"
+  },
+  "historyLoading": "正在加载历史会话…",
+  "historyLoadFailed": "历史会话加载失败，请重试。",
+  "historyEmpty": "暂无历史会话。",
+  "loadMoreHistory": "加载更多会话",
+  "loadingMoreHistory": "正在加载…"
 }

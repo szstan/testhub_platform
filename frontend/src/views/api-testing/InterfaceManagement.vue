@@ -327,6 +327,13 @@
                     :placeholder="$t('apiTesting.interface.inputRequestBody')"
                     class="raw-body"
                   />
+                  <el-alert
+                    v-if="rawBodyJsonError"
+                    :title="rawBodyJsonError"
+                    type="error"
+                    :closable="false"
+                    show-icon
+                  />
                 </div>
               </div>
             </el-tab-pane>
@@ -606,6 +613,12 @@
               <el-tab-pane label="Message" name="message">
                 <div class="message-container">
                   <div class="message-input-section">
+                    <el-alert
+                      :title="$t('apiTesting.interface.webSocketSessionOnly')"
+                      type="info"
+                      :closable="false"
+                      show-icon
+                    />
                     <el-select
                       v-model="websocketMessageType"
                       :placeholder="$t('apiTesting.interface.messageType')"
@@ -1113,8 +1126,36 @@ const rawType = ref('text')
 const formData = ref([])
 const formUrlEncoded = ref([])
 const rawBody = ref('')
+const rawBodyJsonError = computed(() => {
+  if (bodyType.value !== 'raw' || rawType.value !== 'json') return ''
+  try {
+    JSON.parse(rawBody.value)
+    return ''
+  } catch {
+    return t('apiTesting.interface.invalidJsonBody')
+  }
+})
+const availableMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 
-const availableMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT', 'TRACE']
+const buildRequestBody = () => {
+  if (!hasBody.value || bodyType.value === 'none') return {}
+  if (bodyType.value === 'raw') {
+    if (rawType.value === 'json') {
+      if (rawBodyJsonError.value) {
+        ElMessage.error(rawBodyJsonError.value)
+        return null
+      }
+      return { type: 'json', data: JSON.parse(rawBody.value) }
+    }
+    return rawBody.value ? { type: 'raw', data: rawBody.value } : {}
+  }
+  if (bodyType.value === 'form-data') return { type: 'form-data', data: formData.value || [] }
+  if (bodyType.value === 'x-www-form-urlencoded') {
+    return { type: 'x-www-form-urlencoded', data: formUrlEncoded.value || [] }
+  }
+  if (bodyType.value === 'binary') return { type: 'binary', data: null }
+  return {}
+}
 
 const onSearchDebounced = debounce((value) => {
   onSearch(value)
@@ -1914,53 +1955,11 @@ const sendRequest = async () => {
     return
   }
 
+  const bodyData = buildRequestBody()
+  if (bodyData === null) return
+
   try {
     sending.value = true
-
-    // 发送请求前先自动保存当前的修改
-    // await saveRequest()
-
-    // 准备请求体数据
-    let bodyData = {}
-    if (hasBody.value) {
-      if (bodyType.value === 'none') {
-        bodyData = {}
-      } else if (bodyType.value === 'raw' && rawBody.value) {
-        if (rawType.value === 'json') {
-          try {
-            bodyData = {
-              type: 'json',
-              data: JSON.parse(rawBody.value)
-            }
-          } catch (e) {
-            bodyData = {
-              type: 'raw',
-              data: rawBody.value
-            }
-          }
-        } else {
-          bodyData = {
-            type: 'raw',
-            data: rawBody.value
-          }
-        }
-      } else if (bodyType.value === 'form-data') {
-        bodyData = {
-          type: 'form-data',
-          data: formData.value || []
-        }
-      } else if (bodyType.value === 'x-www-form-urlencoded') {
-        bodyData = {
-          type: 'x-www-form-urlencoded',
-          data: formUrlEncoded.value || []
-        }
-      } else if (bodyType.value === 'binary') {
-        bodyData = {
-          type: 'binary',
-          data: null
-        }
-      }
-    }
 
     const requestData = {
       url: selectedRequest.value.url,
@@ -2020,51 +2019,11 @@ const saveRequest = async () => {
     return
   }
 
+  const bodyData = buildRequestBody()
+  if (bodyData === null) return
+
   try {
     saving.value = true
-
-    // 准备保存的数据
-    let bodyData = {}
-
-    if (hasBody.value) {
-      if (bodyType.value === 'none') {
-        bodyData = {}
-      } else if (bodyType.value === 'raw' && rawBody.value) {
-        if (rawType.value === 'json') {
-          try {
-            bodyData = {
-              type: 'json',
-              data: JSON.parse(rawBody.value)
-            }
-          } catch (e) {
-            bodyData = {
-              type: 'raw',
-              data: rawBody.value
-            }
-          }
-        } else {
-          bodyData = {
-            type: 'raw',
-            data: rawBody.value
-          }
-        }
-      } else if (bodyType.value === 'form-data') {
-        bodyData = {
-          type: 'form-data',
-          data: formData.value || []
-        }
-      } else if (bodyType.value === 'x-www-form-urlencoded') {
-        bodyData = {
-          type: 'x-www-form-urlencoded',
-          data: formUrlEncoded.value || []
-        }
-      } else if (bodyType.value === 'binary') {
-        bodyData = {
-          type: 'binary',
-          data: null
-        }
-      }
-    }
 
     // 直接从KeyValueEditor组件获取当前headers（完整数组格式）
     let finalHeaders = []
@@ -2114,48 +2073,24 @@ const saveRequest = async () => {
 }
 
 const onBodyTypeChange = () => {
-  // 保存当前body数据到selectedRequest
-  if (selectedRequest.value) {
-    if (bodyType.value === 'raw' && rawBody.value) {
-      if (rawType.value === 'json') {
-        try {
-          selectedRequest.value.body = {
-            type: 'json',
-            data: JSON.parse(rawBody.value)
-          }
-        } catch (e) {
-          selectedRequest.value.body = {
-            type: 'raw',
-            data: rawBody.value
-          }
-        }
-      } else {
-        selectedRequest.value.body = {
-          type: 'raw',
-          data: rawBody.value
-        }
+  if (!selectedRequest.value) return
+
+  if (bodyType.value === 'raw') {
+    if (rawType.value === 'json') {
+      if (!rawBodyJsonError.value) {
+        selectedRequest.value.body = { type: 'json', data: JSON.parse(rawBody.value) }
       }
-    } else if (bodyType.value === 'form-data') {
-      selectedRequest.value.body = {
-        type: 'form-data',
-        data: formData.value || []
-      }
-    } else if (bodyType.value === 'x-www-form-urlencoded') {
-      selectedRequest.value.body = {
-        type: 'x-www-form-urlencoded',
-        data: formUrlEncoded.value || []
-      }
-    } else if (bodyType.value === 'binary') {
-      selectedRequest.value.body = {
-        type: 'binary',
-        data: null
-      }
-    } else {
-      selectedRequest.value.body = {
-        type: 'none',
-        data: null
-      }
+    } else if (rawBody.value) {
+      selectedRequest.value.body = { type: 'raw', data: rawBody.value }
     }
+  } else if (bodyType.value === 'form-data') {
+    selectedRequest.value.body = { type: 'form-data', data: formData.value || [] }
+  } else if (bodyType.value === 'x-www-form-urlencoded') {
+    selectedRequest.value.body = { type: 'x-www-form-urlencoded', data: formUrlEncoded.value || [] }
+  } else if (bodyType.value === 'binary') {
+    selectedRequest.value.body = { type: 'binary', data: null }
+  } else {
+    selectedRequest.value.body = { type: 'none', data: null }
   }
 }
 

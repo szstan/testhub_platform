@@ -64,7 +64,9 @@ export default {
 
     // Empty state
     noData: 'No data',
-    noDeadline: 'No deadline'
+    noDeadline: 'No deadline',
+    "readOnlyNoWritableProjects": "No writable projects are available. You can still view reviews you have access to.",
+    "readOnly": "Read only"
   },
 
   // Review Detail Page
@@ -178,7 +180,14 @@ export default {
     addCommentSuccess: 'Comment added successfully',
     addCommentFailed: 'Failed to add comment',
     commentRequired: 'Please enter comment content',
-    testcaseRequired: 'Select a test case for a test case comment'
+    testcaseRequired: 'Select a test case for a test case comment',
+    "readOnly": "This review is associated with a read-only project. You can view it, but cannot submit a review or change comments.",
+    "commentResolved": "Resolved",
+    "commentUnresolved": "Unresolved",
+    "resolveComment": "Mark resolved",
+    "reopenComment": "Reopen",
+    "resolveCommentSuccess": "Comment status updated",
+    "resolveCommentFailed": "Unable to update comment status"
   },
 
   // Review Form Page
@@ -248,7 +257,8 @@ export default {
     fetchUsersFailed: 'Failed to fetch eligible project reviewers',
     fetchTestcasesFailed: 'Failed to fetch test cases',
     fetchTemplatesFailed: 'Failed to fetch templates',
-    fetchReviewFailed: 'Failed to fetch review data'
+    fetchReviewFailed: 'Failed to fetch review data',
+    "readOnly": "This review includes a read-only project, so it cannot be edited or saved."
   },
   reviewTemplate: {
     title: 'Review Templates',
@@ -306,6 +316,8 @@ export default {
     updateFailed: 'Failed to update template',
     fetchListFailed: 'Failed to fetch template list',
     fetchProjectsFailed: 'Failed to fetch projects',
-    fetchUsersFailed: 'Failed to fetch eligible project reviewers'
+    fetchUsersFailed: 'Failed to fetch eligible project reviewers',
+    "readOnlyNoWritableProjects": "No writable projects are available. You can still view review templates you have access to.",
+    "readOnly": "Read only"
   }
 }

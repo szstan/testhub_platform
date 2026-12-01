@@ -41,6 +41,13 @@ export default {
     deleteSessionFailed: 'Failed to delete session',
     retry: 'Retry',
     sendFailed: 'Failed to send, please try again',
-    loadHistoryFailed: 'Failed to load history'
-  }
+    loadHistoryFailed: 'Failed to load history',
+    "loadingHistory": "Loading conversation messages…",
+    "historyEmpty": "This conversation has no messages yet."
+  },
+  "historyLoading": "Loading conversation history…",
+  "historyLoadFailed": "Conversation history could not be loaded. Try again.",
+  "historyEmpty": "No conversation history yet.",
+  "loadMoreHistory": "Load more conversations",
+  "loadingMoreHistory": "Loading…"
 }

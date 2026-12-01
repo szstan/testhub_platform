@@ -262,6 +262,7 @@ export default {
     saveCasesFailed: '套件用例更新失败',
     deleteConfirm: '确定删除这个测试套件吗？',
     deleteSuccess: '测试套件删除成功',
-    deleteFailed: '测试套件删除失败'
+    deleteFailed: '测试套件删除失败',
+    "createPlan": "用套件创建计划"
   }
 }

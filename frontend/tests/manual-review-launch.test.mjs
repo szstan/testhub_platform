@@ -61,7 +61,7 @@ test('rejected review creates a linked follow-up while leaving the original roun
   const api = {
     get: async (url, options) => {
       calls.push({ url, options: plain(options || {}) })
-      if (url === '/projects/') return reviewResponse([])
+      if (url === '/projects/') return reviewResponse(parent.projects)
       if (url === '/reviews/reviews/42/') return { data: parent }
       if (url === '/reviews/reviews/eligible-reviewers/') return { data: [{ id: 8, username: 'reviewer' }] }
       if (url === '/testcases/') return reviewResponse(parent.testcases)
@@ -100,17 +100,23 @@ test('template edits preserve all project associations in the update payload', a
   const api = {
     get: async (...args) => {
       calls.push({ method: 'get', args: plain(args) })
+      if (args[0] === '/projects/') return reviewResponse([
+        { id: 3, name: 'Project 3', can_write: true },
+        { id: 7, name: 'Project 7', can_write: true },
+      ])
+      if (args[0] === '/reviews/review-templates/') return reviewResponse([])
       return { data: [{ id: 8, username: 'reviewer' }] }
     },
     put: async (url, data) => calls.push({ method: 'put', url, data: plain(data) })
   }
   const h = await loadReviewPage(t, 'src/views/reviews/ReviewTemplateList.vue', api)
+  await h.state.fetchProjects()
 
   await h.state.editTemplate({
     id: 12,
     name: 'Shared template',
     description: '',
-    project: [{ id: 3 }, { id: 7 }],
+    project: [{ id: 3, can_write: true }, { id: 7, can_write: true }],
     checklist: [],
     default_reviewers: [{ id: 8 }]
   })
@@ -159,13 +165,19 @@ test('deleting a review on a now-empty last page clamps to the new last page', a
       calls.push({ url, params: plain(options.params || {}) })
       return reviewResponse([], 40)
     },
-    delete: async () => ({ data: {} })
+    delete: async url => { calls.push({ url, method: 'delete' }); return { data: {} } }
   }
   const h = await loadReviewPage(t, 'src/views/reviews/ReviewList.vue', api)
   h.state.pagination.page = 3
   h.state.pagination.size = 20
   h.state.pagination.total = 41
 
+  assert.equal(await h.state.deleteReview(19), false)
+  assert.equal(calls.length, 0, 'an unloaded review cannot authorize deletion')
+  h.state.reviews.value = [{
+    id: 19, status: 'pending', creator: { id: 1 },
+    projects: [{ id: 7, can_write: true }],
+  }]
   await h.state.deleteReview(19)
 
   assert.equal(h.state.pagination.page, 2)

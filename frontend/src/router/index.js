@@ -1,7 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { trackPageView } from '@/utils/tracker'
-import api from '@/utils/api'
 import { uiWorkbenchReturnLocation } from '@/utils/ui-project-context.mjs'
 
 // Keep the shell and initial auth/home views eager; feature pages are lazy-loaded.
@@ -450,7 +449,12 @@ const routes = [
                 children: [
                     {
                         path: '',
-                        redirect: '/configuration/scheduled-task'
+                        redirect: '/configuration/overview'
+                    },
+                    {
+                        path: 'overview',
+                        name: 'ConfigOverview',
+                        component: () => import('@/views/configuration/ConfigurationOverview.vue')
                     },
                     {
                         path: 'ai-model',
@@ -461,7 +465,8 @@ const routes = [
                     {
                         path: 'prompt-config',
                         name: 'ConfigPromptConfig',
-                        component: () => import('@/views/requirement-analysis/PromptConfig.vue')
+                        component: () => import('@/views/requirement-analysis/PromptConfig.vue'),
+                        meta: { requiresAdmin: true }
                     },
                     {
                         path: 'generation-config',
@@ -482,17 +487,20 @@ const routes = [
                     {
                         path: 'ai-mode',
                         name: 'ConfigAIMode',
-                        component: () => import('@/views/configuration/AIIntelligentModeConfig.vue')
+                        component: () => import('@/views/configuration/AIIntelligentModeConfig.vue'),
+                        meta: { requiresAdmin: true }
                     },
                     {
                         path: 'scheduled-task',
                         name: 'ConfigScheduledTask',
-                        component: () => import('@/views/ui-automation/notification/NotificationConfigs.vue')
+                        component: () => import('@/views/ui-automation/notification/NotificationConfigs.vue'),
+                        meta: { requiresAdmin: true }
                     },
                     {
                         path: 'dify',
                         name: 'DifyConfig',
-                        component: () => import('@/views/configuration/DifyConfig.vue')
+                        component: () => import('@/views/configuration/DifyConfig.vue'),
+                        meta: { requiresAdmin: true }
                     }
                 ]
             }
@@ -800,11 +808,7 @@ router.beforeEach(async (to, _from, next) => {
     if (code && !userStore.accessToken) {
         try {
 
-            const response = await api.post('/auth/exchange-token/', {
-                action: 'redeem',
-                code: code,
-            })
-            userStore.applySession(response.data)
+            await userStore.redeemExchangeCode(code)
 
             // 清除 URL 中的 code，使用 replace 避免产生多余历史记录
             const query = { ...to.query }
@@ -829,7 +833,9 @@ router.beforeEach(async (to, _from, next) => {
     } else if (to.meta.requiresGuest && userStore.isAuthenticated) {
         next(to.name === 'Login' ? uiWorkbenchReturnLocation(to.query.uiPage, to.query) || '/home' : '/home')
     } else if (to.meta.requiresAdmin && !userStore.isAdmin) {
-        next({ name: 'Home', query: { forbidden: 'generation-config' } })
+        next(to.path.startsWith('/configuration')
+            ? { name: 'ConfigOverview', query: { forbidden: 'admin' } }
+            : { name: 'Home', query: { forbidden: 'generation-config' } })
     } else {
         next()
     }

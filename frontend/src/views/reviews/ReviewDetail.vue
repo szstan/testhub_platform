@@ -10,6 +10,14 @@
       </div>
     </div>
 
+    <el-alert
+      v-if="review && !canWriteReview"
+      class="readonly-notice"
+      type="info"
+      :closable="false"
+      :title="$t('reviewDetail.readOnly')"
+    />
+
     <div v-if="review" class="content-container">
       <!-- 评审基本信息 -->
       <el-card class="info-card">
@@ -181,7 +189,23 @@
                   {{ getCommentTypeText(comment.comment_type) }}
                 </el-tag>
               </div>
-              <div class="comment-time">{{ formatDate(comment.created_at) }}</div>
+              <div class="comment-actions">
+                <el-tag size="small" :type="comment.is_resolved ? 'success' : 'info'">
+                  {{ comment.is_resolved ? $t('reviewDetail.commentResolved') : $t('reviewDetail.commentUnresolved') }}
+                </el-tag>
+                <span class="comment-time">{{ formatDate(comment.created_at) }}</span>
+                <el-button
+                  v-if="canComment"
+                  link
+                  size="small"
+                  :type="comment.is_resolved ? 'warning' : 'success'"
+                  :loading="resolvingCommentId === comment.id"
+                  :disabled="resolvingCommentId !== null && resolvingCommentId !== comment.id"
+                  @click="toggleCommentResolution(comment)"
+                >
+                  {{ comment.is_resolved ? $t('reviewDetail.reopenComment') : $t('reviewDetail.resolveComment') }}
+                </el-button>
+              </div>
             </div>
             <div class="comment-content">{{ comment.content }}</div>
             <div v-if="comment.testcase" class="comment-testcase">
@@ -305,6 +329,7 @@ const { t } = useI18n()
 const review = ref(null)
 const reviewDialogVisible = ref(false)
 const commentDialogVisible = ref(false)
+const resolvingCommentId = ref(null)
 let disposed = false
 let reviewSequence = 0
 let loadedScope = null
@@ -380,6 +405,7 @@ const resetReview = () => {
   review.value = null
   reviewDialogVisible.value = false
   commentDialogVisible.value = false
+  resolvingCommentId.value = null
   Object.assign(reviewForm, { status: 'approved', comment: '', checklist_results: {} })
   Object.assign(commentForm, { comment_type: 'general', testcase: '', content: '' })
 }
@@ -501,6 +527,28 @@ const addCommentSubmit = async () => {
     if (!isCurrent()) return
     console.error('Add comment failed:', error)
     ElMessage.error(t('reviewDetail.addCommentFailed'))
+  }
+}
+
+const toggleCommentResolution = async (comment) => {
+  const currentComment = review.value?.comments?.find(item => String(item.id) === String(comment?.id))
+  const isCurrent = loadedScope
+  if (!currentComment || !isCurrent?.() || !canComment.value || resolvingCommentId.value !== null) return false
+
+  resolvingCommentId.value = currentComment.id
+  try {
+    await api.patch(`/reviews/review-comments/${currentComment.id}/`, {
+      is_resolved: !currentComment.is_resolved,
+    })
+    if (!isCurrent()) return false
+    ElMessage.success(t('reviewDetail.resolveCommentSuccess'))
+    await fetchReview()
+    return true
+  } catch (error) {
+    if (isCurrent()) ElMessage.error(t('reviewDetail.resolveCommentFailed'))
+    return false
+  } finally {
+    if (isCurrent()) resolvingCommentId.value = null
   }
 }
 
@@ -699,6 +747,12 @@ onBeforeUnmount(() => {
       .comment-time {
         color: #909399;
         font-size: 12px;
+      }
+
+      .comment-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
       }
     }
 

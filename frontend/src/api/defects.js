@@ -10,6 +10,14 @@ export function getDefects(params) {
   })
 }
 
+export function getDefectAssignees(params = {}) {
+  return request({
+    url: `${baseUrl}assignees/`,
+    method: 'get',
+    params
+  })
+}
+
 export function getDefect(id) {
   return request({
     url: `${baseUrl}${id}/`,

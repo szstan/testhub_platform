@@ -64,7 +64,9 @@ export default {
 
     // Empty state
     noData: '暂无数据',
-    noDeadline: '无截止时间'
+    noDeadline: '无截止时间',
+    "readOnlyNoWritableProjects": "当前没有可写项目。你仍可查看有权限访问的评审。",
+    "readOnly": "只读"
   },
 
   // Review Detail Page
@@ -178,7 +180,14 @@ export default {
     addCommentSuccess: '意见添加成功',
     addCommentFailed: '意见添加失败',
     commentRequired: '请输入意见内容',
-    testcaseRequired: '用例意见必须选择相关测试用例'
+    testcaseRequired: '用例意见必须选择相关测试用例',
+    "readOnly": "当前评审关联项目为只读状态；你可以查看内容，但无法提交评审或修改意见。",
+    "commentResolved": "已解决",
+    "commentUnresolved": "未解决",
+    "resolveComment": "标记为已解决",
+    "reopenComment": "重新打开",
+    "resolveCommentSuccess": "评审意见状态已更新",
+    "resolveCommentFailed": "无法更新评审意见状态"
   },
 
   // Review Form Page
@@ -248,7 +257,8 @@ export default {
     fetchUsersFailed: '获取项目中可评审成员失败',
     fetchTestcasesFailed: '获取用例列表失败',
     fetchTemplatesFailed: '获取模板列表失败',
-    fetchReviewFailed: '获取评审数据失败'
+    fetchReviewFailed: '获取评审数据失败',
+    "readOnly": "此评审关联只读项目，无法编辑或保存。"
   },
   reviewTemplate: {
     title: '评审模板',
@@ -306,6 +316,8 @@ export default {
     updateFailed: '模板更新失败',
     fetchListFailed: '获取模板列表失败',
     fetchProjectsFailed: '获取项目列表失败',
-    fetchUsersFailed: '获取项目中可评审成员失败'
+    fetchUsersFailed: '获取项目中可评审成员失败',
+    "readOnlyNoWritableProjects": "当前没有可写项目。你仍可查看有权限访问的评审模板。",
+    "readOnly": "只读"
   }
 }

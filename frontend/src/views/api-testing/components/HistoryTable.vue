@@ -49,8 +49,8 @@
           <el-button link type="primary" @click="$emit('view-detail', scope.row)" size="small">
             {{ $t('apiTesting.component.historyTable.viewDetail') }}
           </el-button>
-          <el-button link type="primary" @click="$emit('retry-request', scope.row)" size="small">
-            {{ $t('apiTesting.component.historyTable.retryRequest') }}
+          <el-button link type="primary" @click="$emit('retry-request', scope.row)" size="small" :disabled="retrying || scope.row.request?.request_type !== 'HTTP'">
+            {{ $t('apiTesting.component.historyTable.rerunCurrentDefinition') }}
           </el-button>
           <el-button link type="danger" @click="$emit('delete-item', scope.row)" size="small">
             {{ $t('apiTesting.component.historyTable.delete') }}
@@ -70,6 +70,10 @@ defineProps({
     default: () => []
   },
   loading: {
+    type: Boolean,
+    default: false
+  },
+  retrying: {
     type: Boolean,
     default: false
   }

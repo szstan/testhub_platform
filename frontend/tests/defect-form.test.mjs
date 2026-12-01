@@ -32,6 +32,10 @@ async function setup({ edit = true, getDefect = async () => ({ data: fixture }) 
     '@/utils/api': { default: { get: async () => ({ data: [] }) } },
     '@/api/defects': {
       getDefect,
+      getDefectAssignees: async params => ({ data: {
+        count: 0, next: null, results: [],
+        selected: params.selected_id ? { id: Number(params.selected_id), username: 'scoped-assignee' } : null
+      } }),
       async updateDefect(id, data) { updates.push([id, plain(data)]) },
       async createDefect(data) {
         creates.push(plain(data))

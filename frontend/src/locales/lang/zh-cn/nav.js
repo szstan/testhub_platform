@@ -124,6 +124,9 @@ export default {
     // MCP
     mcpConsole: 'MCP 控制台',
     // 文档中心
-    docsCenter: '文档中心'
+    docsCenter: '文档中心',
+    "configurationOverview": "配置概览",
+    "notificationConfig": "通知配置",
+    "appEnvConfig": "APP环境配置"
   }
 }

@@ -11,8 +11,16 @@
       <div class="history-list">
         <div class="history-label">{{ $t('assistant.historyChat') }}</div>
         <div class="session-scroll-area">
-          <div 
-            v-for="session in historySessionsDescending" 
+          <div v-if="historyLoading && !historySessions.length" class="history-state" role="status">
+            {{ $t('assistant.historyLoading') }}
+          </div>
+          <div v-else-if="historyError && !historySessions.length" class="history-state history-error" role="alert">
+            <p>{{ historyError }}</p>
+            <el-button link type="primary" @click="retryHistoryLoad">{{ $t('assistant.messages.retry') }}</el-button>
+          </div>
+          <div v-else-if="historyEmpty" class="history-state" role="status">{{ $t('assistant.historyEmpty') }}</div>
+          <div
+            v-for="session in historySessionsDescending"
             :key="session.id"
             :class="['session-item', { active: currentSession?.id === session.id }]"
             @click="switchToSession(session)"
@@ -29,6 +37,18 @@
               </el-popconfirm>
             </div>
           </div>
+          <div v-if="historyError && historySessions.length" class="history-state history-error" role="alert">
+            <span>{{ historyError }}</span>
+            <el-button link type="primary" @click="retryHistoryLoad">{{ $t('assistant.messages.retry') }}</el-button>
+          </div>
+          <el-button
+            v-if="historyHasMore"
+            class="load-more-history"
+            :loading="historyLoading"
+            :disabled="historyLoading"
+            @click="loadMoreHistory">
+            {{ $t(historyLoading ? 'assistant.loadingMoreHistory' : 'assistant.loadMoreHistory') }}
+          </el-button>
         </div>
       </div>
       
@@ -100,6 +120,16 @@
         </div>
         
         <div class="messages-container" ref="messagesContainer">
+          <div v-if="messagesLoading" class="message-history-state" role="status">
+            {{ $t('assistant.messages.loadingHistory') }}
+          </div>
+          <div v-else-if="messagesError" class="message-history-state history-error" role="alert">
+            <span>{{ messagesError }}</span>
+            <el-button link type="primary" @click="retrySessionMessages">{{ $t('assistant.messages.retry') }}</el-button>
+          </div>
+          <div v-else-if="messagesEmpty" class="message-history-state" role="status">
+            {{ $t('assistant.messages.historyEmpty') }}
+          </div>
           <div 
             v-for="(message, index) in messages" 
             :key="message.id || index"
@@ -155,7 +185,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '@/stores/user'
@@ -170,12 +200,26 @@ const { t, locale } = useI18n()
 
 // 状态
 const historySessions = ref([])
+const historyLoading = ref(true)
+const historyError = ref('')
+const historyPage = ref(0)
+const historyHasMore = ref(false)
 const currentSession = ref(null)
 const messages = ref([])
+const messagesLoading = ref(false)
+const messagesError = ref('')
 const inputMessage = ref('')
 const sending = ref(false)
 const messagesContainer = ref(null)
 let sessionSelectionGeneration = 0
+let historyRequestGeneration = 0
+let disposed = false
+
+onBeforeUnmount(() => {
+  disposed = true
+  historyRequestGeneration += 1
+  sessionSelectionGeneration += 1
+})
 
 const handleCommand = (command) => {
   if (command === 'logout') {
@@ -203,6 +247,8 @@ const historySessionsDescending = computed(() => {
     new Date(b.updated_at) - new Date(a.updated_at)
   )
 })
+const historyEmpty = computed(() => !historyLoading.value && !historyError.value && historySessions.value.length === 0)
+const messagesEmpty = computed(() => !messagesLoading.value && !messagesError.value && messages.value.length === 0)
 
 const isNewChatMode = computed(() => {
   // 如果没有当前会话，或者当前会话没有消息且没有ID（临时会话），则显示新会话模式
@@ -237,42 +283,55 @@ const startNewChat = () => {
   sessionSelectionGeneration += 1
   currentSession.value = { title: t('assistant.newChat') } // 临时会话对象
   messages.value = []
+  messagesLoading.value = false
+  messagesError.value = ''
   inputMessage.value = ''
 }
 
 // 切换会话
-const switchToSession = async (session) => {
-  if (currentSession.value?.id === session.id) return
+const switchToSession = async (session, force = false) => {
+  if (currentSession.value?.id === session.id && !force) return
 
   const selectionGeneration = ++sessionSelectionGeneration
   currentSession.value = { ...session }
   messages.value = []
+  messagesLoading.value = true
+  messagesError.value = ''
   try {
     const response = await api.get(`/assistant/sessions/${session.id}/messages/`)
-    if (selectionGeneration !== sessionSelectionGeneration || currentSession.value?.id !== session.id) return
-    messages.value = response.data
+    if (disposed || selectionGeneration !== sessionSelectionGeneration || currentSession.value?.id !== session.id) return
+    const data = response.data
+    const rows = Array.isArray(data) ? data : data?.results
+    if (!Array.isArray(rows)) throw new Error('Invalid assistant history response')
+    messages.value = rows
     scrollToBottom()
   } catch (error) {
     console.error('Load messages failed:', error)
-    if (selectionGeneration === sessionSelectionGeneration && currentSession.value?.id === session.id) {
-      ElMessage.error(t('assistant.messages.loadMessageFailed'))
+    if (!disposed && selectionGeneration === sessionSelectionGeneration && currentSession.value?.id === session.id) {
+      messagesError.value = t('assistant.messages.loadMessageFailed')
+    }
+  } finally {
+    if (!disposed && selectionGeneration === sessionSelectionGeneration && currentSession.value?.id === session.id) {
+      messagesLoading.value = false
     }
   }
+}
+
+const retrySessionMessages = () => {
+  if (currentSession.value?.id) return switchToSession(currentSession.value, true)
 }
 
 // 删除会话
 const deleteSession = async (sessionId) => {
   try {
     await api.delete(`/assistant/sessions/${sessionId}/`)
-    historySessions.value = historySessions.value.filter(s => s.id !== sessionId)
-    
-    if (currentSession.value?.id === sessionId) {
-      startNewChat()
-    }
-    ElMessage.success(t('assistant.messages.sessionDeleted'))
+    if (disposed) return
+    if (currentSession.value?.id === sessionId) startNewChat()
+    await loadHistory()
+    if (!disposed) ElMessage.success(t('assistant.messages.sessionDeleted'))
   } catch (error) {
     console.error('Delete session failed:', error)
-    ElMessage.error(t('assistant.messages.deleteSessionFailed'))
+    if (!disposed) ElMessage.error(t('assistant.messages.deleteSessionFailed'))
   }
 }
 
@@ -293,7 +352,7 @@ const handleEnter = (e) => {
 const sendMessage = async (messageText) => {
   const explicitText = typeof messageText === 'string'
   const text = (explicitText ? messageText : inputMessage.value).trim()
-  if (!text || sending.value) return
+  if (!text || sending.value || disposed) return
 
   const selectionGeneration = sessionSelectionGeneration
   const initiatingSession = currentSession.value
@@ -327,6 +386,7 @@ const sendMessage = async (messageText) => {
         session_id: newSessionId,
         title
       })
+      if (disposed) return
       sessionRecord = sessionRes.data
       if (selectionGeneration === sessionSelectionGeneration) currentSession.value = sessionRecord
       const historyIndex = historySessions.value.findIndex(s => s.id === sessionRecord.id)
@@ -340,6 +400,7 @@ const sendMessage = async (messageText) => {
     }, {
       timeout: 60000
     })
+    if (disposed) return
 
     if (response.data.conversation_id) {
       sessionRecord.conversation_id = response.data.conversation_id
@@ -361,6 +422,7 @@ const sendMessage = async (messageText) => {
     }
   } catch (error) {
     console.error('Send failed:', error)
+    if (disposed) return
     if (selectionGeneration === sessionSelectionGeneration) {
       const pendingIndex = messages.value.findIndex(message => message.id === pendingId)
       if (pendingIndex !== -1) messages.value.splice(pendingIndex, 1)
@@ -375,8 +437,10 @@ const sendMessage = async (messageText) => {
     }
     ElMessage.error(error.response?.data?.error || t('assistant.messages.sendFailed'))
   } finally {
-    sending.value = false
-    if (selectionGeneration === sessionSelectionGeneration) scrollToBottom()
+    if (!disposed) {
+      sending.value = false
+      if (selectionGeneration === sessionSelectionGeneration) scrollToBottom()
+    }
   }
 }
 
@@ -384,13 +448,59 @@ const retryMessage = (message) => sendMessage(message.content)
 
 // 加载历史
 const loadHistory = async () => {
+  const requestGeneration = ++historyRequestGeneration
+  historyLoading.value = true
+  historyError.value = ''
+  historyPage.value = 0
+  historyHasMore.value = false
+  historySessions.value = []
   try {
-    const response = await api.get('/assistant/sessions/')
-    historySessions.value = response.data.results || response.data || []
+    const response = await api.get('/assistant/sessions/', { params: { page: 1, page_size: 20 } })
+    if (disposed || requestGeneration !== historyRequestGeneration) return
+    const payload = response.data
+    const rows = Array.isArray(payload) ? payload : payload?.results
+    if (!Array.isArray(rows)) throw new Error('Invalid assistant session history response')
+    historySessions.value = rows
+    historyPage.value = 1
+    historyHasMore.value = Boolean(payload?.next)
   } catch (error) {
     console.error('Load history failed:', error)
+    if (!disposed && requestGeneration === historyRequestGeneration) {
+      historySessions.value = []
+      historyError.value = t('assistant.historyLoadFailed')
+    }
+  } finally {
+    if (!disposed && requestGeneration === historyRequestGeneration) historyLoading.value = false
   }
 }
+
+const loadMoreHistory = async () => {
+  if (disposed || historyLoading.value || !historyHasMore.value) return
+  const requestGeneration = historyRequestGeneration
+  const page = historyPage.value + 1
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const response = await api.get('/assistant/sessions/', { params: { page, page_size: 20 } })
+    if (disposed || requestGeneration !== historyRequestGeneration) return
+    const payload = response.data
+    const rows = Array.isArray(payload) ? payload : payload?.results
+    if (!Array.isArray(rows)) throw new Error('Invalid assistant session history response')
+    const existingIds = new Set(historySessions.value.map(session => String(session.id)))
+    historySessions.value.push(...rows.filter(session => !existingIds.has(String(session.id))))
+    historyPage.value = page
+    historyHasMore.value = Boolean(payload?.next)
+  } catch (error) {
+    console.error('Load more history failed:', error)
+    if (!disposed && requestGeneration === historyRequestGeneration) {
+      historyError.value = t('assistant.historyLoadFailed')
+    }
+  } finally {
+    if (!disposed && requestGeneration === historyRequestGeneration) historyLoading.value = false
+  }
+}
+
+const retryHistoryLoad = () => historyPage.value > 0 ? loadMoreHistory() : loadHistory()
 
 onMounted(() => {
   loadHistory()
@@ -459,6 +569,22 @@ onMounted(() => {
         background: rgba(255, 255, 255, 0.2);
         border-radius: 2px;
       }
+    }
+
+    .history-state {
+      padding: 14px 12px;
+      color: rgba(255, 255, 255, 0.55);
+      font-size: 13px;
+      line-height: 1.5;
+
+      p { margin: 0 0 4px; }
+    }
+
+    .history-error { color: #ffb3b3; }
+
+    .load-more-history {
+      width: 100%;
+      margin: 8px 0 12px;
     }
     
     .session-item {
@@ -698,6 +824,18 @@ onMounted(() => {
     overflow-y: auto;
     padding: 24px;
     background: #fff;
+
+    .message-history-state {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      min-height: 72px;
+      color: #909399;
+      text-align: center;
+    }
+
+    .message-history-state.history-error { color: #a8071a; }
     
     .message-row {
       display: flex;

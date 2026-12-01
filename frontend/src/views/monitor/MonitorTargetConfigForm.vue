@@ -168,11 +168,13 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Plus, Remove, Refresh, Monitor, Close } from '@element-plus/icons-vue'
 import { debugTest } from '@/api/monitor'
 import { useUserStore } from '@/stores/user'
 
+const { t } = useI18n()
 const userStore = useUserStore()
 const canDebugUnsaved = computed(() => Boolean(userStore.user?.is_staff || userStore.user?.is_superuser))
 
@@ -373,31 +375,52 @@ function removeTag(key, idx) {
 }
 
 // ========== 模式切换 ==========
+// v-model updates mode before @change, so track the last committed mode separately.
+let activeMode = mode.value
+
+function applyModeTransition(nextMode) {
+  if (nextMode === activeMode) return
+
+  if (activeMode === 'json') {
+    const parsed = parseJsonDraft()
+    if (parsed.error) {
+      jsonError.value = parsed.error
+      mode.value = 'json'
+      activeMode = 'json'
+      return
+    }
+    localData.value = { ...parsed.data }
+    emitData()
+    jsonError.value = ''
+  }
+
+  if (nextMode === 'json') {
+    jsonText.value = JSON.stringify(localData.value, null, 2)
+    jsonError.value = ''
+  }
+
+  activeMode = nextMode
+}
+
 function onModeChange(val) {
-  if (val === 'json') { jsonText.value = JSON.stringify(localData.value, null, 2); jsonError.value = '' }
+  applyModeTransition(val)
 }
 async function runDebugTest() {
   if (!canDebugUnsaved.value) {
     ElMessage.warning('请保存目标后使用“立即检测”，未保存配置的调试仅管理员可用')
     return
   }
-  // 如果在 JSON 模式，先解析
-  if (mode.value === 'json' && jsonText.value) {
-    try {
-      localData.value = { ...JSON.parse(jsonText.value) }
-      emitData()
-      jsonError.value = ''
-    } catch (e) {
-      ElMessage.warning('JSON 有误，请修正后再测试')
-      return
-    }
+  const config = getConfig()
+  if (config === null) {
+    ElMessage.warning('JSON 有误，请修正后再测试')
+    return
   }
   testing.value = true
   testResult.value = null
   try {
     const res = await debugTest({
       type: props.type,
-      check_config: localData.value,
+      check_config: config,
       url: props.url,
       method: props.method,
       host: props.host,
@@ -410,9 +433,34 @@ async function runDebugTest() {
     testing.value = false
   }
 }
+function parseJsonDraft() {
+  try {
+    const data = JSON.parse(jsonText.value)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error(t('monitor.targetConfig.jsonObjectRequired'))
+    }
+    return { data, error: '' }
+  } catch (e) {
+    return { data: null, error: e.message }
+  }
+}
+
 function onJsonInput() {
-  try { JSON.parse(jsonText.value); jsonError.value = '' }
-  catch (e) { jsonError.value = e.message }
+  jsonError.value = parseJsonDraft().error
+}
+
+function getConfig() {
+  if (mode.value === 'json') {
+    const parsed = parseJsonDraft()
+    if (parsed.error) {
+      jsonError.value = parsed.error
+      return null
+    }
+    localData.value = { ...parsed.data }
+    jsonError.value = ''
+    emitData()
+  }
+  return { ...localData.value }
 }
 
 function getTemplate(type) {
@@ -580,14 +628,11 @@ const debugJson = computed(() => {
 })
 
 watch(mode, (val) => {
-  if (val === 'form' && jsonText.value) {
-    try { localData.value = { ...JSON.parse(jsonText.value) }; emitData(); jsonError.value = '' }
-    catch (e) { /* JSON 解析失败，保留表单状态 */ }
-  }
+  if (val !== activeMode) applyModeTransition(val)
 })
 
 defineExpose({
-  getConfig: () => ({ ...localData.value }),
+  getConfig,
   switchToForm: () => { mode.value = 'form' },
 })
 </script>

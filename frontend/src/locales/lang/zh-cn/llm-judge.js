@@ -117,7 +117,8 @@ export default {
     dimensionScores: '维度得分',
     submitAnother: '继续评分',
     exampleFill: '填入示例',
-    cacheHitTip: '本次命中缓存，秒级返回'
+    cacheHitTip: '本次命中缓存，秒级返回',
+    "partialVerdict": "部分裁判结果（有效票 {valid}，失败票 {failed}）"
   },
   // 批量评分
   batch: {

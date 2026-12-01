@@ -256,5 +256,8 @@ export default {
       offline: '离线',
       unknown: '状态未知'
     }
+  },
+  "targetConfig": {
+    "jsonObjectRequired": "配置必须是 JSON 对象。"
   }
 }

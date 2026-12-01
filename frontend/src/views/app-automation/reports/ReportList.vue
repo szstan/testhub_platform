@@ -28,16 +28,18 @@
               </el-input>
             </el-col>
             <el-col :span="5">
-              <el-select v-model="suiteStatusFilter" :placeholder="$t('appAutomation.report.executionStatus')" clearable @change="loadSuiteReports">
-                <el-option :label="$t('appAutomation.common.all')" value="" />
+              <el-select v-model="suiteStatusFilter" :placeholder="$t('appAutomation.report.executionStatus')" @change="loadSuiteReports">
+                <el-option :label="$t('appAutomation.report.terminalOnly')" value="terminal" />
+                <el-option :label="$t('appAutomation.common.all')" value="all" />
                 <el-option :label="$t('appAutomation.status.completed')" value="completed" />
                 <el-option :label="$t('appAutomation.report.executionError')" value="error" />
-                <el-option :label="$t('appAutomation.status.running')" value="running" />
+                <el-option :label="$t('appAutomation.status.passed')" value="outcome:passed" />
+                <el-option :label="$t('appAutomation.status.failed')" value="outcome:failed" />
               </el-select>
             </el-col>
             <el-col :span="6">
               <el-button type="primary" @click="loadSuiteReports"><el-icon><Search /></el-icon>{{ $t('appAutomation.common.query') }}</el-button>
-              <el-button @click="suiteSearch = ''; suiteStatusFilter = ''; suiteProjectFilter = null; loadSuiteReports()">{{ $t('appAutomation.common.reset') }}</el-button>
+              <el-button @click="suiteSearch = ''; suiteStatusFilter = 'terminal'; suiteProjectFilter = null; loadSuiteReports()">{{ $t('appAutomation.common.reset') }}</el-button>
             </el-col>
           </el-row>
         </div>
@@ -133,16 +135,19 @@
               </el-input>
             </el-col>
             <el-col :span="4">
-              <el-select v-model="caseStatusFilter" :placeholder="$t('appAutomation.report.executionStatus')" clearable @change="loadCaseReports">
-                <el-option :label="$t('appAutomation.common.all')" value="" />
+              <el-select v-model="caseStatusFilter" :placeholder="$t('appAutomation.report.executionStatus')" @change="loadCaseReports">
+                <el-option :label="$t('appAutomation.report.terminalOnly')" value="terminal" />
+                <el-option :label="$t('appAutomation.common.all')" value="all" />
                 <el-option :label="$t('appAutomation.status.completed')" value="completed" />
                 <el-option :label="$t('appAutomation.report.executionError')" value="error" />
                 <el-option :label="$t('appAutomation.status.stopped')" value="stopped" />
+                <el-option :label="$t('appAutomation.status.passed')" value="outcome:passed" />
+                <el-option :label="$t('appAutomation.status.failed')" value="outcome:failed" />
               </el-select>
             </el-col>
             <el-col :span="6">
               <el-button type="primary" @click="loadCaseReports"><el-icon><Search /></el-icon>{{ $t('appAutomation.common.query') }}</el-button>
-              <el-button @click="caseSearch = ''; caseStatusFilter = ''; caseProjectFilter = null; loadCaseReports()">{{ $t('appAutomation.common.reset') }}</el-button>
+              <el-button @click="caseSearch = ''; caseStatusFilter = 'terminal'; caseProjectFilter = null; loadCaseReports()">{{ $t('appAutomation.common.reset') }}</el-button>
             </el-col>
           </el-row>
         </div>
@@ -413,7 +418,7 @@ onMounted(() => {
 const suiteLoading = ref(false)
 const suiteReports = ref([])
 const suiteSearch = ref('')
-const suiteStatusFilter = ref('')
+const suiteStatusFilter = ref('terminal')
 const suiteProjectFilter = ref(null)
 const suitePagination = reactive({ current: 1, size: 20, total: 0 })
 const suiteDetailVisible = ref(false)
@@ -445,12 +450,18 @@ async function loadSuiteReports() {
     const params = { page: suitePagination.current, page_size: suitePagination.size }
     if (suiteProjectFilter.value) params.project = suiteProjectFilter.value
     if (suiteSearch.value) params.search = suiteSearch.value
-    const res = await getTestSuiteList(params)
-    let list = res.data.results || res.data || []
-    // 状态筛选
-    if (suiteStatusFilter.value) {
-      list = list.filter(s => s.execution_status === suiteStatusFilter.value)
+    const outcome = suiteStatusFilter.value.startsWith('outcome:')
+      ? suiteStatusFilter.value.slice('outcome:'.length)
+      : ''
+    if (outcome) {
+      params.execution_result = outcome
+    } else if (suiteStatusFilter.value === 'terminal' || !suiteStatusFilter.value) {
+      params.execution_status__in = 'completed,error,success,failed'
+    } else if (suiteStatusFilter.value !== 'all') {
+      params.execution_status = suiteStatusFilter.value
     }
+    const res = await getTestSuiteList(params)
+    const list = res.data.results || res.data || []
     suiteReports.value = list
     suitePagination.total = res.data.count || list.length
   } catch { ElMessage.error(t('appAutomation.report.messages.loadSuiteFailed')) }
@@ -525,7 +536,7 @@ function getSuiteDisplayStatus(row) {
 const caseLoading = ref(false)
 const caseReports = ref([])
 const caseSearch = ref('')
-const caseStatusFilter = ref('')
+const caseStatusFilter = ref('terminal')
 const caseProjectFilter = ref(null)
 const casePagination = reactive({ current: 1, size: 20, total: 0 })
 const caseDetailVisible = ref(false)
@@ -557,10 +568,15 @@ async function loadCaseReports() {
       'test_suite__isnull': true,  // 只查询单独执行的用例，排除套件执行记录
     }
     if (caseProjectFilter.value) params.project = caseProjectFilter.value
-    if (caseStatusFilter.value) {
+    const outcome = caseStatusFilter.value.startsWith('outcome:')
+      ? caseStatusFilter.value.slice('outcome:'.length)
+      : ''
+    if (outcome) {
+      params.result = outcome
+    } else if (caseStatusFilter.value === 'terminal' || !caseStatusFilter.value) {
+      params.status__in = 'completed,error,stopped,success,failed'
+    } else if (caseStatusFilter.value !== 'all') {
       params.status = caseStatusFilter.value
-    } else {
-      params.status__in = 'success,failed,stopped'
     }
     if (caseSearch.value) params.search = caseSearch.value
 

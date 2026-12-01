@@ -124,6 +124,9 @@ export default {
     // MCP
     mcpConsole: 'MCP Console',
     // Docs Center
-    docsCenter: 'Docs Center'
+    docsCenter: 'Docs Center',
+    "configurationOverview": "Configuration Overview",
+    "notificationConfig": "Notification Configuration",
+    "appEnvConfig": "APP Environment Configuration"
   }
 }

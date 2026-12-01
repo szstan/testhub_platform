@@ -342,6 +342,9 @@ async function toggleEnabled(row, val) {
 
 async function save() {
   if (!form.name.trim()) { ElMessage.warning(t('monitor.targets.nameLabel')); return }
+  const currentConfig = configFormRef.value?.getConfig?.()
+  if (currentConfig === null) return
+  const checkConfig = currentConfig ?? configData.value
   const payload = {
     name: form.name, type: form.type, url: form.url, method: form.method,
     host: form.host, port: form.port, interval_seconds: form.interval_seconds,
@@ -351,7 +354,7 @@ async function save() {
     enabled: form.enabled,
     primary_channels: form.primary_channels,
     secondary_channels: form.secondary_channels,
-    check_config: { ...configData.value },
+    check_config: { ...checkConfig },
   }
   saving.value = true
   try {

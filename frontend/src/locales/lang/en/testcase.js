@@ -262,6 +262,7 @@ export default {
     saveCasesFailed: 'Failed to update suite cases',
     deleteConfirm: 'Delete this test suite?',
     deleteSuccess: 'Test suite deleted',
-    deleteFailed: 'Failed to delete test suite'
+    deleteFailed: 'Failed to delete test suite',
+    "createPlan": "Create plan from suite"
   }
 }

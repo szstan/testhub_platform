@@ -31,6 +31,10 @@
               <el-icon><Document /></el-icon>
               <span>{{ $t('menu.testCases') }}</span>
             </el-menu-item>
+            <el-menu-item index="/ai-generation/testsuites">
+              <el-icon><Collection /></el-icon>
+              <span>{{ $t('menu.suiteManagement') }}</span>
+            </el-menu-item>
             <el-menu-item index="/ai-generation/versions">
               <el-icon><Flag /></el-icon>
               <span>{{ $t('menu.versionManagement') }}</span>
@@ -277,7 +281,11 @@
 
           <!-- 配置中心模块菜单 -->
           <template v-else-if="currentModule === 'configuration'">
-            <el-sub-menu index="ai-case-generation">
+            <el-menu-item index="/configuration/overview">
+              <el-icon><Setting /></el-icon>
+              <span>{{ $t('menu.configurationOverview') }}</span>
+            </el-menu-item>
+            <el-sub-menu v-if="userStore.isAdmin" index="ai-case-generation">
               <template #title>
                 <el-icon><MagicStick /></el-icon>
                 <span>{{ $t('menu.aiCaseGenerationConfig') }}</span>
@@ -301,17 +309,17 @@
             </el-menu-item>
             <el-menu-item index="/configuration/app-env">
               <el-icon><Cellphone /></el-icon>
-              <span>APP环境配置</span>
+              <span>{{ $t('menu.appEnvConfig') }}</span>
             </el-menu-item>
-            <el-menu-item index="/configuration/ai-mode">
+            <el-menu-item v-if="userStore.isAdmin" index="/configuration/ai-mode">
               <el-icon><MagicStick /></el-icon>
               <span>{{ $t('menu.aiModeConfig') }}</span>
             </el-menu-item>
-            <el-menu-item index="/configuration/scheduled-task">
+            <el-menu-item v-if="userStore.isAdmin" index="/configuration/scheduled-task">
               <el-icon><Timer /></el-icon>
-              <span>{{ $t('menu.scheduledTaskConfig') }}</span>
+              <span>{{ $t('menu.notificationConfig') }}</span>
             </el-menu-item>
-            <el-menu-item index="/configuration/dify">
+            <el-menu-item v-if="userStore.isAdmin" index="/configuration/dify">
               <el-icon><ChatDotRound /></el-icon>
               <span>{{ $t('menu.difyConfig') }}</span>
             </el-menu-item>
@@ -659,12 +667,14 @@ const breadcrumbTitle = computed(() => {
 
 
     // 配置中心
+    '/configuration/overview': t('menu.configurationOverview'),
     '/configuration/ai-model': t('menu.aiModelConfig'),
     '/configuration/prompt-config': t('menu.promptConfig'),
     '/configuration/generation-config': t('menu.generationConfig'),
     '/configuration/ui-env': t('menu.uiEnvConfig'),
+    '/configuration/app-env': t('menu.appEnvConfig'),
     '/configuration/ai-mode': t('menu.aiModeConfig'),
-    '/configuration/scheduled-task': t('menu.scheduledTaskConfig'),
+    '/configuration/scheduled-task': t('menu.notificationConfig'),
     '/configuration/dify': t('menu.difyConfig'),
     
     // 智能评分器

@@ -173,6 +173,7 @@ const router = useRouter()
 const { t } = useI18n()
 
 const ACTIVE_STATUSES = ['PENDING', 'PREPARING', 'RUNNING', 'STOPPING']
+const FINAL_STATUSES = ['COMPLETED', 'FAILED', 'STOPPED', 'TIMEOUT']
 const executionId = Number(route.params.id)
 
 const loading = ref(false)
@@ -290,6 +291,7 @@ const slaRows = computed(() => {
 // 数据加载
 // ------------------------------------------------------------------ //
 function applyExecution(data) {
+  if (unmounted || (FINAL_STATUSES.includes(execution.status) && !FINAL_STATUSES.includes(data.status))) return
   Object.assign(execution, data)
   progress.value = data.progress || 0
   if (data.summary && Object.keys(data.summary).length) {
@@ -413,6 +415,7 @@ async function connectWs() {
   }
 
   socket.onmessage = (event) => {
+    if (finished || unmounted) return
     wsGotMessage = true
     startWsWatchdog()
     let data
@@ -424,13 +427,14 @@ async function connectWs() {
     if (data.status) execution.status = data.status
     if (data.progress != null) progress.value = data.progress
     if (data.sla_result) execution.sla_result = data.sla_result
+    if (data.error_message != null) execution.error_message = data.error_message
     if (data.summary && Object.keys(data.summary).length) {
       execution.summary = data.summary
       latest.value = { ...latest.value, ...data.summary }
     }
     if (data.sample) pushSample(data.sample)
     if (data.message && data.status === 'STOPPING') abortNotice.value = data.message
-    if (!ACTIVE_STATUSES.includes(data.status || execution.status)) onFinished()
+    if (FINAL_STATUSES.includes(data.status)) void onFinished(data.status)
   }
 
   socket.onerror = () => {
@@ -476,6 +480,7 @@ function stopPolling() {
 async function pollOnce() {
   try {
     const { data } = await getPerfRealtime(executionId, lastTs)
+    if (finished || unmounted) return
     execution.status = data.status
     progress.value = data.progress || progress.value
     execution.sla_result = data.sla_result
@@ -485,7 +490,7 @@ async function pollOnce() {
       latest.value = { ...latest.value, ...data.summary }
     }
     ;(data.samples || []).forEach(pushSample)
-    if (!ACTIVE_STATUSES.includes(data.status)) onFinished()
+    if (FINAL_STATUSES.includes(data.status)) void onFinished(data.status)
   } catch (e) {
     /* 网络抖动不打断轮询 */
   }
@@ -494,8 +499,8 @@ async function pollOnce() {
 // ------------------------------------------------------------------ //
 // 收尾
 // ------------------------------------------------------------------ //
-async function onFinished() {
-  if (finished) return
+async function onFinished(observedStatus = execution.status) {
+  if (finished || !FINAL_STATUSES.includes(observedStatus)) return
   finished = true
   wsTicketPending = false
   stopPolling()
@@ -505,12 +510,41 @@ async function onFinished() {
     socket = null
   }
   channel.value = 'closed'
-  await fetchExecution()
+  // The terminal event remains useful when its follow-up REST read fails.
+  // Never reject the WebSocket callback or infer a successful SLA from stale data.
+  execution.status = observedStatus
+  let refreshed = {}
+  let refreshFailed = false
+  let refreshError = ''
+  try {
+    refreshed = await fetchExecution() || {}
+  } catch (error) {
+    refreshFailed = true
+    refreshError = apiError(error, t('performanceTesting.common.refresh'))
+  }
+  if (unmounted) return
+  const terminalStatus = FINAL_STATUSES.includes(refreshed.status) ? refreshed.status : observedStatus
+  if (!FINAL_STATUSES.includes(refreshed.status)) execution.status = observedStatus
   await Promise.all([fetchLog(), fetchRequestStats()])
-  if (execution.sla_result === 'FAILED') {
-    ElMessage.warning(t('performanceTesting.monitor.finished'))
+  if (unmounted) return
+
+  const finishedText = t('performanceTesting.monitor.finished')
+  const statusText = t('performanceTesting.status.' + terminalStatus)
+  if (refreshFailed) {
+    const text = `${finishedText}: ${statusText}; ${refreshError}`
+    if (terminalStatus === 'FAILED' || terminalStatus === 'TIMEOUT') ElMessage.error(text)
+    else ElMessage.warning(text)
+    return
+  }
+  if (terminalStatus === 'FAILED' || terminalStatus === 'TIMEOUT') {
+    const detail = execution.error_message ? `: ${execution.error_message}` : ''
+    ElMessage.error(`${finishedText}: ${statusText}${detail}`)
+  } else if (terminalStatus === 'STOPPED') {
+    ElMessage.warning(`${finishedText}: ${statusText}`)
+  } else if (execution.sla_result === 'FAILED') {
+    ElMessage.warning(`${finishedText}: ${statusText}; ${t('performanceTesting.sla.FAILED')}`)
   } else {
-    ElMessage.success(t('performanceTesting.monitor.finished'))
+    ElMessage.success(`${finishedText}: ${statusText}`)
   }
 }
 
@@ -547,7 +581,7 @@ onMounted(async () => {
   try {
     const data = await fetchExecution()
     if (unmounted) return
-    if (!ACTIVE_STATUSES.includes(data.status)) {
+    if (FINAL_STATUSES.includes(data.status)) {
       // 已结束：日志独立于历史曲线和接口统计加载，不建实时通道。
       finished = true
       channel.value = 'closed'

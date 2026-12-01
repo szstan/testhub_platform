@@ -201,8 +201,20 @@ const showDetail = (row) => {
 }
 
 const ruleFindings = computed(() => detail.value?.rule_findings || [])
-const dimScores = computed(() => detail.value?.llm_verdict?.dimensions || [])
-const llmReasoning = computed(() => detail.value?.llm_verdict?.reasoning || '')
+const dimScores = computed(() => {
+  const dimensions = detail.value?.verdict_dimensions
+  if (Array.isArray(dimensions)) return dimensions
+  const legacyDimensions = detail.value?.llm_verdict?.dimensions
+  return Array.isArray(legacyDimensions) ? legacyDimensions : []
+})
+const llmReasoning = computed(() => {
+  const record = detail.value || {}
+  if (Object.prototype.hasOwnProperty.call(record, 'verdict_reasoning')) {
+    return typeof record.verdict_reasoning === 'string' ? record.verdict_reasoning : ''
+  }
+  const legacyReasoning = record.llm_verdict?.reasoning
+  return typeof legacyReasoning === 'string' ? legacyReasoning : ''
+})
 
 const fmtNum = (v) => (v === null || v === undefined) ? '—' : Number(v).toFixed(1)
 const fmtTime = (v) => v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '—'

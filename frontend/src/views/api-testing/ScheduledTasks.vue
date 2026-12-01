@@ -212,7 +212,7 @@
         <el-form-item v-if="taskForm.task_type === 'API_REQUEST'" :label="$t('apiTesting.scheduledTask.apiRequest')" required>
           <el-select v-model="taskForm.api_request" :placeholder="$t('apiTesting.scheduledTask.selectApiRequest')">
             <el-option
-              v-for="request in apiRequests"
+              v-for="request in httpApiRequests"
               :key="request.id"
               :label="request.name"
               :value="request.id"
@@ -339,6 +339,7 @@ const tasks = ref([])
 const executionLogs = ref([])
 const testSuites = ref([])
 const apiRequests = ref([])
+const httpApiRequests = computed(() => apiRequests.value.filter(request => request.request_type === 'HTTP'))
 const environments = ref([])
 const users = ref([]) // 添加用户列表
 const loading = ref(false)
@@ -414,7 +415,7 @@ const loadResourceOptions = async () => {
   try {
     const [suites, requests, envs, people] = await Promise.all([
       fetchAllApiPages(api.get, '/api-testing/test-suites/', {}),
-      fetchAllApiPages(api.get, '/api-testing/requests/', {}),
+      fetchAllApiPages(api.get, '/api-testing/requests/', { request_type: 'HTTP' }),
       fetchAllApiPages(api.get, '/api-testing/environments/', {}),
       fetchAllApiPages(api.get, '/api-testing/users/', {})
     ])

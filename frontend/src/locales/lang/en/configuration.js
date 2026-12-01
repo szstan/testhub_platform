@@ -226,5 +226,13 @@ export default {
       saveFailedDetail: 'Failed to save: {error}',
       deleteFailedDetail: 'Failed to delete: {error}'
     }
+  },
+  "overview": {
+    "title": "Configuration Overview",
+    "description": "Manage project environments in each testing module. Administrators configure system models, prompts and notifications.",
+    "adminRequired": "This configuration requires an administrator. Contact your administrator or open an accessible project environment below.",
+    "memberGuide": "Contact your administrator for missing models, prompts or notifications. Project roles determine who can edit project environments.",
+    "projectSettings": "Projects and Runtime Environments",
+    "systemSettings": "System Configuration (Administrator)"
   }
 }

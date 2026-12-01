@@ -13,6 +13,9 @@
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
       <!-- 工具目录 -->
       <el-tab-pane :label="$t('mcp.tabTools')" name="tools">
+        <el-alert v-if="toolsError" :title="toolsError" type="error" :closable="false" show-icon style="margin-bottom: 12px">
+          <el-button size="small" :loading="toolsLoading" @click="loadTools">{{ $t('common.retry') }}</el-button>
+        </el-alert>
         <div class="tool-summary">
           <div class="summary-card">
             <div class="summary-num">{{ toolsSummary.total || 0 }}</div>
@@ -40,7 +43,7 @@
           </el-select>
           <el-input v-model="toolFilter.keyword" :placeholder="$t('mcp.searchTool')" clearable style="width: 220px" />
           <el-button :icon="Refresh" @click="loadTools">{{ $t('common.refresh') }}</el-button>
-          <el-button type="primary" :icon="Connection" style="margin-left: auto" @click="openConfig">
+          <el-button type="primary" :icon="Connection" :disabled="toolsLoading || !!toolsError" style="margin-left: auto" @click="openConfig">
             {{ $t('mcp.configBtn') }}
           </el-button>
         </div>
@@ -286,6 +289,9 @@ let tickTimer = null
 
 // 工具目录
 const toolsLoading = ref(false)
+const toolsError = ref('')
+let alive = true
+let toolsRequest = 0
 const toolsSummary = ref({})
 const toolList = ref([])
 const toolFilter = reactive({ category: '', domain: '', keyword: '' })
@@ -318,16 +324,30 @@ const filteredTools = computed(() => {
   })
 })
 
+const serviceMessage = (error, fallback) => {
+  const detail = error?.response?.data?.detail || error?.response?.data?.error
+  return typeof detail === 'string' && detail.trim()
+    ? `${fallback}: ${detail.trim().slice(0, 500)}`
+    : fallback
+}
+
 async function loadTools() {
+  const request = ++toolsRequest
   toolsLoading.value = true
+  toolsError.value = ''
   try {
     const res = await getMcpTools()
+    if (!alive || request !== toolsRequest) return
     toolsSummary.value = res.data?.summary || {}
     toolList.value = res.data?.tools || []
   } catch (e) {
-    ElMessage.error(t('mcp.msgLoadToolsFail'))
+    if (!alive || request !== toolsRequest) return
+    toolsSummary.value = {}
+    toolList.value = []
+    toolsError.value = serviceMessage(e, t('mcp.msgLoadToolsFail'))
+    ElMessage.error(toolsError.value)
   } finally {
-    toolsLoading.value = false
+    if (alive && request === toolsRequest) toolsLoading.value = false
   }
 }
 
@@ -391,7 +411,7 @@ async function openConfig() {
     const res = await getMcpConfig()
     mcpConfig.value = res.data
   } catch (e) {
-    ElMessage.error(t('mcp.msgLoadConfigFail'))
+    ElMessage.error(serviceMessage(e, t('mcp.msgLoadConfigFail')))
     configVisible.value = false
   } finally {
     configLoading.value = false
@@ -554,6 +574,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  alive = false
+  toolsRequest++
   if (pollTimer) clearInterval(pollTimer)
   if (tickTimer) clearInterval(tickTimer)
 })

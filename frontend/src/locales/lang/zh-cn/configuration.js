@@ -226,5 +226,13 @@ export default {
       saveFailedDetail: '保存失败: {error}',
       deleteFailedDetail: '删除失败: {error}'
     }
+  },
+  "overview": {
+    "title": "配置概览",
+    "description": "项目环境在各测试模块中维护，系统级模型、提示词和通知由管理员配置。",
+    "adminRequired": "此配置仅管理员可用。请联系管理员，或从下方进入可访问的项目环境。",
+    "memberGuide": "如缺少模型、提示词或通知配置，请联系管理员。项目环境的修改权限由项目角色决定。",
+    "projectSettings": "项目与运行环境",
+    "systemSettings": "系统配置（管理员）"
   }
 }

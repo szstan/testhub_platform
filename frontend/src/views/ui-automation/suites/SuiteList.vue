@@ -320,8 +320,6 @@ import {
   deleteTestSuite,
   getTestCases,
   getTestSuiteTestCases,
-  addTestCaseToTestSuite,
-  removeTestCaseFromTestSuite,
   runTestSuite,
   getExecutionReadiness,
   getSuiteSubmission
@@ -589,6 +587,7 @@ const handleCurrentChange = async () => {
 
 // 新增套件
 const handleCreate = async () => {
+  if (saving.value) return
   if (!createForm.name) {
     ElMessage.warning(t('uiAutomation.suite.messages.inputName'))
     return
@@ -599,54 +598,34 @@ const handleCreate = async () => {
     return
   }
 
+  const scopeVersion = projectScopeVersion
+  const editing = isEditing.value
+  const suiteId = currentSuiteId.value
+  const suiteData = {
+    project: projectId.value,
+    name: createForm.name,
+    description: createForm.description,
+    // Empty is an explicit replacement too; metadata and membership commit once.
+    test_case_ids: selectedTestCases.value.map(testCase => testCase.id)
+  }
   saving.value = true
   try {
-    const suiteData = {
-      project: projectId.value,
-      name: createForm.name,
-      description: createForm.description
-    }
-
-    let suiteId
-    if (isEditing.value) {
-      // 更新套件
-      await updateTestSuite(currentSuiteId.value, suiteData)
-      suiteId = currentSuiteId.value
-      ElMessage.success(t('uiAutomation.suite.messages.updateSuccess'))
-    } else {
-      // 创建套件
-      const response = await createTestSuite(suiteData)
-      suiteId = response.data.id
-      ElMessage.success(t('uiAutomation.suite.messages.createSuccess'))
-    }
-
-    // 保存测试用例关联
-    if (selectedTestCases.value.length > 0) {
-      // 清除旧的关联（如果是编辑模式）
-      if (isEditing.value) {
-        const existingTestCases = await getTestSuiteTestCases(suiteId)
-        for (const tc of existingTestCases.data) {
-          await removeTestCaseFromTestSuite(suiteId, tc.test_case.id)
-        }
-      }
-
-      // 添加新的关联
-      for (let i = 0; i < selectedTestCases.value.length; i++) {
-        await addTestCaseToTestSuite(suiteId, {
-          test_case_id: selectedTestCases.value[i].id,
-          order: i
-        })
-      }
-    }
-
-    showCreateDialog.value = false
+    if (editing) await updateTestSuite(suiteId, suiteData)
+    else await createTestSuite(suiteData)
+    if (scopeVersion !== projectScopeVersion) return
+    ElMessage.success(t(editing ? 'uiAutomation.suite.messages.updateSuccess' : 'uiAutomation.suite.messages.createSuccess'))
     await loadSuites()
+    if (scopeVersion !== projectScopeVersion) return
+    showCreateDialog.value = false
     resetForm()
   } catch (error) {
+    if (scopeVersion !== projectScopeVersion) return
     console.error('保存测试套件失败:', error)
-    ElMessage.error(t('uiAutomation.suite.messages.saveFailed'))
+    const membershipError = error.response?.data?.test_case_ids
+    ElMessage.error(Array.isArray(membershipError) && typeof membershipError[0] === 'string'
+      ? membershipError[0] : t('uiAutomation.suite.messages.saveFailed'))
   } finally {
-    saving.value = false
+    if (scopeVersion === projectScopeVersion) saving.value = false
   }
 }
 
@@ -669,8 +648,8 @@ const editSuite = async (id) => {
     if (scopeVersion !== projectScopeVersion || !Array.isArray(caseList)) return
     selectedTestCases.value = caseList
       .filter(item => item?.test_case && isPositiveId(item.test_case.id))
-      .map(item => item.test_case)
       .sort((a, b) => a.order - b.order)
+      .map(item => item.test_case)
 
     // 加载可用测试用例
     await loadAvailableTestCases()
@@ -1081,6 +1060,7 @@ watch([projectId, userId], ([nextProjectId]) => {
   total.value = 0
   availableTestCases.value = []
   selectedTestCases.value = []
+  saving.value = false
   loading.value = false
   showCreateDialog.value = false
   showRunDialog.value = false

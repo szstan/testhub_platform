@@ -28,6 +28,7 @@
         <HistoryTable
           :data="httpHistory"
           :loading="loading"
+          :retrying="retrying"
           @view-detail="viewDetail"
           @retry-request="retryRequest"
           @selection-change="handleSelectionChange"
@@ -35,9 +36,16 @@
         />
       </el-tab-pane>
       <el-tab-pane :label="$t('apiTesting.history.websocketRequest')" name="WEBSOCKET">
+        <el-alert
+          :title="$t('apiTesting.history.webSocketSessionOnly')"
+          type="info"
+          :closable="false"
+          show-icon
+        />
         <HistoryTable
           :data="websocketHistory"
           :loading="loading"
+          :retrying="retrying"
           @view-detail="viewDetail"
           @retry-request="retryRequest"
           @selection-change="handleSelectionChange"
@@ -66,6 +74,13 @@
       :top="'5vh'"
     >
       <div v-if="selectedHistory" class="history-detail">
+        <el-alert
+          v-if="selectedHistory.request?.request_type === 'HTTP'"
+          :title="$t('apiTesting.history.rerunCurrentDefinitionNotice')"
+          type="warning"
+          :closable="false"
+          show-icon
+        />
         <el-descriptions :title="$t('apiTesting.history.basicInfo')" :column="2" border>
           <el-descriptions-item :label="$t('apiTesting.interface.requestName')">
             {{ selectedHistory.request.name }}
@@ -157,8 +172,8 @@
 
       <template #footer>
         <el-button @click="showDetailDialog = false">{{ $t('apiTesting.common.close') }}</el-button>
-        <el-button type="primary" @click="retryRequest(selectedHistory)">
-          {{ $t('apiTesting.history.retryRequest') }}
+        <el-button type="primary" @click="retryRequest(selectedHistory)" :loading="retrying" :disabled="!selectedHistory || retrying || selectedHistory.request?.request_type !== 'HTTP'">
+          {{ $t('apiTesting.history.rerunCurrentDefinition') }}
         </el-button>
       </template>
     </el-dialog>
@@ -180,6 +195,7 @@ const httpHistory = ref([])
 const websocketHistory = ref([])
 const loading = ref(false)
 const clearing = ref(false)
+const retrying = ref(false)
 let alive = true
 onBeforeUnmount(() => { alive = false })
 const searchText = ref('')
@@ -294,16 +310,47 @@ const viewDetail = (history) => {
 }
 
 const retryRequest = async (history) => {
+  if (!alive || retrying.value) return
+  if (!history?.request?.id) {
+    ElMessage.warning(t('apiTesting.messages.error.sendFailed'))
+    return
+  }
+  if (history.request.request_type !== 'HTTP') {
+    ElMessage.warning(t('apiTesting.history.websocketRerunUnsupported'))
+    return
+  }
+
+  retrying.value = true
   try {
-    const response = await api.post(`/api-testing/requests/${history.request.id}/execute/`, {
+    const environmentName = history.environment?.name || t('apiTesting.component.historyTable.noEnvironment')
+    await ElMessageBox.confirm(
+      t('apiTesting.history.confirmRerunCurrentDefinition', {
+        requestName: history.request.name,
+        environmentName,
+      }),
+      t('apiTesting.history.confirmRerunCurrentDefinitionTitle'),
+      {
+        confirmButtonText: t('apiTesting.common.confirm'),
+        cancelButtonText: t('apiTesting.common.cancel'),
+        type: 'warning'
+      }
+    )
+
+    if (!alive) return
+    await api.post(`/api-testing/requests/${history.request.id}/execute/`, {
       environment_id: history.environment?.id
     })
+    if (!alive) return
     ElMessage.success(t('apiTesting.messages.success.requestRetried'))
     showDetailDialog.value = false
     await loadHistory()
   } catch (error) {
-    ElMessage.error(t('apiTesting.messages.error.sendFailed'))
-    console.error(error)
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(t('apiTesting.messages.error.sendFailed'))
+      console.error(error)
+    }
+  } finally {
+    retrying.value = false
   }
 }
 

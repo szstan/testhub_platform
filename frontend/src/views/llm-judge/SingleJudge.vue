@@ -52,6 +52,9 @@
             <el-icon><CircleCheck /></el-icon>
             <span>{{ $t('llmJudge.single.cacheHitTip') }}</span>
           </div>
+          <el-tag v-if="verdictPartial" type="warning" size="small" role="status">
+            {{ $t('llmJudge.single.partialVerdict', { valid: verdictValidVotes, failed: verdictFailedVotes }) }}
+          </el-tag>
         </div>
       </template>
 
@@ -230,8 +233,21 @@ const handleReset = () => {
 }
 
 const ruleFindings = computed(() => result.value?.rule_findings || [])
-const dimScores = computed(() => result.value?.llm_verdict?.dimensions || [])
-const llmReasoning = computed(() => result.value?.llm_verdict?.reasoning || '')
+const dimScores = computed(() => {
+  const dimensions = result.value?.verdict?.dimensions
+  if (Array.isArray(dimensions)) return dimensions
+  const legacyDimensions = result.value?.llm_verdict?.dimensions
+  return Array.isArray(legacyDimensions) ? legacyDimensions : []
+})
+const llmReasoning = computed(() => {
+  const reasoning = result.value?.verdict?.reasoning
+  if (typeof reasoning === 'string') return reasoning
+  const legacyReasoning = result.value?.llm_verdict?.reasoning
+  return typeof legacyReasoning === 'string' ? legacyReasoning : ''
+})
+const verdictPartial = computed(() => result.value?.verdict?.partial === true)
+const verdictValidVotes = computed(() => result.value?.verdict?.valid_votes ?? 0)
+const verdictFailedVotes = computed(() => result.value?.verdict?.failed_votes ?? 0)
 
 const fmtNum = (v) => (v === null || v === undefined) ? '—' : Number(v).toFixed(1)
 const fmtTime = (v) => v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '—'

@@ -1,5 +1,20 @@
 <template>
   <div class="test-report">
+    <section class="report-scope-banner" role="note">
+      <div class="report-scope-copy">
+        <strong>{{ reportMessage('report.manualScopeTitle', 'Manual test statistics') }}</strong>
+        <p>{{ reportMessage('report.manualScopeDescription', 'This dashboard and its CSV export use legacy test plans, runs, and run cases. Unified execution jobs are reported separately.') }}</p>
+      </div>
+      <div class="report-scope-links">
+        <el-button link type="primary" @click="openUnifiedResults">
+          {{ reportMessage('report.unifiedResultsLink', 'Unified execution results') }}
+        </el-button>
+        <el-button link type="primary" @click="openExecutionEvidence">
+          {{ reportMessage('report.executionEvidenceLink', 'Execution evidence') }}
+        </el-button>
+      </div>
+    </section>
+
     <!-- Filter bar -->
     <div class="filter-bar">
       <div class="left-filters">
@@ -145,6 +160,7 @@
 <script setup>
 import { ref, reactive, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Collection, Document, CircleCheck, Warning, Download } from '@element-plus/icons-vue'
 import * as echarts from 'echarts/core'
@@ -165,6 +181,15 @@ import api from '@/utils/api'
 import { exportTestReport } from '@/api/reports'
 
 const { t } = useI18n()
+const router = useRouter()
+
+const reportMessage = (key, fallback) => {
+  const translated = t(key)
+  return translated === key ? fallback : translated
+}
+
+const openUnifiedResults = () => router.push({ name: 'UnifiedTaskCenter' })
+const openExecutionEvidence = () => router.push({ name: 'ExecutionEvidenceExplorer' })
 
 // 状态
 const projects = ref([])
@@ -451,6 +476,30 @@ onUnmounted(() => {
   min-height: 100vh;
 }
 
+.report-scope-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-left: 3px solid #409eff;
+  background: #fff;
+}
+
+.report-scope-copy p {
+  margin: 4px 0 0;
+  color: #606266;
+  line-height: 1.5;
+}
+
+.report-scope-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
 .filter-bar {
   display: flex;
   justify-content: space-between;
@@ -465,6 +514,24 @@ onUnmounted(() => {
 .left-filters {
   display: flex;
   gap: 16px;
+}
+
+@media (max-width: 720px) {
+  .report-scope-banner,
+  .filter-bar,
+  .left-filters {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .report-scope-links,
+  .left-filters {
+    width: 100%;
+  }
+
+  .left-filters .el-select {
+    width: 100% !important;
+  }
 }
 
 .dashboard-cards {

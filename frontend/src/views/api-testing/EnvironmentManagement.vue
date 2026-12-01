@@ -186,6 +186,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { Plus, Delete } from '@element-plus/icons-vue'
 import api from '@/utils/api'
+import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
 import EnvironmentTable from './components/EnvironmentTable.vue'
 
 const { t } = useI18n()
@@ -249,8 +250,7 @@ const viewVariables = computed(() => {
 
 const loadProjects = async () => {
   try {
-    const response = await api.get('/api-testing/projects/')
-    projects.value = response.data.results || response.data
+    projects.value = await fetchAllApiPages(api.get, '/api-testing/projects/')
     if (projects.value.length > 0 && !selectedProject.value) {
       selectedProject.value = projects.value[0].id
     }

@@ -82,8 +82,11 @@
             {{ formatDate(row.updated_at) }}
           </template>
         </el-table-column>
-        <el-table-column :label="$t('testSuite.actions')" width="230" fixed="right">
+        <el-table-column :label="$t('testSuite.actions')" width="310" fixed="right">
           <template #default="{ row }">
+            <el-button v-if="row.project?.can_write" link type="primary" :icon="Plus" @click="$router.push({ name: 'Executions', query: { suite_id: String(row.id) } })">
+              {{ suiteMessage('testSuite.createPlan', 'Create plan from suite') }}
+            </el-button>
             <el-button v-if="row.project?.can_write" link type="primary" :icon="List" @click="openCasesDialog(row)">
               {{ $t('testSuite.manageCases') }}
             </el-button>
@@ -450,6 +453,11 @@ const deleteSuite = async (suite) => {
       ElMessage.error(t('testSuite.deleteFailed'))
     }
   }
+}
+
+const suiteMessage = (key, fallback) => {
+  const translated = t(key)
+  return translated === key ? fallback : translated
 }
 
 const formatDate = (value) => value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '-'

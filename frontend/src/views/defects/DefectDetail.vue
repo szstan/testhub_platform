@@ -2,21 +2,29 @@
   <div class="page-container">
     <div class="page-header">
       <div>
-        <h1 class="page-title">{{ defect.title || '缺陷详情' }}</h1>
-        <div class="sub-title">{{ defect.code || `#${defect.id || '-'}` }}</div>
+        <h1 class="page-title">{{ loaded ? defect.title : '缺陷详情' }}</h1>
+        <div v-if="loaded" class="sub-title">{{ defect.code || `#${defect.id}` }}</div>
       </div>
       <div class="header-actions">
         <el-button @click="router.push('/defects/list')">
           <el-icon><Back /></el-icon>
           返回列表
         </el-button>
-        <el-button type="primary" @click="router.push(`/defects/${route.params.id}/edit`)">
+        <el-button v-if="loaded && canEdit" type="primary" @click="router.push(`/defects/${route.params.id}/edit`)">
           <el-icon><Edit /></el-icon>
           编辑
         </el-button>
+        <el-tag v-else-if="loaded" type="info" effect="plain">{{ $t('defects.detail.readOnly') }}</el-tag>
       </div>
     </div>
 
+    <el-skeleton v-if="loading" :rows="10" animated />
+    <el-alert v-else-if="loadError" type="error" :title="loadError" :closable="false" show-icon>
+      <template #default>
+        <el-button size="small" @click="loadDefect">{{ $t('defects.detail.retry') }}</el-button>
+      </template>
+    </el-alert>
+    <template v-else-if="loaded">
     <el-row :gutter="16">
       <el-col :xs="24" :lg="16">
         <el-card shadow="never" v-loading="loading">
@@ -72,10 +80,12 @@
           <template #header>
             <div class="card-header">
               <span>评论</span>
-              <el-button type="primary" size="small" :loading="submittingComment" @click="submitComment">发表评论</el-button>
+              <el-button v-if="canComment" type="primary" size="small" :loading="submittingComment" @click="submitComment">发表评论</el-button>
+              <span v-else class="permission-note">{{ $t('defects.detail.noCommentPermission') }}</span>
             </div>
           </template>
           <el-input
+            v-if="canComment"
             v-model="commentContent"
             type="textarea"
             :rows="3"
@@ -100,6 +110,7 @@
             <div class="card-header">
               <span>附件</span>
               <el-upload
+                v-if="canUploadAttachment"
                 :show-file-list="false"
                 :auto-upload="false"
                 :on-change="uploadAttachment"
@@ -109,6 +120,7 @@
                   上传附件
                 </el-button>
               </el-upload>
+              <span v-else class="permission-note">{{ $t('defects.detail.noAttachmentPermission') }}</span>
             </div>
           </template>
           <div v-if="attachments.length" class="attachment-list">
@@ -123,16 +135,24 @@
 
       <el-col :xs="24" :lg="8">
         <el-card shadow="never" class="side-card">
-          <template #header>状态操作</template>
-          <div class="action-grid">
-            <el-button @click="openAction('assign')">指派</el-button>
-            <el-button type="primary" @click="openAction('startProgress')">开始修复</el-button>
-            <el-button @click="openAction('resolve')">提交修复</el-button>
-            <el-button type="success" @click="openAction('verify')">回归通过</el-button>
-            <el-button type="warning" @click="openAction('reopen')">重新打开</el-button>
-            <el-button type="danger" @click="openAction('reject')">驳回</el-button>
-            <el-button type="info" @click="openAction('close')">关闭</el-button>
+          <template #header>
+            <div class="card-header">
+              <span>状态操作</span>
+              <el-tag :type="getOptionType(statusOptions, defect.status)">{{ getOptionLabel(statusOptions, defect.status) }}</el-tag>
+            </div>
+          </template>
+          <p class="action-context">{{ $t('defects.detail.actorRole', { roles: actorRoleLabel }) }}</p>
+          <div v-if="availableActions.length" class="action-grid">
+            <el-button
+              v-for="action in availableActions"
+              :key="action.key"
+              :type="action.type"
+              @click="openAction(action.key)"
+            >
+              {{ action.label }}
+            </el-button>
           </div>
+          <el-empty v-else :description="$t('defects.detail.noStatusActions')" />
         </el-card>
 
         <el-card shadow="never" class="side-card">
@@ -160,13 +180,30 @@
         </el-card>
       </el-col>
     </el-row>
+    </template>
 
-    <el-dialog v-model="actionDialogVisible" :title="actionTitle" width="520px">
+    <el-dialog v-if="loaded" v-model="actionDialogVisible" :title="actionTitle" width="520px">
       <el-form label-width="90px">
         <el-form-item v-if="currentAction === 'assign'" label="处理人">
-          <el-select v-model="actionForm.assignee_id" filterable clearable placeholder="请选择处理人" class="full-width">
+          <el-select
+            v-model="actionForm.assignee_id"
+            filterable
+            remote
+            clearable
+            reserve-keyword
+            placeholder="请选择处理人"
+            class="full-width"
+            :remote-method="searchAssignees"
+            :loading="userOptionsLoading"
+            @visible-change="handleAssigneeVisibleChange"
+          >
             <el-option v-for="user in users" :key="user.id" :label="user.username || user.name" :value="user.id" />
           </el-select>
+          <el-alert v-if="userOptionsError" class="directory-error" type="error" :title="userOptionsError" :closable="false" show-icon>
+            <template #default>
+              <el-button size="small" link @click="searchAssignees(userSearch)">重试</el-button>
+            </template>
+          </el-alert>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="actionForm.comment" type="textarea" :rows="4" placeholder="请输入流转备注" />
@@ -181,12 +218,14 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Back, Edit, Upload } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import api from '@/utils/api'
+import * as defectApi from '@/api/defects'
 import {
   addDefectComment,
   assignDefect,
@@ -207,14 +246,20 @@ import {
   statusOptions
 } from './options'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const loading = ref(false)
+const loading = ref(true)
+const loaded = ref(false)
+const loadError = ref('')
 const defect = ref({})
 const transitions = ref([])
 const comments = ref([])
 const attachments = ref([])
 const users = ref([])
+const userOptionsLoading = ref(false)
+const userOptionsError = ref('')
+const userSearch = ref('')
 const actionDialogVisible = ref(false)
 const submittingAction = ref(false)
 const submittingComment = ref(false)
@@ -229,14 +274,42 @@ const actionForm = reactive({
 })
 
 const actionMap = {
-  assign: { title: '指派缺陷', handler: assignDefect },
-  startProgress: { title: '开始修复', handler: startProgressDefect },
-  resolve: { title: '提交修复', handler: resolveDefect },
-  verify: { title: '回归通过', handler: verifyDefect },
-  reject: { title: '驳回缺陷', handler: rejectDefect },
-  reopen: { title: '重新打开', handler: reopenDefect },
-  close: { title: '关闭缺陷', handler: closeDefect }
+  assign: { label: '指派', title: '指派缺陷', type: '', handler: assignDefect },
+  start_progress: { label: '开始修复', title: '开始修复', type: 'primary', handler: startProgressDefect },
+  resolve: { label: '提交修复', title: '提交修复', type: '', handler: resolveDefect },
+  verify: { label: '回归通过', title: '回归通过', type: 'success', handler: verifyDefect },
+  reopen: { label: '重新打开', title: '重新打开', type: 'warning', handler: reopenDefect },
+  reject: { label: '驳回', title: '驳回缺陷', type: 'danger', handler: rejectDefect },
+  close: { label: '关闭', title: '关闭缺陷', type: 'info', handler: closeDefect }
 }
+
+const capabilities = computed(() => defect.value.capabilities || {})
+const availableActions = computed(() => {
+  if (!loaded.value || !loadedScope?.()) return []
+  const serverActions = capabilities.value.status_actions
+  if (!Array.isArray(serverActions)) return []
+  return serverActions
+    .map(key => actionMap[key] ? { key, ...actionMap[key] } : null)
+    .filter(Boolean)
+})
+const canEdit = computed(() => loaded.value && loadedScope?.() && capabilities.value.can_edit === true)
+const canComment = computed(() => loaded.value && loadedScope?.() && capabilities.value.can_comment === true)
+const canUploadAttachment = computed(() => loaded.value && loadedScope?.() && capabilities.value.can_upload_attachment === true)
+const roleLabels = {
+  owner: 'defects.roles.owner',
+  admin: 'defects.roles.admin',
+  developer: 'defects.roles.developer',
+  tester: 'defects.roles.tester',
+  viewer: 'defects.roles.viewer',
+  reporter: 'defects.roles.reporter',
+  assignee: 'defects.roles.assignee'
+}
+const actorRoleLabel = computed(() => {
+  const roles = capabilities.value.actor_roles
+  return Array.isArray(roles) && roles.length
+    ? roles.map(role => roleLabels[role] ? t(roleLabels[role]) : role).join(', ')
+    : t('defects.detail.noActorRole')
+})
 
 const actionTitle = computed(() => actionMap[currentAction.value]?.title || '状态操作')
 
@@ -248,44 +321,128 @@ const getName = (value) => {
 
 const formatDate = (value) => value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '-'
 
-const normalizeList = (data) => data?.results || data || []
+const assigneePageSize = 20
+let disposed = false
+let loadGeneration = 0
+let userOptionsRequest = 0
+let loadedScope = null
+const getAssigneeDirectory = (params) => defectApi.getDefectAssignees
+  ? defectApi.getDefectAssignees(params)
+  : api.get('/defects/defects/assignees/', { params })
+const captureLoaded = () => loaded.value && loadedScope?.()
+  ? { id: String(defect.value.id), isCurrent: loadedScope } : null
 
-const fetchUsers = async () => {
+const fetchUsers = async (isCurrent, search = userSearch.value) => {
+  const request = ++userOptionsRequest
+  const projectId = defect.value.project?.id
+  const selectedId = actionForm.assignee_id || defect.value.assignee?.id
+  userOptionsLoading.value = true
+  userOptionsError.value = ''
   try {
-    const response = await api.get('/users/')
-    users.value = normalizeList(response.data)
+    const response = await getAssigneeDirectory({
+      page: 1,
+      page_size: assigneePageSize,
+      search: search || undefined,
+      project_id: projectId,
+      selected_id: selectedId || undefined
+    })
+    if (request !== userOptionsRequest || !isCurrent()) return
+    const data = response?.data || {}
+    const selected = Object.prototype.hasOwnProperty.call(data, 'selected') ? data.selected : (
+      String(defect.value.assignee?.id) === String(selectedId) ? defect.value.assignee : null
+    )
+    if (data.selected === null && selectedId && String(actionForm.assignee_id) === String(selectedId)) {
+      actionForm.assignee_id = ''
+    }
+    const options = [...(selected ? [selected] : []), ...(Array.isArray(data.results) ? data.results : [])]
+    users.value = [...new Map(options.filter(user => user?.id).map(user => [String(user.id), user])).values()]
   } catch (error) {
-    users.value = []
+    if (request === userOptionsRequest && isCurrent()) {
+      if (!users.value.length && defect.value.assignee) users.value = [defect.value.assignee]
+      userOptionsError.value = '处理人选项加载失败'
+      ElMessage.error(userOptionsError.value)
+    }
+  } finally {
+    if (request === userOptionsRequest && isCurrent()) userOptionsLoading.value = false
   }
 }
 
+const searchAssignees = (search) => {
+  userSearch.value = search
+  if (loadedScope) return fetchUsers(loadedScope, search)
+}
+
+const handleAssigneeVisibleChange = (visible) => {
+  if (visible && loadedScope) void fetchUsers(loadedScope)
+}
+
 const loadDefect = async () => {
+  if (disposed) return
+  const generation = ++loadGeneration
+  const defectId = String(route.params.id)
+  const isCurrent = () => !disposed && generation === loadGeneration && String(route.params.id) === defectId
+  loadedScope = null
   loading.value = true
+  loaded.value = false
+  loadError.value = ''
+  defect.value = {}
+  transitions.value = []
+  comments.value = []
+  users.value = []
+  userOptionsLoading.value = false
+  userOptionsError.value = ''
+  userSearch.value = ''
+  userOptionsRequest++
+  submittingAction.value = false
+  submittingComment.value = false
+  actionForm.assignee_id = ''
+  actionForm.comment = ''
+  actionDialogVisible.value = false
   try {
-    const response = await getDefect(route.params.id)
-    defect.value = response.data || {}
-    transitions.value = response.data?.transitions || response.data?.transition_records || []
-    comments.value = response.data?.comments || []
-    attachments.value = response.data?.attachments || []
+    const response = await getDefect(defectId)
+    const data = response?.data
+    if (
+      !data
+      || typeof data !== 'object'
+      || Array.isArray(data)
+      || String(data.id) !== defectId
+      || !data.capabilities
+      || !Array.isArray(data.capabilities.status_actions)
+    ) {
+      throw new Error(t('defects.detail.invalidCapabilities'))
+    }
+    if (!isCurrent()) return
+    defect.value = data
+    transitions.value = data.transitions || data.transition_records || []
+    comments.value = data.comments || []
+    attachments.value = data.attachments || []
+    users.value = data.assignee ? [data.assignee] : []
+    loadedScope = isCurrent
+    loaded.value = true
+    if (data.capabilities.status_actions.includes('assign')) void fetchUsers(isCurrent)
   } catch (error) {
-    defect.value = {}
-    transitions.value = []
-    comments.value = []
-    attachments.value = []
-    ElMessage.error('加载缺陷详情失败')
+    if (!isCurrent()) return
+    const reason = error?.response?.data?.error || error?.response?.data?.detail || error?.message
+    const message = t('defects.detail.loadError')
+    loadError.value = reason ? `${message}: ${reason}` : message
+    ElMessage.error(loadError.value)
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
 const openAction = (action) => {
+  if (!captureLoaded() || !availableActions.value.some(item => item.key === action)) return
   currentAction.value = action
-  actionForm.assignee_id = defect.value.assignee?.id || ''
+  const assigneeId = defect.value.assignee?.id
+  actionForm.assignee_id = users.value.some(user => String(user.id) === String(assigneeId)) ? assigneeId : ''
   actionForm.comment = ''
   actionDialogVisible.value = true
 }
 
 const submitAction = async () => {
+  const scope = captureLoaded()
+  if (!scope || submittingAction.value || !availableActions.value.some(item => item.key === currentAction.value)) return
   const action = actionMap[currentAction.value]
   if (!action) return
   submittingAction.value = true
@@ -298,18 +455,21 @@ const submitAction = async () => {
       }
       payload.assignee_id = actionForm.assignee_id
     }
-    await action.handler(route.params.id, payload)
+    await action.handler(scope.id, payload)
+    if (!scope.isCurrent()) return
     ElMessage.success('状态操作成功')
     actionDialogVisible.value = false
-    loadDefect()
+    await loadDefect()
   } catch (error) {
-    ElMessage.error(error?.response?.data?.error || '状态操作失败')
+    if (scope.isCurrent()) ElMessage.error(error?.response?.data?.error || '状态操作失败')
   } finally {
-    submittingAction.value = false
+    if (scope.isCurrent()) submittingAction.value = false
   }
 }
 
 const submitComment = async () => {
+  const scope = captureLoaded()
+  if (!scope || submittingComment.value || !canComment.value) return
   const content = commentContent.value.trim()
   if (!content) {
     ElMessage.warning('请输入评论内容')
@@ -317,19 +477,21 @@ const submitComment = async () => {
   }
   submittingComment.value = true
   try {
-    await addDefectComment(route.params.id, { content })
+    await addDefectComment(scope.id, { content })
+    if (!scope.isCurrent()) return
     ElMessage.success('评论已发布')
     commentContent.value = ''
-    loadDefect()
+    await loadDefect()
   } catch (error) {
-    ElMessage.error('评论发布失败')
+    if (scope.isCurrent()) ElMessage.error('评论发布失败')
   } finally {
-    submittingComment.value = false
+    if (scope.isCurrent()) submittingComment.value = false
   }
 }
 
 const uploadAttachment = async (uploadFile) => {
-  if (!uploadFile?.raw) return
+  const scope = captureLoaded()
+  if (!scope || uploadingAttachment.value || !canUploadAttachment.value || !uploadFile?.raw) return
   const fileName = uploadFile.name || uploadFile.raw.name || ''
   const ext = fileName.includes('.') ? fileName.slice(fileName.lastIndexOf('.')).toLowerCase() : ''
   if (!allowedAttachmentExtensions.includes(ext)) {
@@ -345,18 +507,28 @@ const uploadAttachment = async (uploadFile) => {
   formData.append('name', uploadFile.name)
   uploadingAttachment.value = true
   try {
-    await uploadDefectAttachment(route.params.id, formData)
+    await uploadDefectAttachment(scope.id, formData)
+    if (!scope.isCurrent()) return
     ElMessage.success('附件已上传')
-    loadDefect()
+    await loadDefect()
   } catch (error) {
-    ElMessage.error('附件上传失败')
+    if (scope.isCurrent()) ElMessage.error('附件上传失败')
   } finally {
-    uploadingAttachment.value = false
+    if (scope.isCurrent()) uploadingAttachment.value = false
   }
 }
 
+onBeforeUnmount(() => {
+  disposed = true
+  loadGeneration++
+  userOptionsRequest++
+  userOptionsLoading.value = false
+  loadedScope = null
+  loaded.value = false
+  defect.value = {}
+})
+watch(() => route.params.id, () => loadDefect())
 onMounted(() => {
-  fetchUsers()
   loadDefect()
 })
 </script>
@@ -398,6 +570,13 @@ onMounted(() => {
 .side-card,
 .content-card {
   margin-bottom: 16px;
+}
+
+.action-context,
+.permission-note {
+  margin: 0 0 10px;
+  color: #909399;
+  font-size: 12px;
 }
 
 .action-grid {

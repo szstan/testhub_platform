@@ -13,6 +13,7 @@
             <option value="pending">{{ $t('generatedTestCases.statusPending') }}</option>
             <option value="generating">{{ $t('generatedTestCases.statusGenerating') }}</option>
             <option value="reviewing">{{ $t('generatedTestCases.statusReviewing') }}</option>
+            <option value="revising">{{ $t('generatedTestCases.statusRevising') }}</option>
             <option value="completed">{{ $t('generatedTestCases.statusCompleted') }}</option>
             <option value="failed">{{ $t('generatedTestCases.statusFailed') }}</option>
           </select>
@@ -36,7 +37,12 @@
     </div>
 
     <!-- 统计信息 -->
-    <div class="stats-section" v-if="allStats.total > 0">
+    <div v-if="statsLoading" class="stats-state" role="status">{{ $t('generatedTestCases.loadingStats') }}</div>
+    <div v-else-if="statsError" class="stats-error" role="alert">
+      {{ statsError }}
+      <button class="text-button" type="button" @click="loadAllStats">{{ $t('generatedTestCases.retryStats') }}</button>
+    </div>
+    <div class="stats-section" v-else-if="allStats.total > 0">
       <div class="stats-card">
         <div class="stat-item">
           <span class="stat-number">{{ allStats.total }}</span>
@@ -506,7 +512,10 @@ export default {
         completed: 0,
         running: 0,
         failed: 0
-      }
+      },
+      statsLoading: false,
+      statsError: '',
+      statsRequestGeneration: 0
     }
   },
 
@@ -549,6 +558,7 @@ export default {
   methods: {
     async loadTasks() {
       this.isLoading = true
+      this.updateStats()
       try {
         let url = '/requirement-analysis/testcase-generation/'
         const params = new URLSearchParams()
@@ -574,9 +584,6 @@ export default {
           this.tasks = response.data || []
           this.pagination.total = this.tasks.length
         }
-        
-        // 更新统计数据（统计所有数据，不只是当前页）
-        this.updateStats()
         
       } catch (error) {
         console.error(this.$t('generatedTestCases.loadTasksFailed'), error)
@@ -669,40 +676,29 @@ export default {
       this.loadAllStats()
     },
 
-    // 新增方法：获取所有数据的统计信息
     async loadAllStats() {
+      const requestGeneration = ++this.statsRequestGeneration
+      const params = this.selectedStatus ? { status: this.selectedStatus } : {}
+      this.statsLoading = true
       try {
-        // 构建统计请求URL
-        let url = '/requirement-analysis/testcase-generation/'
-        const params = new URLSearchParams()
-        
-        // 获取所有数据来进行统计
-        params.append('page_size', '10000') // 设置足够大的页面大小来获取所有数据
-        params.append('page', '1')
-        
-        // 如果有状态筛选，也应用到统计中
-        if (this.selectedStatus) {
-          params.append('status', this.selectedStatus)
+        const response = await api.get('/requirement-analysis/testcase-generation/statistics/', { params })
+        if (requestGeneration !== this.statsRequestGeneration) return
+        const stats = response.data
+        if (!stats || !Number.isFinite(Number(stats.total))) throw new Error('Invalid task statistics response')
+        this.allStats = {
+          total: Number(stats.total) || 0,
+          completed: Number(stats.completed) || 0,
+          running: Number(stats.running) || 0,
+          failed: Number(stats.failed) || 0
         }
-        
-        url += '?' + params.toString()
-        
-        const response = await api.get(url)
-        const allTasks = response.data.results || response.data || []
-        
-        // 统计各状态的数量
-        this.allStats.total = allTasks.length
-        this.allStats.completed = allTasks.filter(t => t.status === 'completed').length
-        this.allStats.running = allTasks.filter(t => ['pending', 'generating', 'reviewing'].includes(t.status)).length
-        this.allStats.failed = allTasks.filter(t => t.status === 'failed').length
-        
+        this.statsError = ''
       } catch (error) {
+        if (requestGeneration !== this.statsRequestGeneration) return
         console.error(this.$t('generatedTestCases.loadStatsFailed'), error)
-        // 如果获取统计失败，使用分页信息的总数作为备选
-        this.allStats.total = this.pagination.total || 0
-        this.allStats.completed = 0
-        this.allStats.running = 0
-        this.allStats.failed = 0
+        this.allStats = { total: 0, completed: 0, running: 0, failed: 0 }
+        this.statsError = this.$t('generatedTestCases.loadStatsFailed')
+      } finally {
+        if (requestGeneration === this.statsRequestGeneration) this.statsLoading = false
       }
     },
 
@@ -711,6 +707,7 @@ export default {
         'pending': this.$t('generatedTestCases.statusPending'),
         'generating': this.$t('generatedTestCases.statusGenerating'),
         'reviewing': this.$t('generatedTestCases.statusReviewing'),
+        'revising': this.$t('generatedTestCases.statusRevising'),
         'completed': this.$t('generatedTestCases.statusCompleted'),
         'failed': this.$t('generatedTestCases.statusFailed')
       }

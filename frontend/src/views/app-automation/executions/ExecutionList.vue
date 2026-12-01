@@ -272,6 +272,13 @@ const currentPage = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
 
+const requestedExecutionIds = () => {
+  const raw = route.query.execution_ids
+  const values = Array.isArray(raw) ? raw : [raw]
+  return [...new Set(values.flatMap(value => typeof value === 'string' ? value.split(',') : [])
+    .filter(id => /^[1-9]\d*$/.test(id)))]
+}
+
 const errorDialogVisible = ref(false)
 const currentError = ref('')
 const diagnosticDialogVisible = ref(false)
@@ -282,24 +289,75 @@ let diagnosticScreenshotObjectUrl = null
 let diagnosticRequestId = 0
 
 let refreshTimer = null
+let executionListUnmounted = false
+let executionListRequestGeneration = 0
+let projectListRequestGeneration = 0
+let executionListSearchScope = searchQuery.value
+
+const currentExecutionListScope = () => ({
+  executionIds: requestedExecutionIds(),
+  page: currentPage.value,
+  pageSize: pageSize.value,
+  search: executionListSearchScope,
+  status: statusFilter.value,
+  project: projectFilter.value ?? null,
+})
+const captureExecutionListSession = () => ({
+  userId: userStore.user?.id ?? userStore.user?.pk ?? null,
+  accessToken: userStore.accessToken,
+  generation: userStore.getSessionGeneration?.(),
+})
+const executionListSessionMatches = snapshot => String(userStore.user?.id ?? userStore.user?.pk ?? '') === String(snapshot.userId ?? '')
+  && userStore.accessToken === snapshot.accessToken
+  && userStore.getSessionGeneration?.() === snapshot.generation
+
+const loadProjectOptions = async () => {
+  if (executionListUnmounted) return
+  const generation = ++projectListRequestGeneration
+  const session = captureExecutionListSession()
+  const isCurrent = () => !executionListUnmounted
+    && generation === projectListRequestGeneration
+    && executionListSessionMatches(session)
+  try {
+    const res = await getAppProjects({ page_size: 100 })
+    if (!isCurrent()) return
+    projectList.value = res.data.results || res.data || []
+  } catch {
+    // Project options remain empty when unavailable, as on initial load.
+  }
+}
 
 const loadExecutions = async () => {
+  if (executionListUnmounted) return
+  const generation = ++executionListRequestGeneration
+  executionListSearchScope = searchQuery.value
+  const scope = currentExecutionListScope()
+  const scopeKey = JSON.stringify(scope)
+  const session = captureExecutionListSession()
+  const isCurrent = () => !executionListUnmounted
+    && generation === executionListRequestGeneration
+    && scopeKey === JSON.stringify(currentExecutionListScope())
+    && executionListSessionMatches(session)
+  const params = {
+    page: scope.page,
+    page_size: scope.pageSize,
+    search: scope.search,
+    status: scope.status,
+  }
+  if (scope.project) params.project = scope.project
+  if (scope.executionIds.length) params.id__in = scope.executionIds.join(',')
+
   loading.value = true
   try {
-    const params = {
-      page: currentPage.value,
-      page_size: pageSize.value,
-      search: searchQuery.value,
-      status: statusFilter.value
-    }
-    if (projectFilter.value) params.project = projectFilter.value
     const res = await getExecutionList(params)
+    if (!isCurrent()) return
     executions.value = res.data.results || []
     total.value = res.data.count || 0
   } catch (error) {
+    if (!isCurrent()) return
     ElMessage.error(t('appAutomation.execution.loadFailed') + ': ' + (error.message || t('appAutomation.execution.unknownError')))
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -459,9 +517,15 @@ const stopAutoRefresh = () => {
 }
 
 onMounted(() => {
-  getAppProjects({ page_size: 100 }).then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
+  executionListUnmounted = false
+  void loadProjectOptions()
   loadExecutions()
   startAutoRefresh()
+})
+
+watch(() => route.query.execution_ids, () => {
+  currentPage.value = 1
+  loadExecutions()
 })
 
 watch(() => route.query.execution_id, executionId => {
@@ -470,12 +534,29 @@ watch(() => route.query.execution_id, executionId => {
   }
 }, { immediate: true })
 
-watch(() => [userStore.user?.id ?? userStore.user?.pk ?? null, userStore.accessToken], () => {
+watch(() => [
+  userStore.user?.id ?? userStore.user?.pk ?? null,
+  userStore.accessToken,
+  userStore.getSessionGeneration?.(),
+], () => {
   diagnosticDialogVisible.value = false
   clearDiagnostic()
+  executions.value = []
+  total.value = 0
+  projectList.value = []
+  projectFilter.value = null
+  currentPage.value = 1
+  if (!executionListUnmounted) {
+    void loadProjectOptions()
+    loadExecutions()
+  }
 })
 
 onUnmounted(() => {
+  executionListUnmounted = true
+  executionListRequestGeneration += 1
+  projectListRequestGeneration += 1
+  loading.value = false
   stopAutoRefresh()
   clearDiagnostic()
 })

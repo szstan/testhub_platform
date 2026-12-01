@@ -23,5 +23,6 @@ export default {
   warning: '警告',
   selectProject: '选择项目',
   previous: '上一步',
-  next: '下一步'
+  next: '下一步',
+  "retry": "重试"
 }

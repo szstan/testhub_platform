@@ -20,6 +20,7 @@ import configurationModule from './configuration.js'
 import assistantModule from './assistant.js'
 import dataFactoryModule from './data-factory.js'
 import notificationModule from './notification.js'
+import defectsModule from './defects.js'
 import llmJudgeModule from './llm-judge.js'
 import monitorModule from './monitor.js'
 import performanceTestingModule from './performance-testing.js'
@@ -83,6 +84,7 @@ export default {
 
   // Notification Module
   notification: notificationModule,
+  defects: defectsModule,
 
   // LLM Judge Module
   llmJudge: llmJudgeModule,

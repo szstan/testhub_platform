@@ -89,9 +89,27 @@
           </el-col>
           <el-col :xs="24" :md="8">
             <el-form-item label="处理人">
-              <el-select v-model="form.assignee_id" filterable clearable placeholder="请选择处理人" class="full-width">
+              <el-select
+                v-model="form.assignee_id"
+                filterable
+                remote
+                clearable
+                reserve-keyword
+                placeholder="请选择处理人"
+                class="full-width"
+                :disabled="!form.project_id"
+                :remote-method="searchAssignees"
+                :loading="userOptionsLoading"
+                @visible-change="handleAssigneeVisibleChange"
+                @change="handleAssigneeChange"
+              >
                 <el-option v-for="user in users" :key="user.id" :label="user.username || user.name" :value="user.id" />
               </el-select>
+              <el-alert v-if="userOptionsError" class="directory-error" type="error" :title="userOptionsError" :closable="false" show-icon>
+                <template #default>
+                  <el-button size="small" link @click="fetchUsers()">重试</el-button>
+                </template>
+              </el-alert>
             </el-form-item>
           </el-col>
         </el-row>
@@ -174,11 +192,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Back, Upload } from '@element-plus/icons-vue'
 import api from '@/utils/api'
+import * as defectApi from '@/api/defects'
 import { createDefect, getDefect, updateDefect, uploadDefectAttachment } from '@/api/defects'
 import {
   defectTypeOptions,
@@ -194,11 +213,16 @@ const submitting = ref(false)
 const projects = ref([])
 const versions = ref([])
 const users = ref([])
+const userOptionsLoading = ref(false)
+const userOptionsError = ref('')
+const userSearch = ref('')
+const selectedAssignee = ref(null)
 const isEdit = computed(() => Boolean(route.params.id))
 const openedDefect = ref(null)
 const detailLoadFailed = ref(false)
 const canSave = computed(() => !isEdit.value || openedDefect.value?.id === route.params.id)
 let detailRequest = 0
+let disposed = false
 
 const pendingFiles = ref([])
 const existingAttachments = ref([])
@@ -258,21 +282,93 @@ const fetchVersions = async (projectId = form.project_id) => {
   }
 }
 
-const fetchUsers = async () => {
-  try {
-    const response = await api.get('/users/')
-    users.value = normalizeList(response.data)
-  } catch (error) {
-    users.value = []
+let userOptionsRequest = 0
+const assigneePageSize = 20
+const getAssigneeDirectory = (params) => defectApi.getDefectAssignees
+  ? defectApi.getDefectAssignees(params)
+  : api.get('/defects/defects/assignees/', { params })
+
+const mergeAssigneeOptions = (response, selectedId) => {
+  const data = response?.data || {}
+  const options = Array.isArray(data.results) ? [...data.results] : []
+  if (data.selected && String(data.selected.id) === String(selectedId)) options.unshift(data.selected)
+  if (selectedAssignee.value && String(selectedAssignee.value.id) === String(selectedId)) {
+    options.unshift(selectedAssignee.value)
   }
+  return [...new Map(options.filter(user => user?.id).map(user => [String(user.id), user])).values()]
+}
+
+const fetchUsers = async (search = userSearch.value, { clearInvalidSelection = false } = {}) => {
+  if (disposed) return
+  const request = ++userOptionsRequest
+  const projectId = form.project_id
+  const selectedId = form.assignee_id
+  userOptionsError.value = ''
+  if (!projectId) {
+    users.value = []
+    userOptionsLoading.value = false
+    if (clearInvalidSelection) {
+      form.assignee_id = ''
+      selectedAssignee.value = null
+    }
+    return
+  }
+
+  userOptionsLoading.value = true
+  try {
+    const response = await getAssigneeDirectory({
+      page: 1,
+      page_size: assigneePageSize,
+      search: search || undefined,
+      project_id: projectId,
+      selected_id: selectedId || undefined
+    })
+    if (disposed || request !== userOptionsRequest || String(projectId) !== String(form.project_id)) return
+    const data = response?.data || {}
+    const currentSelectedId = form.assignee_id
+    if (selectedId && data.selected && String(currentSelectedId) === String(selectedId)) {
+      selectedAssignee.value = data.selected
+    } else if (selectedId && data.selected === null && clearInvalidSelection && String(currentSelectedId) === String(selectedId)) {
+      form.assignee_id = ''
+      selectedAssignee.value = null
+    }
+    users.value = mergeAssigneeOptions(response, form.assignee_id)
+  } catch (error) {
+    if (!disposed && request === userOptionsRequest && String(projectId) === String(form.project_id)) {
+      if (!users.value.length && selectedAssignee.value) users.value = [selectedAssignee.value]
+      userOptionsError.value = '处理人选项加载失败'
+      ElMessage.error(userOptionsError.value)
+    }
+  } finally {
+    if (request === userOptionsRequest) userOptionsLoading.value = false
+  }
+}
+
+const searchAssignees = (search) => {
+  userSearch.value = search
+  return fetchUsers(search)
+}
+
+const handleAssigneeVisibleChange = (visible) => {
+  if (visible) void fetchUsers()
+}
+
+const handleAssigneeChange = (userId) => {
+  selectedAssignee.value = users.value.find(user => String(user.id) === String(userId)) || null
 }
 
 const handleProjectChange = async () => {
   form.version_id = ''
-  await fetchVersions()
+  users.value = []
+  userSearch.value = ''
+  await Promise.all([
+    fetchVersions(),
+    fetchUsers('', { clearInvalidSelection: true })
+  ])
 }
 
 const loadDefect = async () => {
+  if (disposed) return
   const defectId = route.params.id
   const request = ++detailRequest
   openedDefect.value = null
@@ -280,6 +376,12 @@ const loadDefect = async () => {
   existingAttachments.value = []
   pendingFiles.value = []
   versions.value = []
+  users.value = []
+  userOptionsLoading.value = false
+  userOptionsError.value = ''
+  selectedAssignee.value = null
+  userSearch.value = ''
+  userOptionsRequest++
   Object.assign(form, defaultForm)
   if (!defectId) return
 
@@ -301,10 +403,12 @@ const loadDefect = async () => {
     form.defect_type = data.defect_type || ''
     form.source = data.source || 'manual'
     form.assignee_id = data.assignee?.id || ''
+    selectedAssignee.value = data.assignee || null
+    users.value = data.assignee ? [data.assignee] : []
     form.due_at = data.due_at || ''
     existingAttachments.value = data.attachments || []
     openedDefect.value = { id: defectId, values: buildPayload() }
-    await fetchVersions()
+    await Promise.all([fetchVersions(), fetchUsers()])
   } catch {
     if (request === detailRequest && defectId === route.params.id) detailLoadFailed.value = true
   }
@@ -459,8 +563,14 @@ const submitForm = async () => {
   }
 }
 
+onBeforeUnmount(() => {
+  disposed = true
+  detailRequest += 1
+  userOptionsRequest += 1
+  userOptionsLoading.value = false
+})
 watch(() => route.params.id, loadDefect)
-onMounted(() => Promise.all([fetchProjects(), fetchUsers(), loadDefect()]))
+onMounted(() => Promise.all([fetchProjects(), loadDefect()]))
 </script>
 
 <style lang="scss" scoped>

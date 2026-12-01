@@ -39,7 +39,7 @@ const { useUserStore, api, createPinia, setActivePinia } = await import(pathToFi
 after(() => rm(bundleDir, { recursive: true, force: true }))
 
 const fixtureUser = { id: 1, username: 'auth-fixture', is_admin: false }
-const jwt = (expires, label = 'access') => `header.${Buffer.from(JSON.stringify({ exp: expires, label })).toString('base64url')}.signature`
+const jwt = (expires, label = 'access', claims = { user_id: 1 }) => `header.${Buffer.from(JSON.stringify({ exp: expires, label, ...claims })).toString('base64url')}.signature`
 const response = (config, data = {}, status = 200) => ({ config, data, status, statusText: '', headers: {} })
 const unauthorized = (config) => {
   throw new AxiosError('Unauthorized fixture', 'ERR_BAD_REQUEST', config, {}, response(config, { detail: 'invalid token' }, 401))
@@ -101,6 +101,26 @@ test('startup recovers cookie, profile and the actual JWT expiry', async () => {
   assert.deepEqual(requests, ['/auth/token/refresh/', '/auth/profile/'])
   assert.equal(store.isAuthenticated, true)
   assert.equal(store.tokenExpiresAt, exp * 1000)
+})
+
+test('refresh rejects access tokens without a valid user identity claim', async () => {
+  const exp = Math.floor(Date.now() / 1000) + 3600
+  const requests = []
+  api.defaults.adapter = async (config) => {
+    requests.push(config.url)
+    const claims = requests.length === 1 ? {} : { user_id: null }
+    return response(config, { access: jwt(exp, 'invalid-identity', claims) })
+  }
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    store.applySession({ access: jwt(exp, 'current-session'), user: fixtureUser })
+    await assert.rejects(store.refreshAccessToken(), /Invalid refreshed access token identity/)
+    assert.equal(store.accessToken, '')
+    assert.equal(store.user, null)
+  }
+
+  assert.deepEqual(requests, ['/auth/token/refresh/', '/auth/token/refresh/'])
+  assert.equal(expiredEvents, 2)
 })
 
 test('concurrent 401s share one refresh and all retry successfully', { timeout: 2000 }, async () => {

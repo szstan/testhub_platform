@@ -216,7 +216,8 @@ export default {
     pending: 'Pending',
     processing: 'Processing',
     completed: 'Completed',
-    failed: 'Failed'
+    failed: 'Failed',
+    "contactAdministrator": "AI prompts or models are not configured. Contact your administrator to complete setup."
   },
   generatedTestCases: {
     // Page
@@ -388,7 +389,10 @@ export default {
 
     // Selection
     selectAll: 'Select All',
-    selectedCount: '{count} selected'
+    selectedCount: '{count} selected',
+    "statusRevising": "Revising",
+    "loadingStats": "Loading statistics…",
+    "retryStats": "Retry"
   },
   promptConfig: {
     // Page
