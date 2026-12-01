@@ -151,6 +151,33 @@ def _request_project(api_request):
     return getattr(getattr(api_request, 'collection', None), 'project', None)
 
 
+def can_access_api_request(api_request, user):
+    """Authorize the persisted definition without trusting cached owner/scope data."""
+    from .models import ApiRequest
+
+    request_id = getattr(api_request, 'pk', None)
+    if request_id is None:
+        return False
+    current = ApiRequest.objects.filter(pk=request_id).values(
+        'created_by_id', 'collection_id', 'collection__project_id',
+    ).first()
+    if current is None or current['collection_id'] != getattr(api_request, 'collection_id', None):
+        return False
+    project = _request_project(api_request)
+    project_id = getattr(project, 'pk', None) if project is not None else None
+    if project_id is None and project is not None:
+        project_id = getattr(project, 'id', None)
+    if current['collection__project_id'] != project_id:
+        return False
+    if project is not None:
+        return can_access_api_project(project, user)
+
+    # Ungrouped definitions are author-private even for administrators, matching
+    # ApiRequestViewSet. Query the current actor and owner for queued legacy tasks.
+    actor = _current_active_actor(user)
+    return bool(actor and current['created_by_id'] == actor['pk'])
+
+
 def _sensitive_json_path(path):
     path = str(path or '')
     if '*' in path or '..' in path:
@@ -689,6 +716,8 @@ def execute_api_request(
         return {'success': False, 'error': 'Scheduled HTTP execution only supports HTTP requests'}
     if cancel_check is not None:
         cancel_check()
+    if _request_project(api_request) is None and not can_access_api_request(api_request, executed_by):
+        return {'success': False, 'error': '执行用户已停用或无权使用该私有接口请求'}
     if not can_use_environment(environment, executed_by, project=_request_project(api_request)):
         return {'success': False, 'error': '无权使用该执行环境'}
     runtime_literals = runtime_value_sink if runtime_value_sink is not None else set()
@@ -733,11 +762,9 @@ def execute_api_request(
         # Revalidate mutable actor, project, and environment permissions immediately
         # before durable request acceptance and transport.
         request_project = _request_project(api_request)
-        if request_project is None:
-            if _current_active_actor(executed_by) is None:
-                return {'success': False, 'error': '执行用户已停用或不可用'}
-        elif not can_access_api_project(request_project, executed_by):
-            return {'success': False, 'error': '执行用户已停用或无权访问该接口项目'}
+        if not can_access_api_request(api_request, executed_by):
+            message = '执行用户已停用或无权访问该接口项目' if request_project is not None else '执行用户已停用或无权使用该私有接口请求'
+            return {'success': False, 'error': message}
         if not can_use_environment(environment, executed_by, project=request_project):
             return {'success': False, 'error': '执行用户已停用或无权使用该执行环境'}
 

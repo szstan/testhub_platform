@@ -52,7 +52,7 @@ from .serializers import (
 logger = logging.getLogger(__name__)
 
 from .utils import (
-    can_access_api_project, can_use_environment, execute_assertions, redact_response_data,
+    can_access_api_project, can_access_api_request, can_use_environment, execute_assertions, redact_response_data,
     execute_api_request, execute_test_suite,
 )
 from .case_views import Conflict, TestSuiteCaseActionsMixin, accessible_api_projects
@@ -1593,6 +1593,8 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
             task.test_suite.project if task.test_suite_id
             else getattr(getattr(task.api_request, 'collection', None), 'project', None)
         )
+        if task.task_type == 'API_REQUEST' and task.api_request_id and not can_access_api_request(task.api_request, task.created_by):
+            return Response({'error': '无权执行定时任务关联接口'}, status=status.HTTP_403_FORBIDDEN)
         if not can_use_environment(task.environment, task.created_by, project=task_project):
             return Response({'error': '无权使用定时任务关联环境'}, status=status.HTTP_403_FORBIDDEN)
         

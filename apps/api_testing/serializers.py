@@ -20,7 +20,7 @@ from .models import (
     ScheduledTask, TaskExecutionLog, NotificationLog,
     TaskNotificationSetting, OperationLog, AIServiceConfig,
 )
-from .utils import can_access_api_project, can_use_environment, redact_assertion_results
+from .utils import can_access_api_project, can_access_api_request, can_use_environment, redact_assertion_results
 
 User = get_user_model()
 
@@ -357,6 +357,8 @@ class ScheduledTaskSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'api_request': 'API请求不能为空'})
             if request_obj.request_type != 'HTTP':
                 raise serializers.ValidationError({'api_request': '定时任务仅支持HTTP接口请求'})
+        if request_obj is not None and not can_access_api_request(request_obj, user):
+            raise serializers.ValidationError({'api_request': '无权使用该接口请求'})
 
         project_ids = set()
         if task_type == 'TEST_SUITE' and suite:
