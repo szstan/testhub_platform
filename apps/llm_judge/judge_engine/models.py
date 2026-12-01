@@ -40,6 +40,9 @@ class JudgeVerdict(BaseModel):
     dimensions: list[DimensionScore] = Field(default_factory=list)
     overall_label: Label = "acceptable"
     model: str = ""
+    valid_votes: int = 0
+    failed_votes: int = 0
+    partial: bool = False
 
 
 # ---------- 评分请求 / 响应 ----------

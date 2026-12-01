@@ -1,8 +1,9 @@
-from django.db.models import Q
+from django.db.models import Count, Q
 from rest_framework import serializers
 from .models import Version
 from apps.users.serializers import UserDirectorySerializer
 from apps.projects.models import Project
+from apps.projects.access import writable_projects
 from apps.projects.serializers import ProjectSimpleSerializer
 
 class VersionSerializer(serializers.ModelSerializer):
@@ -10,10 +11,11 @@ class VersionSerializer(serializers.ModelSerializer):
     created_by = UserDirectorySerializer(read_only=True)
     projects = serializers.SerializerMethodField()
     testcases_count = serializers.SerializerMethodField()
+    can_write = serializers.SerializerMethodField()
     
     class Meta:
         model = Version
-        fields = ['id', 'name', 'description', 'is_baseline', 'projects', 'created_by', 'created_at', 'testcases_count']
+        fields = ['id', 'name', 'description', 'is_baseline', 'projects', 'created_by', 'created_at', 'testcases_count', 'can_write']
         read_only_fields = ['id', 'created_at', 'updated_at']
     
     def _visible_projects(self, obj):
@@ -38,6 +40,23 @@ class VersionSerializer(serializers.ModelSerializer):
         return obj.testcases.filter(
             project__in=self._visible_projects(obj).values('pk')
         ).count()
+
+    def get_can_write(self, obj):
+        if hasattr(obj, '_can_write'):
+            return obj._can_write
+
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        projects = obj.projects.all()
+        capabilities = projects.aggregate(
+            total=Count('pk', distinct=True),
+            writable=Count(
+                'pk',
+                filter=Q(pk__in=writable_projects(user).values('pk')),
+                distinct=True,
+            ),
+        )
+        return capabilities['total'] > 0 and capabilities['writable'] == capabilities['total']
 
 class VersionCreateSerializer(serializers.ModelSerializer):
     """版本创建序列化器"""

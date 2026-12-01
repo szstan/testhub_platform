@@ -685,6 +685,8 @@ def execute_api_request(
     """
     if defer_evidence_redaction and (record_history or not include_raw_response):
         raise ValueError('Deferred evidence is only allowed for in-memory case execution')
+    if getattr(api_request, 'request_type', 'HTTP') != 'HTTP':
+        return {'success': False, 'error': 'Scheduled HTTP execution only supports HTTP requests'}
     if cancel_check is not None:
         cancel_check()
     if not can_use_environment(environment, executed_by, project=_request_project(api_request)):

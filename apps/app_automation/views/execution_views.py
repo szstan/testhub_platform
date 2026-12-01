@@ -10,6 +10,7 @@ from rest_framework.filters import SearchFilter
 from django.db import transaction
 from django.db.models import Q
 from django_filters.rest_framework import DjangoFilterBackend
+import django_filters
 from django.utils import timezone
 from django.http import FileResponse, Http404, HttpResponse
 from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
@@ -29,6 +30,40 @@ from apps.app_automation.views.test_case_views import AppPagination
 logger = logging.getLogger(__name__)
 
 
+class ExecutionStatusInFilter(django_filters.BaseInFilter, django_filters.CharFilter):
+    pass
+
+
+class ExecutionIdInFilter(django_filters.BaseInFilter, django_filters.NumberFilter):
+    pass
+
+
+class AppTestExecutionFilter(django_filters.FilterSet):
+    status = django_filters.CharFilter(field_name='status')
+    status__in = ExecutionStatusInFilter(field_name='status', lookup_expr='in')
+    result = django_filters.ChoiceFilter(
+        choices=(('passed', 'Passed'), ('failed', 'Failed')),
+        method='filter_result',
+    )
+    id = django_filters.NumberFilter(field_name='pk')
+    id__in = ExecutionIdInFilter(field_name='pk', lookup_expr='in')
+    test_case = django_filters.NumberFilter(field_name='test_case_id')
+    test_case__in = ExecutionIdInFilter(field_name='test_case_id', lookup_expr='in')
+    device = django_filters.NumberFilter(field_name='device_id')
+    device__in = ExecutionIdInFilter(field_name='device_id', lookup_expr='in')
+
+    class Meta:
+        model = AppTestExecution
+        fields = []
+
+    def filter_result(self, queryset, name, value):
+        legacy_status = 'success' if value == 'passed' else 'failed'
+        return queryset.filter(
+            Q(status='completed', result=value)
+            | (Q(status=legacy_status) & (Q(result__isnull=True) | Q(result='')))
+        )
+
+
 def _is_asgi_http_request(request):
     """Return whether the Django request was created by the ASGI handler."""
     django_request = getattr(request, '_request', request)
@@ -42,7 +77,7 @@ class AppTestExecutionViewSet(viewsets.ModelViewSet):
     serializer_class = AppTestExecutionSerializer
     permission_classes = [IsAuthenticated]
     http_method_names = ['get', 'post', 'head', 'options']
-    filterset_fields = ['status', 'test_case', 'device']
+    filterset_class = AppTestExecutionFilter
     search_fields = ['test_case__name', 'device__name', 'device__device_id', 'user__username']
     pagination_class = AppPagination
     

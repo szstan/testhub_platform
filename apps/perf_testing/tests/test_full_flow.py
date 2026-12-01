@@ -601,16 +601,18 @@ class EngineIntegrationTest(MockServerMixin, PerfTestBase):
         self.assertIn(execution.status, PerfExecution.FINAL_STATUSES)
 
     def test_stop_execution_no_pid(self):
-        """异常：压测中途停止（无 PID 记录）-> 直接标记 STOPPED。"""
+        """缺少 PID 不能证明工作进程未启动，保留 STOPPING 并允许稍后重试。"""
         scenario = self._scenario(self.project, self.user)
         self._step(scenario, 'ping', f'{self.base_url}/api/ping')
         execution = create_execution(scenario)
         execution.status = 'RUNNING'
         execution.save(update_fields=['status'])
         ok, msg = stop_execution(execution)
-        self.assertTrue(ok)
+        self.assertFalse(ok)
+        self.assertIn('PID', msg)
         execution.refresh_from_db()
-        self.assertEqual(execution.status, 'STOPPED')
+        self.assertEqual(execution.status, 'STOPPING')
+        self.assertIsNone(execution.end_time)
 
     def test_delete_cleans_artifacts(self):
         """异常：删除执行后产物目录同步清理。"""

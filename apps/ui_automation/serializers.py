@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from django.db import transaction
 from django.utils import timezone
 from .models import (
     UiProject, LocatorStrategy, Element, TestScript, TestSuite,
@@ -318,20 +319,73 @@ class TestSuiteSerializer(serializers.ModelSerializer):
         return obj.suite_test_cases.count()
 
 
-class TestSuiteCreateSerializer(serializers.ModelSerializer):
+class SuiteMembershipSerializer(serializers.ModelSerializer):
+    """Persist metadata and an explicitly supplied ordered membership atomically."""
+    test_case_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False, allow_empty=True, max_length=5000, write_only=True,
+    )
+
+    def validate_test_case_ids(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError('测试用例不能重复')
+        return value
+
+    def _check_members(self, project, case_ids):
+        _ensure_project_access(self, project)
+        found = list(TestCase.objects.select_for_update().filter(
+            project=project, pk__in=case_ids,
+        ).order_by('pk').values_list('pk', flat=True))
+        if len(found) != len(case_ids):
+            raise serializers.ValidationError({'test_case_ids': '所有测试用例必须存在且属于同一 UI 项目'})
+
+    @staticmethod
+    def _replace_members(instance, case_ids):
+        instance.suite_test_cases.all().delete()
+        TestSuiteTestCase.objects.bulk_create([
+            TestSuiteTestCase(test_suite=instance, test_case_id=case_id, order=order)
+            for order, case_id in enumerate(case_ids)
+        ])
+
+    @transaction.atomic
+    def create(self, validated_data):
+        case_ids = validated_data.pop('test_case_ids', [])
+        self._check_members(validated_data['project'], case_ids)
+        instance = super().create(validated_data)
+        self._replace_members(instance, case_ids)
+        return instance
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        # Suite submission takes the same row lock before creating its snapshot.
+        # Neither path can observe a half-replaced ordered membership.
+        instance = TestSuite.objects.select_for_update().get(pk=instance.pk)
+        _ensure_project_access(self, instance.project)
+        case_ids = validated_data.pop('test_case_ids', serializers.empty)
+        if case_ids is not serializers.empty:
+            if instance.executions.filter(status__in=['PENDING', 'RUNNING']).exists():
+                raise serializers.ValidationError({'test_case_ids': '套件正在执行，请等待执行结束后修改用例'})
+            self._check_members(instance.project, case_ids)
+        instance = super().update(instance, validated_data)
+        if case_ids is not serializers.empty:
+            self._replace_members(instance, case_ids)
+        return instance
+
+
+class TestSuiteCreateSerializer(SuiteMembershipSerializer):
     class Meta:
         model = TestSuite
-        fields = ('id', 'project', 'name', 'description')
+        fields = ('id', 'project', 'name', 'description', 'test_case_ids')
         read_only_fields = ('id',)
 
     def validate_project(self, value):
         return _ensure_project_access(self, value)
 
 
-class TestSuiteUpdateSerializer(serializers.ModelSerializer):
+class TestSuiteUpdateSerializer(SuiteMembershipSerializer):
     class Meta:
         model = TestSuite
-        fields = ('name', 'description')
+        fields = ('name', 'description', 'test_case_ids')
 
 
 class TestSuiteWithScriptsSerializer(serializers.ModelSerializer):

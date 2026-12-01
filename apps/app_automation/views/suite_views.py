@@ -6,7 +6,9 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.filters import SearchFilter
 from django_filters.rest_framework import DjangoFilterBackend
+import django_filters
 from django.db import transaction
+from django.db.models import Q
 from apps.quality_intelligence.services.redaction import redact_text
 import logging
 import re
@@ -34,13 +36,41 @@ from ..serializers import (
 logger = logging.getLogger(__name__)
 
 
+class SuiteStatusInFilter(django_filters.BaseInFilter, django_filters.CharFilter):
+    pass
+
+
+class AppTestSuiteFilter(django_filters.FilterSet):
+    project = django_filters.NumberFilter(field_name='project_id')
+    execution_status = django_filters.CharFilter(field_name='execution_status')
+    execution_status__in = SuiteStatusInFilter(field_name='execution_status', lookup_expr='in')
+    execution_result = django_filters.ChoiceFilter(
+        choices=(('passed', 'Passed'), ('failed', 'Failed')),
+        method='filter_execution_result',
+    )
+
+    class Meta:
+        model = AppTestSuite
+        fields = []
+
+    def filter_execution_result(self, queryset, name, value):
+        legacy_status = 'success' if value == 'passed' else 'failed'
+        return queryset.filter(
+            Q(execution_status='completed', execution_result=value)
+            | (
+                Q(execution_status=legacy_status)
+                & (Q(execution_result__isnull=True) | Q(execution_result=''))
+            )
+        )
+
+
 class AppTestSuiteViewSet(viewsets.ModelViewSet):
     """APP测试套件 ViewSet"""
     queryset = AppTestSuite.objects.all()
     permission_classes = [IsAuthenticated]
     pagination_class = AppPagination
     filter_backends = [DjangoFilterBackend, SearchFilter]
-    filterset_fields = ['project']
+    filterset_class = AppTestSuiteFilter
     search_fields = ['name', 'description']
 
     def get_serializer_class(self):

@@ -15,6 +15,7 @@ from django.db.models import BigIntegerField, CharField, Count, Max, Min, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce
 from apps.projects.access import user_can_write_project, writable_projects
+from apps.projects.models import Project, ProjectMember
 from .models import (
     ExecutionArtifact,
     ExecutionAttempt,
@@ -101,7 +102,9 @@ from apps.testcases.models import TestCase
 from apps.projects.models import Project
 from apps.requirement_analysis.models import BusinessRequirement
 from apps.defects.models import Defect
+from apps.users.models import User
 from apps.users.permissions import CIServiceTokenPermission
+from apps.users.serializers import UserSimpleSerializer
 
 
 def _integer_parameter(params, name, *, default=None, minimum=1, maximum=2 ** 63 - 1, required=False):
@@ -122,6 +125,19 @@ def _integer_parameter(params, name, *, default=None, minimum=1, maximum=2 ** 63
     if not minimum <= number <= maximum:
         raise ValidationError({name: f'参数必须在 {minimum} 到 {maximum} 之间'})
     return number
+
+
+def _ensure_project_write(user, project, detail='没有权限管理该项目'):
+    if project is None or not user_can_write_project(user, project):
+        raise PermissionDenied(detail)
+
+
+def _ensure_global_or_project_write(user, project, detail='没有权限管理该项目'):
+    if project is None:
+        if not getattr(user, 'is_staff', False) and not getattr(user, 'is_superuser', False):
+            raise PermissionDenied(detail)
+        return
+    _ensure_project_write(user, project, detail)
 
 
 class ExecutionPagination(PageNumberPagination):
@@ -472,7 +488,9 @@ class TestPlanViewSet(viewsets.ModelViewSet):
     """
     测试计划视图集
     """
-    queryset = TestPlan.objects.all().order_by('-created_at')
+    queryset = TestPlan.objects.select_related('version', 'creator').prefetch_related(
+        'projects', 'assignees',
+    ).order_by('-created_at')
     serializer_class = TestPlanSerializer
 
     def get_queryset(self):
@@ -484,6 +502,54 @@ class TestPlanViewSet(viewsets.ModelViewSet):
         if self.action == 'retrieve':
             return TestPlanDetailSerializer
         return TestPlanSerializer
+
+    def _eligible_assignee_ids(self, project_ids, candidate_ids=None):
+        project_ids = set(project_ids)
+        if not project_ids:
+            return set()
+        candidate_ids = None if candidate_ids is None else set(candidate_ids)
+        accessible_by_user = {}
+
+        for project_id, owner_id in Project.objects.filter(pk__in=project_ids).values_list('pk', 'owner_id'):
+            if candidate_ids is None or owner_id in candidate_ids:
+                accessible_by_user.setdefault(owner_id, set()).add(project_id)
+
+        memberships = ProjectMember.objects.filter(project_id__in=project_ids)
+        if candidate_ids is not None:
+            memberships = memberships.filter(user_id__in=candidate_ids)
+        for project_id, user_id in memberships.values_list('project_id', 'user_id'):
+            accessible_by_user.setdefault(user_id, set()).add(project_id)
+
+        eligible_ids = {
+            user_id for user_id, accessible_ids in accessible_by_user.items()
+            if project_ids.issubset(accessible_ids)
+        }
+        privileged_users = User.objects.filter(is_active=True).filter(
+            Q(is_staff=True) | Q(is_superuser=True)
+        )
+        if candidate_ids is not None:
+            privileged_users = privileged_users.filter(pk__in=candidate_ids)
+        eligible_ids.update(privileged_users.values_list('pk', flat=True))
+        return set(User.objects.filter(is_active=True, pk__in=eligible_ids).values_list('pk', flat=True))
+
+    def _validate_assignee_users(self, users, project_ids):
+        requested_ids = {user.pk for user in users}
+        if not requested_ids:
+            return
+        eligible_ids = self._eligible_assignee_ids(project_ids, requested_ids)
+        if eligible_ids != requested_ids:
+            raise ValidationError({'assignees': '指派用户必须能访问全部所选项目'})
+
+    @action(detail=False, methods=['get'], url_path='eligible-assignees')
+    def eligible_assignees(self, request):
+        raw_project_ids = request.query_params.getlist('project_ids')
+        if not raw_project_ids:
+            return Response([])
+        project_ids = self._validate_project_ids(raw_project_ids)
+        assignees = User.objects.filter(
+            is_active=True, pk__in=self._eligible_assignee_ids(project_ids),
+        ).order_by('username', 'pk')
+        return Response(UserSimpleSerializer(assignees, many=True).data)
 
     def _validate_project_ids(self, project_ids):
         try:
@@ -601,6 +667,8 @@ class TestPlanViewSet(viewsets.ModelViewSet):
         project_ids = self.request.data.get('projects', [])
         testcase_ids = self.request.data.get('testcases', [])
         project_ids = self._validate_project_ids(project_ids)
+        if 'assignees' in serializer.validated_data:
+            self._validate_assignee_users(serializer.validated_data['assignees'], project_ids)
         version = self._resolve_version(self.request.data.get('version'))
         self._validate_version(version, project_ids)
         test_plan = serializer.save(creator=self.request.user, version=version)
@@ -669,11 +737,11 @@ class TestPlanViewSet(viewsets.ModelViewSet):
             else list(current_plan.test_runs.values_list('run_cases__testcase_id', flat=True).distinct())
         )
         project_ids = self._validate_project_ids(project_ids)
+        assignees = serializer.validated_data.get('assignees', current_plan.assignees.all())
+        self._validate_assignee_users(assignees, project_ids)
         self._validate_version(version, project_ids)
         test_plan = serializer.save(version=version)
         self._sync_test_runs(test_plan, project_ids, testcase_ids)
-        if 'assignees' in self.request.data:
-            test_plan.assignees.set(self.request.data.get('assignees') or [])
 
 
 class TestRunViewSet(viewsets.ModelViewSet):
@@ -1304,10 +1372,21 @@ class ExecutionBuildViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         project = serializer.validated_data['project']
+        _ensure_project_write(self.request.user, project, '没有权限创建该项目的构建')
         version = serializer.validated_data.get('version')
         if version is not None and not version.projects.filter(pk=project.pk).exists():
             raise ValidationError({'version': '版本不属于所选项目'})
         serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        _ensure_project_write(self.request.user, serializer.instance.project, '没有权限修改该项目的构建')
+        project = serializer.validated_data.get('project', serializer.instance.project)
+        _ensure_project_write(self.request.user, project, '没有权限修改该项目的构建')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_project_write(self.request.user, instance.project, '没有权限删除该项目的构建')
+        instance.delete()
 
     @action(detail=False, methods=['get'])
     def coverage(self, request):
@@ -1320,6 +1399,7 @@ class ExecutionBuildViewSet(viewsets.ModelViewSet):
         if version_id is not None and not Version.objects.filter(pk=version_id, projects__pk=project_id).exists():
             raise ValidationError({'version': '版本不属于所选项目'})
         return Response(requirement_coverage(project_id, version_id))
+
 
 
 class RequirementTestCaseLinkViewSet(viewsets.ModelViewSet):
@@ -1343,9 +1423,18 @@ class RequirementTestCaseLinkViewSet(viewsets.ModelViewSet):
         test_case = serializer.validated_data['test_case']
         if requirement.analysis.document.project_id != test_case.project_id:
             raise ValidationError('需求和测试用例必须属于同一项目')
-        if not accessible_execution_projects(self.request.user).filter(pk=test_case.project_id).exists():
-            raise PermissionDenied('没有权限关联该项目')
+        _ensure_project_write(self.request.user, test_case.project, '没有权限关联该项目')
         serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        _ensure_project_write(self.request.user, serializer.instance.test_case.project, '没有权限修改该项目关联')
+        test_case = serializer.validated_data.get('test_case', serializer.instance.test_case)
+        _ensure_project_write(self.request.user, test_case.project, '没有权限修改该项目关联')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_project_write(self.request.user, instance.test_case.project, '没有权限删除该项目关联')
+        instance.delete()
 
 
 class TestCaseDefectLinkViewSet(viewsets.ModelViewSet):
@@ -1368,9 +1457,19 @@ class TestCaseDefectLinkViewSet(viewsets.ModelViewSet):
         defect = serializer.validated_data['defect']
         if test_case.project_id != defect.project_id:
             raise ValidationError('测试用例和缺陷必须属于同一项目')
-        if not accessible_execution_projects(self.request.user).filter(pk=test_case.project_id).exists():
-            raise PermissionDenied('没有权限关联该项目')
+        _ensure_project_write(self.request.user, test_case.project, '没有权限关联该项目')
         serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        _ensure_project_write(self.request.user, serializer.instance.test_case.project, '没有权限修改该项目关联')
+        test_case = serializer.validated_data.get('test_case', serializer.instance.test_case)
+        _ensure_project_write(self.request.user, test_case.project, '没有权限修改该项目关联')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_project_write(self.request.user, instance.test_case.project, '没有权限删除该项目关联')
+        instance.delete()
+
 
 
 class ExecutionRequirementLinkViewSet(viewsets.ModelViewSet):
@@ -1391,7 +1490,18 @@ class ExecutionRequirementLinkViewSet(viewsets.ModelViewSet):
         requirement = serializer.validated_data['requirement']
         if requirement.analysis.document.project_id != job.project_id:
             raise ValidationError('需求和执行任务必须属于同一项目')
+        _ensure_project_write(self.request.user, job.project, '没有权限关联该项目')
         serializer.save()
+
+    def perform_update(self, serializer):
+        _ensure_project_write(self.request.user, serializer.instance.job.project, '没有权限修改该项目关联')
+        job = serializer.validated_data.get('job', serializer.instance.job)
+        _ensure_project_write(self.request.user, job.project, '没有权限修改该项目关联')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_project_write(self.request.user, instance.job.project, '没有权限删除该项目关联')
+        instance.delete()
 
 
 class ExecutionDefectLinkViewSet(viewsets.ModelViewSet):
@@ -1412,7 +1522,19 @@ class ExecutionDefectLinkViewSet(viewsets.ModelViewSet):
         defect = serializer.validated_data['defect']
         if defect.project_id != job.project_id:
             raise ValidationError('缺陷和执行任务必须属于同一项目')
+        _ensure_project_write(self.request.user, job.project, '没有权限关联该项目')
         serializer.save()
+
+    def perform_update(self, serializer):
+        _ensure_project_write(self.request.user, serializer.instance.job.project, '没有权限修改该项目关联')
+        job = serializer.validated_data.get('job', serializer.instance.job)
+        _ensure_project_write(self.request.user, job.project, '没有权限修改该项目关联')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_project_write(self.request.user, instance.job.project, '没有权限删除该项目关联')
+        instance.delete()
+
 
 
 class TestCaseRevisionViewSet(viewsets.ReadOnlyModelViewSet):
@@ -1634,18 +1756,21 @@ class ExecutionProfileViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         project = serializer.validated_data['project']
-        if not accessible_execution_projects(self.request.user).filter(pk=project.pk).exists():
-            raise PermissionDenied('没有权限创建该项目的执行配置')
+        _ensure_project_write(self.request.user, project, '没有权限创建该项目的执行配置')
         version = serializer.validated_data.get('version')
         if version is not None and not version.projects.filter(pk=project.pk).exists():
             raise ValidationError({'version': '版本不属于所选项目'})
         serializer.save(created_by=self.request.user)
 
     def perform_update(self, serializer):
-        project = serializer.validated_data.get('project', self.get_object().project)
-        if not accessible_execution_projects(self.request.user).filter(pk=project.pk).exists():
-            raise PermissionDenied('没有权限修改该项目的执行配置')
+        _ensure_project_write(self.request.user, serializer.instance.project, '没有权限修改该项目的执行配置')
+        project = serializer.validated_data.get('project', serializer.instance.project)
+        _ensure_project_write(self.request.user, project, '没有权限修改该项目的执行配置')
         serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_project_write(self.request.user, instance.project, '没有权限删除该项目的执行配置')
+        instance.delete()
 
 
 class ExecutionRetryPolicyViewSet(viewsets.ModelViewSet):
@@ -1665,10 +1790,12 @@ class ExecutionRetryPolicyViewSet(viewsets.ModelViewSet):
             project = serializer.validated_data.get('project')
             profile = serializer.validated_data.get('profile')
         else:
+            _ensure_project_write(self.request.user, serializer.instance.project, '没有权限管理该项目的重试策略')
             project = serializer.validated_data.get('project', serializer.instance.project)
             profile = serializer.validated_data.get('profile', serializer.instance.profile)
-        if project is None or not accessible_execution_projects(self.request.user).filter(pk=project.pk).exists():
-            raise PermissionDenied('没有权限管理该项目的重试策略')
+        if project is None:
+            raise PermissionDenied('执行配置项目不能为空')
+        _ensure_project_write(self.request.user, project, '没有权限管理该项目的重试策略')
         if profile is not None and profile.project_id != project.pk:
             raise ValidationError({'profile': '执行配置不属于所选项目'})
 
@@ -1679,6 +1806,10 @@ class ExecutionRetryPolicyViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         self._validate_scope(serializer)
         serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_project_write(self.request.user, instance.project, '没有权限删除该项目的重试策略')
+        instance.delete()
 
 
 class ExecutionQualityGateEvaluationViewSet(viewsets.ReadOnlyModelViewSet):
@@ -1710,7 +1841,7 @@ class ExecutionAISuggestionViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         project = Project.objects.filter(
             pk=request.data.get('project'),
-            pk__in=accessible_execution_projects(request.user).values('pk'),
+            pk__in=writable_projects(request.user).values('pk'),
         ).first()
         if project is None:
             return Response({'detail': '项目不存在或无权限'}, status=status.HTTP_404_NOT_FOUND)
@@ -1757,6 +1888,7 @@ class ExecutionAISuggestionViewSet(viewsets.ModelViewSet):
 
     def _review(self, request, pk, review_status):
         suggestion = self.get_object()
+        _ensure_project_write(request.user, suggestion.project, '没有权限审核该项目的 AI 建议')
         try:
             suggestion = review_ai_suggestion(
                 suggestion,
@@ -1862,9 +1994,18 @@ class ExecutionDatasetViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         project = serializer.validated_data['project']
-        if not accessible_execution_projects(self.request.user).filter(pk=project.pk).exists():
-            raise PermissionDenied('没有权限创建该项目的数据集')
+        _ensure_project_write(self.request.user, project, '没有权限创建该项目的数据集')
         serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        _ensure_project_write(self.request.user, serializer.instance.project, '没有权限修改该项目的数据集')
+        project = serializer.validated_data.get('project', serializer.instance.project)
+        _ensure_project_write(self.request.user, project, '没有权限修改该项目的数据集')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_project_write(self.request.user, instance.project, '没有权限删除该项目的数据集')
+        instance.delete()
 
 
 class ExecutionDataMatrixViewSet(viewsets.ModelViewSet):
@@ -1880,6 +2021,22 @@ class ExecutionDataMatrixViewSet(viewsets.ModelViewSet):
         return self.queryset.filter(
             dataset__project__in=accessible_execution_projects(self.request.user)
         ).distinct()
+
+    def _ensure_matrix_write(self, dataset):
+        _ensure_project_write(self.request.user, getattr(dataset, 'project', None), '没有权限管理该项目的数据矩阵')
+
+    def perform_create(self, serializer):
+        self._ensure_matrix_write(serializer.validated_data['dataset'])
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._ensure_matrix_write(serializer.instance.dataset)
+        self._ensure_matrix_write(serializer.validated_data.get('dataset', serializer.instance.dataset))
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._ensure_matrix_write(instance.dataset)
+        instance.delete()
 
 
 class ExecutionFixtureViewSet(viewsets.ReadOnlyModelViewSet):
@@ -1897,6 +2054,7 @@ class ExecutionFixtureViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=['post'])
     def cleanup(self, request, pk=None):
         fixture = self.get_object()
+        _ensure_project_write(request.user, fixture.project, '没有权限清理该项目的执行 fixture')
         from .datasets import cleanup_fixture
         result = cleanup_fixture(fixture)
         return Response(result)
@@ -1916,7 +2074,19 @@ class ExecutionNotificationSubscriptionViewSet(viewsets.ModelViewSet):
         return self.queryset.filter(project__in=accessible_execution_projects(self.request.user)).distinct()
 
     def perform_create(self, serializer):
+        project = serializer.validated_data['project']
+        _ensure_project_write(self.request.user, project, '没有权限创建该项目的通知订阅')
         serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        _ensure_project_write(self.request.user, serializer.instance.project, '没有权限修改该项目的通知订阅')
+        project = serializer.validated_data.get('project', serializer.instance.project)
+        _ensure_project_write(self.request.user, project, '没有权限修改该项目的通知订阅')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_project_write(self.request.user, instance.project, '没有权限删除该项目的通知订阅')
+        instance.delete()
 
 
 class ExecutionNotificationEventViewSet(viewsets.ReadOnlyModelViewSet):
@@ -1949,6 +2119,15 @@ class ExecutionPluginManifestViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         project = serializer.validated_data.get('project')
-        if project is not None and not accessible_execution_projects(self.request.user).filter(pk=project.pk).exists():
-            raise PermissionDenied('没有权限创建该项目插件声明')
+        _ensure_global_or_project_write(self.request.user, project, '没有权限创建该插件声明')
         serializer.save()
+
+    def perform_update(self, serializer):
+        _ensure_global_or_project_write(self.request.user, serializer.instance.project, '没有权限修改该插件声明')
+        project = serializer.validated_data.get('project', serializer.instance.project)
+        _ensure_global_or_project_write(self.request.user, project, '没有权限修改该插件声明')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        _ensure_global_or_project_write(self.request.user, instance.project, '没有权限删除该插件声明')
+        instance.delete()

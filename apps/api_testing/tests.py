@@ -1203,7 +1203,7 @@ def test_execute_api_request_runs_cancel_check_before_network():
     cancel_check = Mock(side_effect=RuntimeError('lease lost'))
     with patch('requests.request') as http_request:
         with pytest.raises(RuntimeError, match='lease lost'):
-            execute_api_request(Mock(), None, Mock(), cancel_check=cancel_check)
+            execute_api_request(Mock(request_type='HTTP'), None, Mock(), cancel_check=cancel_check)
 
     cancel_check.assert_called_once_with()
     http_request.assert_not_called()

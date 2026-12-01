@@ -340,21 +340,28 @@ class ScheduledTaskSerializer(serializers.ModelSerializer):
             if attrs['execute_at'] <= timezone.now():
                 raise serializers.ValidationError("执行时间必须大于当前时间")
 
-        # 验证任务类型配置
-        task_type = attrs.get('task_type')
-        if task_type == 'TEST_SUITE' and not attrs.get('test_suite'):
-            raise serializers.ValidationError("测试套件不能为空")
+        # Validate the effective task type and request on partial updates too.
+        task_type = attrs.get('task_type', getattr(self.instance, 'task_type', None))
+        if task_type not in {'TEST_SUITE', 'API_REQUEST'}:
+            raise serializers.ValidationError({'task_type': '不支持的定时任务类型'})
+
         request = self.context.get('request')
         user = getattr(request, 'user', None)
-        suite = attrs.get('test_suite') or getattr(self.instance, 'test_suite', None)
-        request_obj = attrs.get('api_request') or getattr(self.instance, 'api_request', None)
-        environment = attrs.get('environment') or getattr(self.instance, 'environment', None)
-        if task_type == 'API_REQUEST' and not request_obj:
-            raise serializers.ValidationError("API请求不能为空")
+        suite = attrs.get('test_suite', getattr(self.instance, 'test_suite', None))
+        request_obj = attrs.get('api_request', getattr(self.instance, 'api_request', None))
+        environment = attrs.get('environment', getattr(self.instance, 'environment', None))
+        if task_type == 'TEST_SUITE' and not suite:
+            raise serializers.ValidationError({'test_suite': '测试套件不能为空'})
+        if task_type == 'API_REQUEST':
+            if not request_obj:
+                raise serializers.ValidationError({'api_request': 'API请求不能为空'})
+            if request_obj.request_type != 'HTTP':
+                raise serializers.ValidationError({'api_request': '定时任务仅支持HTTP接口请求'})
+
         project_ids = set()
-        if suite:
+        if task_type == 'TEST_SUITE' and suite:
             project_ids.add(suite.project_id)
-        if request_obj:
+        if task_type == 'API_REQUEST' and request_obj:
             project_ids.add(getattr(getattr(request_obj, 'collection', None), 'project_id', None))
         if environment and environment.project_id:
             project_ids.add(environment.project_id)

@@ -10,6 +10,7 @@
 3. 独立进程可以被 SIGTERM 精确停止，并且进程崩溃不会带走整个 web 服务。
 """
 import asyncio
+import errno
 import logging
 import os
 import queue
@@ -46,6 +47,132 @@ def _close_stale_connections():
 HEARTBEAT_TIMEOUT = 90
 #: 优雅停止后等待子进程退出的秒数，超时则 SIGKILL
 STOP_GRACE_SECONDS = 15
+STOP_FORCE_WAIT_SECONDS = 5
+STOP_POLL_INTERVAL = 0.1
+
+_WORKER_REAPER_LOCK = threading.Lock()
+_WORKER_REAPER_PROCESSES = {}
+_WORKER_REAPER_MONITOR = None
+_WORKER_REAPER_WAKE = threading.Event()
+
+
+def _finish_worker_reaping(process, state):
+    state['exited'].set()
+    with _WORKER_REAPER_LOCK:
+        if _WORKER_REAPER_PROCESSES.get(process) is state:
+            del _WORKER_REAPER_PROCESSES[process]
+
+
+def _poll_worker_reaper_fallbacks():
+    # Keep the parent-owned monitor available before and between child launches.
+    # An idle monitor sleeps until a fallback is registered, without polling.
+    while True:
+        with _WORKER_REAPER_LOCK:
+            _WORKER_REAPER_WAKE.clear()
+            pending = [
+                (process, state)
+                for process, state in _WORKER_REAPER_PROCESSES.items()
+                if state['fallback']
+            ]
+
+        for process, state in pending:
+            try:
+                returncode = process.poll()
+            except Exception:  # noqa: BLE001 - keep the handle for the next nonblocking poll
+                logger.exception('压测 worker pid=%s 的后台回收探测失败', process.pid)
+                continue
+            if returncode is not None:
+                _finish_worker_reaping(process, state)
+        _WORKER_REAPER_WAKE.wait(0.05 if pending else None)
+
+
+def _ensure_worker_reaper_monitor():
+    global _WORKER_REAPER_MONITOR
+
+    _WORKER_REAPER_WAKE.set()
+    with _WORKER_REAPER_LOCK:
+        if (_WORKER_REAPER_MONITOR is not None
+                and _WORKER_REAPER_MONITOR.is_alive()):
+            return True
+        for attempt in range(3):
+            monitor = None
+            try:
+                monitor = threading.Thread(
+                    target=_poll_worker_reaper_fallbacks,
+                    name='perf-worker-reaper-fallback',
+                    daemon=True,
+                )
+                _WORKER_REAPER_MONITOR = monitor
+                monitor.start()
+                return True
+            except Exception:  # noqa: BLE001 - no child may launch without a live monitor
+                if _WORKER_REAPER_MONITOR is monitor:
+                    _WORKER_REAPER_MONITOR = None
+                logger.exception('无法启动压测 worker 后台回收探测线程')
+                if attempt < 2:
+                    time.sleep(0.01)
+        return False
+
+
+def _wait_for_worker_exit(process, state):
+    delay = 0.1
+    while not state['exited'].is_set():
+        try:
+            process.wait()
+        except Exception:  # noqa: BLE001 - retry and retain the Popen for reaping
+            logger.exception('等待压测 worker pid=%s 退出失败，将重试', process.pid)
+            with _WORKER_REAPER_LOCK:
+                if _WORKER_REAPER_PROCESSES.get(process) is state:
+                    state['fallback'] = True
+            _ensure_worker_reaper_monitor()
+            if state['exited'].wait(delay):
+                return
+            delay = min(delay * 2, 5.0)
+        else:
+            _finish_worker_reaping(process, state)
+            return
+
+
+def _start_worker_reaper(process):
+    with _WORKER_REAPER_LOCK:
+        state = {'exited': threading.Event(), 'fallback': False}
+        _WORKER_REAPER_PROCESSES[process] = state
+        retry_monitor = any(
+            pending_state['fallback']
+            for pending_process, pending_state in _WORKER_REAPER_PROCESSES.items()
+            if pending_process is not process
+        )
+
+    if retry_monitor:
+        _ensure_worker_reaper_monitor()
+
+    for attempt in range(3):
+        try:
+            waiter = threading.Thread(
+                target=_wait_for_worker_exit,
+                args=(process, state),
+                name=f'perf-worker-reaper-{process.pid}',
+                daemon=True,
+            )
+            waiter.start()
+            return
+        except Exception:  # noqa: BLE001 - launch is still valid; try and then poll
+            logger.exception('无法启动压测 worker pid=%s 的 wait 线程', process.pid)
+            if attempt < 2:
+                time.sleep(0.01)
+
+    with _WORKER_REAPER_LOCK:
+        if _WORKER_REAPER_PROCESSES.get(process) is state:
+            state['fallback'] = True
+    try:
+        returncode = process.poll()
+    except Exception:  # noqa: BLE001 - the monitor will retry this nonblocking probe
+        logger.exception('压测 worker pid=%s 启动回收线程失败后探测异常', process.pid)
+    else:
+        if returncode is not None:
+            _finish_worker_reaping(process, state)
+            return
+    _ensure_worker_reaper_monitor()
 
 
 def _target_network_error(host):
@@ -516,6 +643,8 @@ def spawn_execution(execution):
     child_env['PYTHONUTF8'] = '1'
 
     try:
+        if not _ensure_worker_reaper_monitor():
+            raise RuntimeError('无法启动压测 worker 回收线程，未创建子进程')
         with open(log_path, 'ab') as log_fh:
             proc = subprocess.Popen(
                 cmd,
@@ -532,9 +661,12 @@ def spawn_execution(execution):
         execution.save(update_fields=['status', 'error_message', 'end_time'])
         raise
 
-    execution.process_pid = proc.pid
-    execution.heartbeat_at = timezone.now()
-    execution.save(update_fields=['process_pid', 'heartbeat_at'])
+    try:
+        execution.process_pid = proc.pid
+        execution.heartbeat_at = timezone.now()
+        execution.save(update_fields=['process_pid', 'heartbeat_at'])
+    finally:
+        _start_worker_reaper(proc)
     logger.info('压测 %s 子进程已启动 pid=%s', execution.execution_no, proc.pid)
     return execution
 
@@ -737,57 +869,363 @@ def debug_run(scenario, max_steps=50):
 
 
 def stop_execution(execution, graceful=True):
-    """请求停止压测：先 SIGTERM，宽限期后仍存活则 SIGKILL。"""
+    """Stop only this execution's verified worker session and finalize after it empties."""
     from ..models import PerfExecution
 
     if execution.status in PerfExecution.FINAL_STATUSES:
         return False, '执行已结束，无需停止'
 
-    execution.status = 'STOPPING'
-    execution.save(update_fields=['status'])
-
     pid = execution.process_pid
-    if not pid:
-        _finalize_orphan(execution, 'STOPPED', '未记录子进程 PID，直接标记为已停止')
-        return True, '未找到子进程，已直接标记为停止'
+    process = None
+    process_state = None
+    if (execution.worker_host or '').casefold() != _hostname().casefold():
+        return False, '执行工作机与当前工作机不一致，拒绝终止该进程'
+    if pid is not None:
+        process, process_state = _get_owned_worker_process(execution)
+        if process_state == 'unverified':
+            return False, '无法验证子进程归属，未发送停止信号'
+        if process_state == 'mismatch':
+            return False, 'PID 当前不属于此压测执行，未发送停止信号'
 
-    if not _pid_alive(pid):
-        _finalize_orphan(execution, 'STOPPED', '子进程已不存在')
-        return True, '子进程已退出，已标记为停止'
+    if not _mark_stop_requested(execution, pid):
+        return False, '执行状态或 PID 已变化，请刷新后重试'
+
+    if pid is None:
+        return False, '子进程 PID 尚未确认，执行保持停止中，请稍后重试'
+
+    if process_state == 'exited':
+        empty, error = _process_group_is_empty(pid)
+        if error:
+            return False, f'无法确认已退出工作进程的进程组：{error}'
+        if empty:
+            if _finalize_stopped(execution, pid, '压测工作进程及其进程组已退出'):
+                return True, '压测工作进程及其进程组已退出'
+            return _stop_race_result(execution)
+        # A persisted numeric PGID is not a live ownership proof: after an old
+        # session disappears the OS may reuse its leader PID for another group.
+        # Only this call's verified live worker may authorize group signals.
+        return False, '工作进程已退出且进程组仍存在，无法重新验证归属，执行保持停止中'
+    else:
+        if process is None:
+            return False, '无法验证压测工作进程，执行保持停止中'
+
+        process_group, error = _owned_worker_process_group(process)
+        if error:
+            return False, f'无法验证压测工作进程组，未发送停止信号：{error}'
+    try:
+        if not _signal_owned_process_group(process_group, force=not graceful):
+            return False, '停止压测进程组时信号失败，执行保持停止中'
+
+        timeout = STOP_GRACE_SECONDS if graceful else STOP_FORCE_WAIT_SECONDS
+        exited, error = _wait_for_process_group_exit(process_group, timeout)
+        if error:
+            return False, f'无法确认压测进程组已退出，执行保持停止中：{error}'
+
+        message = '压测已优雅停止'
+        if graceful and not exited:
+            if not _signal_owned_process_group(process_group, force=True):
+                return False, '强制停止压测进程组时信号失败，执行保持停止中'
+            exited, error = _wait_for_process_group_exit(process_group, STOP_FORCE_WAIT_SECONDS)
+            if error:
+                return False, f'无法确认强制停止后的进程组已退出，执行保持停止中：{error}'
+            message = '压测进程组已强制终止'
+
+        if not exited:
+            return False, f'停止信号已发送，但压测进程组仍有进程运行（worker {pid}）'
+
+        if _finalize_stopped(execution, pid, message):
+            return True, message
+        return _stop_race_result(execution)
+    finally:
+        close = getattr(process_group, 'close', None)
+        if close is not None:
+            close()
+
+
+class _OwnedWorkerGroup(int):
+    """A numeric observation boundary with identity-bound pidfds for actions."""
+
+    def __new__(cls, group, worker):
+        value = int.__new__(cls, group)
+        value.worker = worker
+        value.targets = {}
+        return value
+
+    def close(self):
+        targets = list(self.targets.values())
+        self.targets.clear()
+        for _process, descriptor in targets:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+
+
+def _worker_identity_current(process):
+    # psutil.is_running checks the cached PID/create-time pair for PID reuse.
+    try:
+        import psutil
+        return bool(process.is_running() and process.status() != psutil.STATUS_ZOMBIE)
+    except Exception:  # noqa: BLE001 - unknown identity must never authorize a signal
+        return False
+
+
+def _pidfd_stop_available():
+    return (os.name == 'posix' and hasattr(os, 'killpg')
+            and hasattr(os, 'pidfd_open') and hasattr(signal, 'pidfd_send_signal'))
+
+
+def _group_owner_current(group):
+    worker = group.worker
+    try:
+        return (_worker_identity_current(worker)
+                and os.getpgid(worker.pid) == int(group)
+                and os.getsid(worker.pid) == int(group)
+                and _worker_identity_current(worker))
+    except Exception:  # noqa: BLE001 - group membership must be proven
+        return False
+
+
+def _capture_owned_pidfds(group):
+    """Capture handles, then validate identities: later PID reuse cannot retarget them."""
+    if not _group_owner_current(group):
+        return False
+    try:
+        processes = [group.worker, *group.worker.children(recursive=True)]
+        for process in processes:
+            created = process.create_time()
+            if not isinstance(created, (int, float)) or isinstance(created, bool) or created <= 0:
+                return False
+            identity = (process.pid, created)
+            if identity in group.targets:
+                continue
+            descriptor = os.pidfd_open(process.pid, 0)
+            accepted = False
+            try:
+                # This check is AFTER pidfd_open: a reused PID cannot pass the
+                # original psutil object's creation-time identity check. Once
+                # accepted, the fd refers to that kernel process, even if its
+                # numeric PID/PGID is reused before the eventual signal.
+                accepted = (_worker_identity_current(process)
+                            and os.getpgid(process.pid) == int(group)
+                            and os.getsid(process.pid) == int(group)
+                            and _worker_identity_current(process))
+                if not accepted:
+                    return False
+                group.targets[identity] = (process, descriptor)
+            finally:
+                if not accepted:
+                    os.close(descriptor)
+        return _group_owner_current(group)
+    except Exception:  # noqa: BLE001 - incomplete capture must not authorize a stop
+        return False
+
+
+def _owned_worker_process_group(process):
+    """Bind a session observation boundary and atomic Linux process handles."""
+    if not _pidfd_stop_available():
+        return None, '当前平台无法安全管理进程组（缺少 Linux pidfd）'
+    if not _worker_identity_current(process):
+        return None, '工作进程身份已失效，拒绝验证复用的 PID'
+    try:
+        pid = int(process.pid)
+        if pid <= 1 or os.getpgid(pid) != pid or os.getsid(pid) != pid:
+            return None, '工作进程不是其独立会话及进程组的组长'
+        group = _OwnedWorkerGroup(pid, process)
+        if not _capture_owned_pidfds(group):
+            group.close()
+            return None, '无法绑定工作进程及子进程的 pidfd，未发送停止信号'
+        return group, None
+    except Exception as exc:  # noqa: BLE001 - uncertain ownership is not a signal boundary
+        return None, str(exc)
+
+
+def _signal_owned_process_group(process_group, force=False):
+    """Only pidfd_send_signal may act; killpg is reserved for signal-0 probes."""
+    if not _pidfd_stop_available() or not isinstance(process_group, _OwnedWorkerGroup):
+        return False
+    # New handles require a fresh live owner. Already accepted pidfds remain
+    # bound to the original kernel processes even after that owner exits or
+    # membership changes; force escalation must still reach known children.
+    if _group_owner_current(process_group):
+        _capture_owned_pidfds(process_group)
+    if not process_group.targets:
+        return False
+    failed = False
+    for process, descriptor in reversed(list(process_group.targets.values())):
+        try:
+            signal.pidfd_send_signal(descriptor, signal.SIGKILL if force else signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+        except OSError as exc:
+            if exc.errno != errno.ESRCH:
+                logger.warning('压测进程 pid=%s 的 pidfd 信号失败: %s', process.pid, exc)
+                failed = True
+    return not failed
+
+
+def _process_group_is_empty(process_group):
+    """Probe group existence without signaling; permission/errors are inconclusive."""
+    if os.name != 'posix' or not hasattr(os, 'killpg'):
+        return False, '当前平台无法安全确认进程组为空'
 
     try:
-        os.kill(pid, signal.SIGTERM if graceful else signal.SIGKILL)
+        os.killpg(process_group, 0)
     except ProcessLookupError:
-        _finalize_orphan(execution, 'STOPPED', '子进程已退出')
-        return True, '子进程已退出，已标记为停止'
-    except PermissionError as exc:
-        return False, f'无权限停止子进程 {pid}：{exc}'
+        return True, None
+    except OSError as exc:
+        if exc.errno == errno.ESRCH:
+            return True, None
+        return False, str(exc)
+    return False, None
 
-    if not graceful:
-        return True, '已强制终止'
 
-    # 宽限等待：子进程需要时间收尾（写统计、生成报告）
-    deadline = time.time() + STOP_GRACE_SECONDS
-    while time.time() < deadline:
-        if not _pid_alive(pid):
-            return True, '压测已优雅停止'
-        time.sleep(0.5)
+def _captured_pidfds_exited(process_group):
+    """An empty numeric group cannot prove a captured, moved process exited."""
+    if not isinstance(process_group, _OwnedWorkerGroup) or not process_group.targets:
+        return False
+    try:
+        import select
+        readable = getattr(select, 'POLLIN', 1) | getattr(select, 'POLLHUP', 16)
+        errors = getattr(select, 'POLLERR', 8) | getattr(select, 'POLLNVAL', 32)
+        for _process, descriptor in process_group.targets.values():
+            observer = select.poll()
+            observer.register(descriptor, readable)
+            events = observer.poll(0)
+            if not any(mask & readable and not mask & errors for _fd, mask in events):
+                return False
+        return True
+    except Exception:  # noqa: BLE001 - unknown handle state is not exit confirmation
+        return False
+
+
+def _wait_for_process_group_exit(process_group, timeout):
+    """Confirm captured kernel processes and inherited group members have exited."""
+    deadline = time.monotonic() + max(float(timeout), 0)
+    while True:
+        empty, error = _process_group_is_empty(process_group)
+        if error:
+            return False, error
+        if empty and _captured_pidfds_exited(process_group):
+            return True, None
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, None
+        time.sleep(min(STOP_POLL_INTERVAL, remaining))
+
+
+def _get_owned_worker_process(execution):
+    """Return a psutil handle only when host, command, and execution ID match."""
+    try:
+        import psutil
+    except ImportError:
+        return None, 'unverified'
 
     try:
-        os.kill(pid, signal.SIGKILL)
-        logger.warning('压测 %s 子进程 %s 优雅停止超时，已强制终止', execution.execution_no, pid)
-    except ProcessLookupError:
-        pass
-    return True, '优雅停止超时，已强制终止'
+        process = psutil.Process(execution.process_pid)
+        command = [str(part) for part in process.cmdline()]
+    except psutil.NoSuchProcess:
+        return None, 'exited'
+    except (psutil.AccessDenied, OSError):
+        return None, 'unverified'
+
+    expected_executable = os.path.normcase(os.path.basename(sys.executable))
+    if not command or os.path.normcase(os.path.basename(command[0])) != expected_executable:
+        return None, 'mismatch'
+    expected_manage = os.path.normcase(os.path.abspath(os.path.join(settings.BASE_DIR, 'manage.py')))
+    execution_id = str(execution.pk)
+    for index in range(len(command) - 2):
+        script = os.path.normcase(os.path.abspath(command[index]))
+        if (script == expected_manage
+                and command[index + 1] == 'run_perf_execution'
+                and command[index + 2] == execution_id):
+            return process, 'owned'
+    return None, 'mismatch'
+
+
+def _stop_filter(execution, pid, statuses):
+    from ..models import PerfExecution
+
+    criteria = {'pk': execution.pk, 'status__in': statuses}
+    if pid is None:
+        criteria['process_pid__isnull'] = True
+    else:
+        criteria['process_pid'] = pid
+    return PerfExecution.objects.filter(**criteria)
+
+
+def _mark_stop_requested(execution, pid):
+    from ..models import PerfExecution
+
+    updated = _stop_filter(execution, pid, PerfExecution.ACTIVE_STATUSES).update(status='STOPPING')
+    if updated:
+        execution.status = 'STOPPING'
+        return True
+    execution.refresh_from_db()
+    return False
+
+
+def _finalize_stopped(execution, pid, message):
+    from ..models import PerfExecution
+
+    ended = timezone.now()
+    duration = round((ended - execution.start_time).total_seconds(), 2) if execution.start_time else 0
+    updated = PerfExecution.objects.filter(
+        pk=execution.pk, status='STOPPING',
+        **({'process_pid__isnull': True} if pid is None else {'process_pid': pid}),
+    ).update(status='STOPPED', end_time=ended, duration=duration, heartbeat_at=ended)
+    if not updated:
+        execution.refresh_from_db()
+        return False
+
+    execution.status = 'STOPPED'
+    execution.end_time = ended
+    execution.duration = duration
+    execution.heartbeat_at = ended
+    push_update(execution.pk, {
+        'status': 'STOPPED', 'message': message, 'finished': True,
+        'sla_result': execution.sla_result,
+    })
+    return True
+
+
+def _stop_race_result(execution):
+    from ..models import PerfExecution
+
+    if execution.status in PerfExecution.FINAL_STATUSES:
+        return True, '执行已由工作进程完成'
+    return False, '执行状态或 PID 已变化，请刷新后重试'
+
+
+def _current_worker_queryset(execution, statuses):
+    from django.db.models import Q
+    from ..models import PerfExecution
+
+    return PerfExecution.objects.filter(
+        pk=execution.pk, status__in=statuses,
+    ).filter(Q(process_pid=os.getpid()) | Q(process_pid__isnull=True))
 
 
 def _finalize_orphan(execution, status, message):
+    from ..models import PerfExecution
+
+    ended = timezone.now()
+    duration = round((ended - execution.start_time).total_seconds(), 2) if execution.start_time else execution.duration
+    updated = _current_worker_queryset(execution, PerfExecution.ACTIVE_STATUSES).update(
+        status=status,
+        error_message=(execution.error_message or '') + message,
+        end_time=ended,
+        duration=duration,
+    )
+    if not updated:
+        execution.refresh_from_db()
+        return False
     execution.status = status
     execution.error_message = (execution.error_message or '') + message
-    execution.end_time = timezone.now()
-    if execution.start_time:
-        execution.duration = round((execution.end_time - execution.start_time).total_seconds(), 2)
-    execution.save(update_fields=['status', 'error_message', 'end_time', 'duration'])
+    execution.end_time = ended
+    execution.duration = duration
+    return True
 
 
 def _pid_alive(pid):
@@ -1201,6 +1639,9 @@ def _run_execution(execution_id, stdout=None, lease_heartbeat=None):
 
     _close_stale_connections()
     execution = PerfExecution.objects.select_related('scenario', 'project').get(id=execution_id)
+    if (execution.status not in {'PENDING', 'PREPARING'}
+            or execution.process_pid not in (None, os.getpid())):
+        return execution
     scenario = execution.scenario
 
     art_dir = abs_artifact_dir(execution)
@@ -1209,9 +1650,14 @@ def _run_execution(execution_id, stdout=None, lease_heartbeat=None):
 
     if lease_heartbeat is not None:
         lease_heartbeat.raise_if_lost()
+    preparing_heartbeat = timezone.now()
+    if not _current_worker_queryset(
+            execution, ['PENDING', 'PREPARING']).update(
+                status='PREPARING', heartbeat_at=preparing_heartbeat):
+        execution.refresh_from_db()
+        return execution
     execution.status = 'PREPARING'
-    execution.heartbeat_at = timezone.now()
-    execution.save(update_fields=['status', 'heartbeat_at'])
+    execution.heartbeat_at = preparing_heartbeat
     push_update(execution.id, {'status': 'PREPARING', 'message': '正在准备压测环境'})
 
     snapshot = build_snapshot(scenario)
@@ -1333,10 +1779,19 @@ def _run_execution(execution_id, stdout=None, lease_heartbeat=None):
         if lease_heartbeat is not None:
             lease_heartbeat.raise_if_lost()
 
+        if lease_heartbeat is not None:
+            lease_heartbeat.raise_if_lost()
+        started_at = timezone.now()
+        if not _current_worker_queryset(
+                execution, ['PENDING', 'PREPARING']).update(
+                    status='RUNNING', start_time=started_at, heartbeat_at=started_at):
+            execution.refresh_from_db()
+            if execution.status == 'STOPPING' and state['engine']:
+                state['engine'].stop()
+            return execution
         execution.status = 'RUNNING'
-        execution.start_time = timezone.now()
-        execution.heartbeat_at = timezone.now()
-        execution.save(update_fields=['status', 'start_time', 'heartbeat_at'])
+        execution.start_time = started_at
+        execution.heartbeat_at = started_at
         push_update(execution.id, {'status': 'RUNNING', 'message': '压测开始',
                                    'start_time': execution.start_time.isoformat()})
         emit(f'压测开始：{scenario.name}（引擎 {snapshot.get("engine")}）')
@@ -1453,7 +1908,21 @@ def _run_execution(execution_id, stdout=None, lease_heartbeat=None):
     execution.heartbeat_at = timezone.now()
     if lease_heartbeat is not None:
         lease_heartbeat.raise_if_lost()
-    execution.save()
+    saved = _current_worker_queryset(execution, PerfExecution.ACTIVE_STATUSES).update(
+        status=status,
+        summary=summary,
+        sla_result=sla_result,
+        sla_detail=sla_detail,
+        verdict=execution.verdict,
+        verdict_details=execution.verdict_details,
+        error_message=execution.error_message,
+        end_time=execution.end_time,
+        duration=execution.duration,
+        heartbeat_at=execution.heartbeat_at,
+    )
+    if not saved:
+        execution.refresh_from_db()
+        return execution
 
     # 紧跟终态回写任务计数：报告生成可能耗时数秒，放在其后会让
     # 「执行已结束但任务统计还是旧值」的窗口肉眼可见

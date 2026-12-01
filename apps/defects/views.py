@@ -22,6 +22,7 @@ from rest_framework.response import Response
 from apps.projects.access import user_can_write_project
 from apps.projects.models import Project, ProjectMember
 from apps.users.models import User
+from apps.users.serializers import UserDirectorySerializer
 from apps.versions.models import Version
 
 from .integrations import ExternalIssueError, push_defect_to_github
@@ -47,6 +48,12 @@ class DefectPagination(PageNumberPagination):
     page_size = 10
     page_size_query_param = 'page_size'
     max_page_size = 100
+
+
+class AssigneePagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = 'page_size'
+    max_page_size = 50
 
 
 class DefectViewSet(viewsets.ModelViewSet):
@@ -140,12 +147,28 @@ class DefectViewSet(viewsets.ModelViewSet):
         'set_version': ({'owner', 'admin', 'developer', 'tester'}, None),
     }
 
+    STATUS_ACTION_POLICIES = {
+        'assign': ('assigned', {'owner', 'admin', 'tester'}, ACTION_SELF_ROLES['assign']),
+        'start_progress': ('in_progress', {'owner', 'admin', 'developer'}, ACTION_SELF_ROLES['start_progress']),
+        'resolve': ('resolved', {'owner', 'admin', 'developer'}, ACTION_SELF_ROLES['resolve']),
+        'verify': ('verified', {'owner', 'admin', 'tester'}, ACTION_SELF_ROLES['verify']),
+        'reject': ('rejected', {'owner', 'admin', 'developer'}, ACTION_SELF_ROLES['reject']),
+        'reopen': ('reopened', {'owner', 'admin', 'tester', 'developer'}, ACTION_SELF_ROLES['reopen']),
+        'close': ('closed', {'owner', 'admin', 'tester'}, ACTION_SELF_ROLES['close']),
+    }
+
     def get_serializer_class(self):
         if self.action in ('create', 'update', 'partial_update'):
             return DefectWriteSerializer
         if self.action == 'retrieve':
             return DefectDetailSerializer
         return DefectListSerializer
+
+    def retrieve(self, request, *args, **kwargs):
+        defect = self.get_object()
+        data = dict(self.get_serializer(defect).data)
+        data['capabilities'] = self.get_defect_capabilities(defect)
+        return Response(data)
 
     def get_queryset(self):
         user = self.request.user
@@ -185,6 +208,57 @@ class DefectViewSet(viewsets.ModelViewSet):
             operator=self.request.user,
             target_user=defect.assignee,
             comment='创建缺陷',
+        )
+
+    @action(detail=False, methods=['get'], url_path='assignees')
+    def assignees(self, request):
+        """Expose active assignable peers without widening the global user directory."""
+        actor = request.user
+        users = self.get_assignable_users(actor, request.query_params.get('project_id'))
+        search = request.query_params.get('search', '').strip()[:100]
+        filtered_users = users
+        if search:
+            filtered_users = filtered_users.filter(
+                models.Q(username__icontains=search)
+                | models.Q(first_name__icontains=search)
+                | models.Q(last_name__icontains=search)
+                | models.Q(email__icontains=search)
+            )
+
+        paginator = AssigneePagination()
+        page = paginator.paginate_queryset(filtered_users.order_by('username', 'id'), request, view=self)
+        response = paginator.get_paginated_response(UserDirectorySerializer(page, many=True).data)
+
+        selected = None
+        selected_id = request.query_params.get('selected_id')
+        if selected_id:
+            try:
+                selected_user = users.filter(pk=selected_id).first()
+            except (TypeError, ValueError):
+                selected_user = None
+            if selected_user is not None:
+                selected = UserDirectorySerializer(selected_user).data
+        response.data['selected'] = selected
+        return response
+
+    def get_assignable_users(self, actor, project_id=None):
+        users = User.objects.filter(is_active=True)
+        projects = self.get_user_accessible_projects(actor)
+        if project_id not in (None, ''):
+            try:
+                project = projects.get(pk=project_id)
+            except (Project.DoesNotExist, TypeError, ValueError):
+                return users.none()
+            project_ids = [project.pk]
+        elif actor.is_staff or actor.is_superuser:
+            return users
+        else:
+            project_ids = projects.values('pk')
+
+        owners = Project.objects.filter(pk__in=project_ids).values('owner_id')
+        members = ProjectMember.objects.filter(project_id__in=project_ids).values('user_id')
+        return users.filter(
+            models.Q(pk=actor.pk) | models.Q(pk__in=owners) | models.Q(pk__in=members)
         )
 
     def get_user_accessible_projects(self, user):
@@ -244,32 +318,98 @@ class DefectViewSet(viewsets.ModelViewSet):
             return Response({'error': '无权执行该操作'}, status=status.HTTP_403_FORBIDDEN)
         return None
 
-    def ensure_defect_action_permission(self, defect, allowed_roles, self_roles=None):
-        """流转/协作动作权限：项目成员按角色放行；否则若用户是该缺陷的处理人/提交人且该动作允许自我角色，也放行。"""
-        user = self.request.user
-        if (
+    def is_explicit_viewer(self, defect, user):
+        return (
             defect.project.owner_id != user.pk
             and not user.is_staff
             and not user.is_superuser
             and ProjectMember.objects.filter(
                 project=defect.project, user=user, role='viewer',
             ).exists()
-        ):
+        )
+
+    def get_action_permission_context(self, defect, user):
+        return {
+            'project_role': self.get_project_role(defect.project, user),
+            'is_explicit_viewer': self.is_explicit_viewer(defect, user),
+        }
+
+    def has_defect_action_permission(self, defect, allowed_roles, self_roles=None, actor_context=None):
+        user = self.request.user
+        actor_context = actor_context or self.get_action_permission_context(defect, user)
+        if actor_context['is_explicit_viewer']:
+            return False
+        if actor_context['project_role'] in allowed_roles:
+            return True
+        if self_roles:
+            if 'assignee' in self_roles and defect.assignee_id == user.id:
+                return True
+            if 'reporter' in self_roles and defect.reporter_id == user.id:
+                return True
+        return False
+
+    def ensure_defect_action_permission(self, defect, allowed_roles, self_roles=None):
+        """Apply the same role and personal-participant rules used by the capability DTO."""
+        actor_context = self.get_action_permission_context(defect, self.request.user)
+        if actor_context['is_explicit_viewer']:
             return Response(
                 {'error': '观察者角色不可修改缺陷'},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        if self.get_project_role(defect.project, user) in allowed_roles:
+        if self.has_defect_action_permission(defect, allowed_roles, self_roles, actor_context):
             return None
-        if self_roles:
-            if 'assignee' in self_roles and defect.assignee_id == user.id:
-                return None
-            if 'reporter' in self_roles and defect.reporter_id == user.id:
-                return None
         return Response(
             {'error': '无权执行该操作：需为项目成员，或该缺陷的处理人/提交人'},
             status=status.HTTP_403_FORBIDDEN,
         )
+
+    def ensure_status_action_permission(self, defect, action):
+        _target_status, allowed_roles, self_roles = self.STATUS_ACTION_POLICIES[action]
+        return self.ensure_defect_action_permission(defect, allowed_roles, self_roles)
+
+    def get_status_action_target(self, action):
+        return self.STATUS_ACTION_POLICIES[action][0]
+
+    def get_defect_capabilities(self, defect):
+        user = self.request.user
+        actor_context = self.get_action_permission_context(defect, user)
+        project_role = actor_context['project_role']
+        actor_roles = [project_role] if project_role else []
+        if defect.reporter_id == user.pk:
+            actor_roles.append('reporter')
+        if defect.assignee_id == user.pk:
+            actor_roles.append('assignee')
+
+        status_actions = [
+            action
+            for action, (target_status, allowed_roles, self_roles) in self.STATUS_ACTION_POLICIES.items()
+            if self.is_transition_allowed(defect.status, target_status)
+            and self.has_defect_action_permission(defect, allowed_roles, self_roles, actor_context)
+        ]
+        can_edit = (
+            user_can_write_project(user, defect.project)
+            and project_role in {'owner', 'admin', 'developer', 'tester'}
+        )
+        return {
+            'actor_id': user.pk,
+            'project_role': project_role,
+            'actor_roles': actor_roles,
+            'can_edit': can_edit,
+            'can_delete': project_role in {'owner', 'admin'},
+            'can_comment': self.has_defect_action_permission(
+                defect,
+                {'owner', 'admin', 'developer', 'tester'},
+                self.ACTION_SELF_ROLES['add_comment'],
+                actor_context,
+            ),
+            'can_upload_attachment': self.has_defect_action_permission(
+                defect,
+                {'owner', 'admin', 'developer', 'tester'},
+                self.ACTION_SELF_ROLES['upload_attachment'],
+                actor_context,
+            ),
+            'status_actions': status_actions,
+        }
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -330,7 +470,7 @@ class DefectViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def assign(self, request, pk=None):
         defect = self.get_locked_defect()
-        role_error = self.ensure_defect_action_permission(defect, {'owner', 'admin', 'tester'}, self_roles=self.ACTION_SELF_ROLES['assign'])
+        role_error = self.ensure_status_action_permission(defect, 'assign')
         if role_error:
             return role_error
         serializer = DefectActionSerializer(data=request.data)
@@ -340,7 +480,7 @@ class DefectViewSet(viewsets.ModelViewSet):
             return assignee
         return self.transition_defect(
             defect,
-            'assigned',
+            self.get_status_action_target('assign'),
             serializer.validated_data.get('comment', ''),
             assignee=assignee,
         )
@@ -349,14 +489,14 @@ class DefectViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def resolve(self, request, pk=None):
         defect = self.get_locked_defect()
-        role_error = self.ensure_defect_action_permission(defect, {'owner', 'admin', 'developer'}, self_roles=self.ACTION_SELF_ROLES['resolve'])
+        role_error = self.ensure_status_action_permission(defect, 'resolve')
         if role_error:
             return role_error
         serializer = DefectActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.transition_defect(
             defect,
-            'resolved',
+            self.get_status_action_target('resolve'),
             serializer.validated_data.get('comment', ''),
             resolver=request.user,
             resolved_at=timezone.now(),
@@ -366,14 +506,14 @@ class DefectViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def start_progress(self, request, pk=None):
         defect = self.get_locked_defect()
-        role_error = self.ensure_defect_action_permission(defect, {'owner', 'admin', 'developer'}, self_roles=self.ACTION_SELF_ROLES['start_progress'])
+        role_error = self.ensure_status_action_permission(defect, 'start_progress')
         if role_error:
             return role_error
         serializer = DefectActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.transition_defect(
             defect,
-            'in_progress',
+            self.get_status_action_target('start_progress'),
             serializer.validated_data.get('comment', ''),
             resolver=request.user,
         )
@@ -382,14 +522,14 @@ class DefectViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def verify(self, request, pk=None):
         defect = self.get_locked_defect()
-        role_error = self.ensure_defect_action_permission(defect, {'owner', 'admin', 'tester'}, self_roles=self.ACTION_SELF_ROLES['verify'])
+        role_error = self.ensure_status_action_permission(defect, 'verify')
         if role_error:
             return role_error
         serializer = DefectActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.transition_defect(
             defect,
-            'verified',
+            self.get_status_action_target('verify'),
             serializer.validated_data.get('comment', ''),
             verifier=request.user,
         )
@@ -398,14 +538,14 @@ class DefectViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def reject(self, request, pk=None):
         defect = self.get_locked_defect()
-        role_error = self.ensure_defect_action_permission(defect, {'owner', 'admin', 'developer'}, self_roles=self.ACTION_SELF_ROLES['reject'])
+        role_error = self.ensure_status_action_permission(defect, 'reject')
         if role_error:
             return role_error
         serializer = DefectActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.transition_defect(
             defect,
-            'rejected',
+            self.get_status_action_target('reject'),
             serializer.validated_data.get('comment', ''),
             resolver=request.user,
         )
@@ -414,14 +554,14 @@ class DefectViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def reopen(self, request, pk=None):
         defect = self.get_locked_defect()
-        role_error = self.ensure_defect_action_permission(defect, {'owner', 'admin', 'tester', 'developer'}, self_roles=self.ACTION_SELF_ROLES['reopen'])
+        role_error = self.ensure_status_action_permission(defect, 'reopen')
         if role_error:
             return role_error
         serializer = DefectActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.transition_defect(
             defect,
-            'reopened',
+            self.get_status_action_target('reopen'),
             serializer.validated_data.get('comment', ''),
             resolved_at=None,
             closed_at=None,
@@ -431,14 +571,14 @@ class DefectViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def close(self, request, pk=None):
         defect = self.get_locked_defect()
-        role_error = self.ensure_defect_action_permission(defect, {'owner', 'admin', 'tester'}, self_roles=self.ACTION_SELF_ROLES['close'])
+        role_error = self.ensure_status_action_permission(defect, 'close')
         if role_error:
             return role_error
         serializer = DefectActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self.transition_defect(
             defect,
-            'closed',
+            self.get_status_action_target('close'),
             serializer.validated_data.get('comment', ''),
         )
 

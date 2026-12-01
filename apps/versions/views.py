@@ -4,11 +4,23 @@ from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters
 from django.db import models, transaction
+from django.db.models import Exists, OuterRef
 from rest_framework.exceptions import NotFound, PermissionDenied
 from apps.projects.access import user_can_write_project, writable_projects
 from .models import Version
 from .serializers import VersionSerializer, VersionCreateSerializer, VersionUpdateSerializer
 from apps.projects.models import Project
+
+
+
+def with_can_write_annotation(queryset, user):
+    links = Version.projects.through.objects.filter(version_id=OuterRef('pk'))
+    writable_project_ids = writable_projects(user).values('pk')
+    return queryset.annotate(
+        _can_write=Exists(links) & ~Exists(
+            links.exclude(project_id__in=writable_project_ids)
+        )
+    )
 
 
 def accessible_projects(user):
@@ -48,8 +60,8 @@ class VersionListCreateView(generics.ListCreateAPIView):
                 # 如果无法转换为整数，忽略此筛选条件
                 pass
         
-        return queryset
-    
+        return with_can_write_annotation(queryset, self.request.user)
+
     def perform_create(self, serializer):
         user = self.request.user
         project_ids = serializer.validated_data.get('project_ids')
@@ -127,6 +139,9 @@ def get_project_versions(request, project_id):
     if not accessible.filter(pk=project_id).exists():
         return Response({'error': '没有权限访问该项目'}, status=status.HTTP_403_FORBIDDEN)
     
-    versions = Version.objects.filter(projects__id=project_id).order_by('-created_at')
+    versions = with_can_write_annotation(
+        Version.objects.filter(projects__id=project_id).order_by('-created_at'),
+        user,
+    )
     serializer = VersionSerializer(versions, many=True, context={'request': request})
     return Response(serializer.data)

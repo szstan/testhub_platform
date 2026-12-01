@@ -83,7 +83,11 @@ def test_suite_replay_precedes_mutable_membership_preflight(context, monkeypatch
     assert first.status_code == 202
     if mutation == 'empty':
         changed = client.delete(f'/api/ui-automation/test-suites/{suite.pk}/remove_test_case/', {'test_case_id': case.pk}, format='json')
-        assert changed.status_code == 204
+        assert changed.status_code == 400
+        # Active submissions now reject UI/API membership edits. Recreate an
+        # out-of-band/historical empty relation to retain the replay guarantee:
+        # the immutable accepted snapshot must still win over current members.
+        UiSuiteCase.objects.filter(test_suite=suite).delete()
     else:
         other = UiProject.objects.create(name='moved', base_url='https://moved.example.test', owner=user)
         changed = client.patch(f'/api/ui-automation/test-cases/{case.pk}/', {'project': other.pk}, format='json')

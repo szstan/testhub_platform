@@ -18,6 +18,7 @@ from .models import (
     TestExecution,
     TestCaseStep,
     TestSuiteTestCase,
+    TestSuite,
     UiExecutionSubmission,
 )
 
@@ -239,6 +240,7 @@ def create_suite_execution(suite, actor, options, *, client_request_id=None, rer
     fingerprint = request_fingerprint('suite', suite.pk, options, rerun_of.pk if rerun_of else None, rerun_kind)
     try:
         with transaction.atomic():
+            suite = TestSuite.objects.select_for_update().get(pk=suite.pk)
             if client_request_id is not None:
                 existing = UiExecutionSubmission.objects.select_for_update().filter(
                     actor=actor, client_request_id=client_request_id,

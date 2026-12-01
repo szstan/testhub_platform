@@ -118,25 +118,41 @@ class JudgeEngine:
     def _parse(self, data: dict, model: str, rubric: Rubric) -> JudgeVerdict:
         if not isinstance(data, dict):
             raise ValueError('judge response must be an object')
+        reasoning = data.get('reasoning')
+        if not isinstance(reasoning, str) or not reasoning.strip():
+            raise ValueError('judge response is missing reasoning')
+        raw_dimensions = data.get('dimensions')
+        if not isinstance(raw_dimensions, list):
+            raise ValueError('judge response dimensions must be a list')
+
         dims = []
         known = rubric.dim_map
-        for item in data.get("dimensions", []):
+        seen_ids = set()
+        for item in raw_dimensions:
             if not isinstance(item, dict) or str(item.get("id", "")) not in known:
                 raise ValueError('judge response contains unknown dimension')
+            dimension_id = str(item.get("id", ""))
+            if dimension_id in seen_ids:
+                raise ValueError('judge response contains duplicate dimension')
+            seen_ids.add(dimension_id)
             dims.append(DimensionScore(
-                id=str(item.get("id", "")),
+                id=dimension_id,
                 score=item.get("score"),
                 passed=item.get("passed"),
                 reasoning=str(item.get("reasoning", "")),
             ))
         expected = {dimension.id for dimension in rubric.score_dims}
-        if expected and not expected.issubset({dimension.id for dimension in dims}):
+        actual = {dimension.id for dimension in dims}
+        if expected and not expected.issubset(actual):
             raise ValueError('judge response is missing rubric dimensions')
-        label = data.get("overall_label", "acceptable")
+        by_id = {dimension.id: dimension for dimension in dims}
+        if any(by_id[dimension_id].score is None for dimension_id in expected):
+            raise ValueError('judge response is missing a score dimension value')
+        label = data.get("overall_label")
         if label not in LABELS:
             raise ValueError('judge response contains unknown label')
         return JudgeVerdict(
-            reasoning=str(data.get("reasoning", "")),
+            reasoning=reasoning,
             dimensions=dims,
             overall_label=label,
             model=model,
@@ -147,24 +163,31 @@ class JudgeEngine:
         # 此方法只负责 LLM 调用 + 多次运行聚合
         messages = self.build_prompt(req, rubric, findings)
         verdicts = []
+        failed_votes = 0
+        expected_votes = len(self.judge_models) * self.n_runs
         for model in self.judge_models:
             for _ in range(self.n_runs):
-                try:
-                    verdicts.append(self._parse(self._call(messages, model), model, rubric))
-                except Exception:
-                    # 解析/传输失败只做一次有限重试，失败则 fail closed 为中性 verdict。
+                verdict = None
+                for _attempt in range(2):
                     try:
-                        verdicts.append(self._parse(self._call(messages, model), model, rubric))
+                        verdict = self._parse(self._call(messages, model), model, rubric)
+                        break
                     except Exception:
-                        verdicts.append(self._neutral_verdict(model))
-        return self._aggregate(verdicts)
+                        pass
+                if verdict is None:
+                    failed_votes += 1
+                else:
+                    verdicts.append(verdict)
 
-    def _neutral_verdict(self, model: str) -> JudgeVerdict:
-        return JudgeVerdict(reasoning="Judge 解析失败，使用中性分兜底", model=model)
-
-    def _aggregate(self, verdicts: list[JudgeVerdict]) -> JudgeVerdict:
         if not verdicts:
-            return self._neutral_verdict("none")
+            raise RuntimeError(
+                f'Judge failed: no valid verdicts (0/{expected_votes} votes succeeded).'
+            )
+        return self._aggregate(verdicts, failed_votes=failed_votes)
+
+    def _aggregate(self, verdicts: list[JudgeVerdict], failed_votes: int = 0) -> JudgeVerdict:
+        if not verdicts:
+            raise RuntimeError('Judge failed: no valid verdicts to aggregate.')
         dim_ids = sorted({d.id for v in verdicts for d in v.dimensions})
         dims = []
         for did in dim_ids:
@@ -176,11 +199,15 @@ class JudgeEngine:
                 d.passed for v in verdicts for d in v.dimensions
                 if d.id == did and d.passed is not None
             ]
+            reasonings = [
+                dimension.reasoning for verdict in verdicts for dimension in verdict.dimensions
+                if dimension.id == did and dimension.reasoning
+            ]
             dims.append(DimensionScore(
                 id=did,
                 score=round(statistics.median(scores), 1) if scores else None,
                 passed=(passes and all(passes)) if passes else None,
-                reasoning="",
+                reasoning=reasonings[0] if reasonings else "",
             ))
         label_counts = {}
         for v in verdicts:
@@ -191,6 +218,9 @@ class JudgeEngine:
             dimensions=dims,
             overall_label=label,
             model="+".join(sorted({v.model for v in verdicts})),
+            valid_votes=len(verdicts),
+            failed_votes=failed_votes,
+            partial=failed_votes > 0,
         )
 
 
@@ -226,6 +256,7 @@ class MockJudge:
             return JudgeVerdict(
                 reasoning="; ".join(f.message for f in criticals),
                 dimensions=dims, overall_label="critical_failure", model=self.model,
+                valid_votes=1,
             )
         base = 4.0 - min(1.5, 0.5 * len(warns))
         dims = [DimensionScore(id=d.id, score=max(1.0, base), reasoning="mock") for d in rubric.score_dims]
@@ -238,5 +269,5 @@ class MockJudge:
             label = "needs_improvement"
         return JudgeVerdict(
             reasoning="mock judge: " + "; ".join(f.message for f in warns) if warns else "mock judge: 无规则告警",
-            dimensions=dims, overall_label=label, model=self.model,
+            dimensions=dims, overall_label=label, model=self.model, valid_votes=1,
         )

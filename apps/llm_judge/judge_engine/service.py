@@ -31,6 +31,7 @@ from .rules import RuleEngine
 from .scorer import build_response
 
 logger = logging.getLogger(__name__)
+_LEGACY_NEUTRAL_REASON = 'Judge 解析失败，使用中性分兜底'
 
 
 class JudgeService:
@@ -135,6 +136,13 @@ class JudgeService:
             cfg.judge_model,
         )
         cached_verdict = get_cached(cache_key)
+        if (
+            isinstance(cached_verdict, dict)
+            and cached_verdict.get('reasoning') == _LEGACY_NEUTRAL_REASON
+            and not cached_verdict.get('dimensions')
+        ):
+            logger.warning('[JudgeService] ignoring cached legacy neutral verdict')
+            cached_verdict = None
         cache_hit = cached_verdict is not None
 
         # 5. LLM Judge（或缓存命中）
@@ -274,6 +282,9 @@ def _verdict_to_dict(verdict) -> dict:
         'dimensions': [d.model_dump() for d in verdict.dimensions],
         'overall_label': verdict.overall_label,
         'model': verdict.model,
+        'valid_votes': verdict.valid_votes,
+        'failed_votes': verdict.failed_votes,
+        'partial': verdict.partial,
     }
 
 
@@ -284,6 +295,9 @@ def _dict_to_verdict(d: dict):
         dimensions=[DimensionScore(**dd) for dd in d.get('dimensions', [])],
         overall_label=d.get('overall_label', 'acceptable'),
         model=d.get('model', ''),
+        valid_votes=d.get('valid_votes', 1),
+        failed_votes=d.get('failed_votes', 0),
+        partial=d.get('partial', False),
     )
 
 

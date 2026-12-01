@@ -1061,6 +1061,15 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
         log_operation('delete', 'suite', instance.id, instance.name, self.request.user)
         instance.delete()
 
+    def _locked_membership_suite(self):
+        suite = get_object_or_404(
+            self.get_queryset().select_for_update(), pk=self.get_object().pk,
+        )
+        self.check_object_permissions(self.request, suite)
+        if suite.executions.filter(status__in=['PENDING', 'RUNNING']).exists():
+            raise ValidationError({'test_case_ids': '套件正在执行，请等待执行结束后修改用例'})
+        return suite
+
     @action(detail=True, methods=['get'])
     def scripts(self, request, pk=None):
         """获取测试套件中的所有脚本"""
@@ -1101,9 +1110,10 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def add_test_case(self, request, pk=None):
         """向测试套件添加测试用例"""
-        test_suite = self.get_object()
+        test_suite = self._locked_membership_suite()
         test_case_id = request.data.get('test_case_id')
         order = request.data.get('order', 0)
 
@@ -1126,9 +1136,10 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=True, methods=['delete'])
+    @transaction.atomic
     def remove_test_case(self, request, pk=None):
         """从测试套件移除测试用例"""
-        test_suite = self.get_object()
+        test_suite = self._locked_membership_suite()
         test_case_id = request.data.get('test_case_id')
 
         try:
@@ -1143,19 +1154,36 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
             return Response({'error': '测试用例不存在于该测试套件中'}, status=status.HTTP_404_NOT_FOUND)
 
     @action(detail=True, methods=['post'])
+    @transaction.atomic
     def update_test_case_order(self, request, pk=None):
         """更新测试套件中测试用例的顺序"""
-        test_suite = self.get_object()
+        test_suite = self._locked_membership_suite()
         test_case_orders = request.data.get('test_case_orders', [])
 
         try:
             from .models import TestSuiteTestCase
+            if not isinstance(test_case_orders, list) or len(test_case_orders) > 5000:
+                raise ValueError('测试用例顺序必须为列表')
+            validated = []
             for item in test_case_orders:
-                TestSuiteTestCase.objects.filter(
-                    test_suite=test_suite,
-                    test_case_id=item['test_case_id']
-                ).update(order=item['order'])
-
+                case_id = _positive_request_id(item['test_case_id'], 'test_case_id')
+                raw_order = item['order']
+                if (isinstance(raw_order, bool) or not isinstance(raw_order, (int, str))
+                        or (isinstance(raw_order, str) and not raw_order.isdigit())
+                        or int(raw_order) < 0):
+                    raise ValueError('测试用例顺序必须为非负整数')
+                validated.append((case_id, int(raw_order)))
+            case_ids = [case_id for case_id, _order in validated]
+            existing_ids = set(TestSuiteTestCase.objects.filter(
+                test_suite=test_suite, test_case_id__in=case_ids,
+            ).values_list('test_case_id', flat=True))
+            if len(set(case_ids)) != len(case_ids) or set(case_ids) != existing_ids:
+                raise ValueError('测试用例必须已属于当前套件且不能重复')
+            with transaction.atomic():
+                for case_id, order in validated:
+                    TestSuiteTestCase.objects.filter(
+                        test_suite=test_suite, test_case_id=case_id,
+                    ).update(order=order)
             return Response({'message': '顺序更新成功'}, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)

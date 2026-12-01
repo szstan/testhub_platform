@@ -41,7 +41,7 @@ from .models import (
 from apps.projects.models import Project
 from apps.projects.access import user_can_write_project
 from apps.defects.models import Defect
-from apps.testcases.models import TestCase
+from apps.users.models import User
 from apps.users.serializers import UserSimpleSerializer
 from apps.versions.models import Version
 from .source_contract import (
@@ -782,23 +782,45 @@ class TestRunSerializer(serializers.ModelSerializer):
 class TestPlanSerializer(serializers.ModelSerializer):
     creator = UserSimpleSerializer(read_only=True)
     projects = serializers.StringRelatedField(many=True, read_only=True)
+    project_ids = serializers.SerializerMethodField()
     version = serializers.StringRelatedField()
+    version_id = serializers.SerializerMethodField()
+    assignees = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=User.objects.filter(is_active=True), required=False,
+    )
 
     class Meta:
         model = TestPlan
-        fields = ('id', 'name', 'projects', 'version', 'creator', 'created_at', 'is_active')
+        fields = (
+            'id', 'name', 'description', 'projects', 'project_ids', 'version',
+            'version_id', 'creator', 'created_at', 'is_active', 'assignees',
+        )
+
+    def get_project_ids(self, obj):
+        return [project.pk for project in obj.projects.all()]
+
+    def get_version_id(self, obj):
+        return obj.version_id
 
 
 class TestPlanDetailSerializer(serializers.ModelSerializer):
     test_runs = TestRunSerializer(many=True, read_only=True)
     creator = UserSimpleSerializer(read_only=True)
     projects = serializers.StringRelatedField(many=True, read_only=True)
+    project_ids = serializers.SerializerMethodField()
     version = serializers.StringRelatedField()
+    version_id = serializers.SerializerMethodField()
     testcases = serializers.SerializerMethodField()
 
     class Meta:
         model = TestPlan
         fields = '__all__'
+
+    def get_project_ids(self, obj):
+        return [project.pk for project in obj.projects.all()]
+
+    def get_version_id(self, obj):
+        return obj.version_id
 
     def get_testcases(self, obj):
         testcase_map = {}
