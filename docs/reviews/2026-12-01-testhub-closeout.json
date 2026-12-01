@@ -1,0 +1,199 @@
+{
+  "schema": "testhub-closeout/1",
+  "created_at": "2026-12-01T10:24:08.346937+00:00",
+  "baseline_head": "a7c77250aec90380a7c95ef35150443baed22d52",
+  "source_fingerprint": "d3a462ccc2cac83b164418d788eaf703f39a0f91f14e86ec71ce7a95f7bff63c",
+  "source_files": 149,
+  "post_gate_whitespace_only_change": "One trailing space removed from a test assertion; content equivalence and focused rerun recorded in whitespace-reconciliation.json and logs/whitespace-focused.log.",
+  "gates": [
+    {
+      "name": "backend-and-delivery-scripts",
+      "command": "ANALYTICS_ENABLED=true python -m pytest apps tests scripts/tests -q --tb=short",
+      "exit_code": 0,
+      "log": "logs/final-backend.log",
+      "required_log_text": [
+        "3352 passed, 12 skipped"
+      ]
+    },
+    {
+      "name": "repository-and-delivery-tests-after-frontend-fixes",
+      "command": "ANALYTICS_ENABLED=true python -m pytest tests scripts/tests -q --tb=short",
+      "exit_code": 0,
+      "log": "logs/final-scripts.log",
+      "required_log_text": [
+        "105 passed"
+      ]
+    },
+    {
+      "name": "node",
+      "command": "node --test \"frontend/tests/*.test.mjs\"",
+      "exit_code": 0,
+      "log": "logs/node-final.log",
+      "required_log_text": [
+        "# tests 733",
+        "# pass 733",
+        "# fail 0"
+      ]
+    },
+    {
+      "name": "eslint",
+      "command": "npm --prefix frontend run lint",
+      "exit_code": 0,
+      "log": "logs/lint-final.log"
+    },
+    {
+      "name": "production-build",
+      "command": "npm --prefix frontend run build",
+      "exit_code": 0,
+      "log": "logs/build-final.log",
+      "required_log_text": [
+        "built in"
+      ]
+    },
+    {
+      "name": "diff-whitespace",
+      "command": "git -c core.safecrlf=false diff --check",
+      "exit_code": 0,
+      "log": "logs/diff-check.log"
+    }
+  ],
+  "production_release_approved": false,
+  "environment": "Windows / Python 3.11 / SQLite test settings; controlled Node SFC tests",
+  "limitations": [
+    "12 backend skips are not passes; 87 warnings retained in raw log.",
+    "Existing duplicate-locale and chunk-size build warnings retained.",
+    "Fresh SQLite migration cannot apply existing MySQL COMMENT operations; graph and plan checks passed.",
+    "Linux pidfd/process-group cleanup, MySQL concurrency, native UI/APP, real AI, remote API/WS, performance engines/Prometheus and notification/MCP integrations were not externally accepted.",
+    "Previously deferred collectionless scheduled request-owner and ReviewForm reused-route stale-save candidates remain deferred.",
+    "Broad current backend reviewer was cancelled and is not an approval; 34 unchanged paths reuse hash-matched prior evidence, and root reviewed three current paths plus a separate bounded permission review.",
+    "Historical Nov29/Nov30 evidence retains its original source/HEAD identity."
+  ],
+  "evidence_files": [
+    {
+      "path": "backend-coverage.json",
+      "sha256": "01eef74875c58c7bf3aadd166a391e3f0db4c63da8efb6e3710bd255d69d0a03"
+    },
+    {
+      "path": "frontend-followup.json",
+      "sha256": "663c3863aec482e07bd4b1b22cc3fbe7f80f3f99da856e70317441cae8b5b10e"
+    },
+    {
+      "path": "historical-artifacts.json",
+      "sha256": "fa6b3cd932bd66e1062135d03f22f9297c28baec04dc6398b93ab0aecc1aea9c"
+    },
+    {
+      "path": "locales.json",
+      "sha256": "50a2aa394dcbf49eb0a8b04b7285e49a911f1ca416d87a2b5bbd3f97fdfa6566"
+    },
+    {
+      "path": "logs/build-final.log",
+      "sha256": "e2d9b72109e1bdee0ccd69254dc08950680cce99a4ff6206a753701b073c4ce4"
+    },
+    {
+      "path": "logs/diff-check.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/final-backend.log",
+      "sha256": "e1395a6cf6b492f9b7d46c04319795815e0d01f4178f54c330d2c6ccd47b08bf"
+    },
+    {
+      "path": "logs/final-scripts.log",
+      "sha256": "15166593a8d3d05b8556f33112b109348b0182f324035916d9485278b55ec0b4"
+    },
+    {
+      "path": "logs/frontend-review-after.log",
+      "sha256": "ec68d5b8b326917112d0eb19bd32da34093669d39f65322c2ad92bf63b75051a"
+    },
+    {
+      "path": "logs/frontend-review-before.log",
+      "sha256": "afa281b1d702603bb7b7a7df510151ffdea9d7ad3abc31723f115b4fbf16def1"
+    },
+    {
+      "path": "logs/frontend-second-after.log",
+      "sha256": "3b90c759c0de046f3413ca885ce3064b9aba7718e87c1f5b1d61268838076288"
+    },
+    {
+      "path": "logs/frontend-second-before.log",
+      "sha256": "232b8d7b8c4470d7a1bae816a39f10cff33e0c3656981b64919f5da63b522a68"
+    },
+    {
+      "path": "logs/lint-final.log",
+      "sha256": "c99e97c182fa22595de7d0a3e8c74becc8efffdf8a245a74d2719fd6139377ac"
+    },
+    {
+      "path": "logs/node-final.log",
+      "sha256": "9a6d32dce5c259762777b197f3a1ed661ccfa69db04930fcd22bacf4d172cb2a"
+    },
+    {
+      "path": "logs/system-check-and-migration-plan.log",
+      "sha256": "8d80ed09053bef080f2a5cb7b26d04747610e61d4376da4fa516569fabb02eac"
+    },
+    {
+      "path": "logs/transfer-after.log",
+      "sha256": "9bc50920f77fd9e88021bd36b7139daed0a78a8ab4d1eaf2d0d5586d1c7a4667"
+    },
+    {
+      "path": "logs/transfer-before.log",
+      "sha256": "c04459a23ace08a7ba19646ea2cda5b999a023d285243994b0fdc3ff7b0002cb"
+    },
+    {
+      "path": "logs/whitespace-focused.log",
+      "sha256": "63a46b5494b114dd7eae0b41b5d3e114f66b0f4cbee7587638a05e3b8b25cc30"
+    },
+    {
+      "path": "migration-result.json",
+      "sha256": "0d002569100b43be5f16d570f36baa07c22cf04289521293dac62fd68f32a781"
+    },
+    {
+      "path": "ocr-final-preview.json",
+      "sha256": "93037e2634a3c5f5450b6edb8353c4746471e49b31021272c18d58487cb19d4e"
+    },
+    {
+      "path": "permission-final-review.json",
+      "sha256": "33b92135da1a2d50f84db97d5166de33ce7d1d7a278a22195b4a2170acb6ce09"
+    },
+    {
+      "path": "prior-reviews/20261129-test-P60-platform-usability-112620/independent-closure.json",
+      "sha256": "62c0fabd2c2064ad4e9ee4588a4ee31fd24e4d154a211b8ced2b12cfc1140a32"
+    },
+    {
+      "path": "prior-reviews/20261130-fix-P68-review-all-051631/independent-review.json",
+      "sha256": "cbe65d7297c510bb5aa09773ede201ee2ff05c469dca4a0fd00b2063bf099050"
+    },
+    {
+      "path": "review-coverage.json",
+      "sha256": "226d9d4a8370d4d9ac6c1e171fd542505e294a979a46c610b3f0367a137ee48b"
+    },
+    {
+      "path": "rules.json",
+      "sha256": "f41495d7999144f1c91c76fd50c85a055ed3359a6a7347248058b6a4b68a0137"
+    },
+    {
+      "path": "sensitive-content-scan.json",
+      "sha256": "05a181947ec7a06d112065bac50bb3485b9abd9ad01321a5f704059f4c2c4595"
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "6ecf1d33cd19b11ec54d1e9ccdecc0e8534898620e4064d4b41d2bb6a8c8e9ab"
+    },
+    {
+      "path": "verify_closeout.py",
+      "sha256": "d7a68d3bb058e152537a48ca09fa2be45efd13b2db7ef1d67577984e780edcca"
+    },
+    {
+      "path": "whitespace-reconciliation.json",
+      "sha256": "b2e7d60ce3e94533193fe3a05f080edcb5879af0a4a2ea77dae96b23c5c57257"
+    },
+    {
+      "path": "workflow-followup.json",
+      "sha256": "7cd3d95f0508483fc576b6c7c430075d7c6ec1fc10f63f65bbe9ca754abffc2e"
+    }
+  ],
+  "evidence_package": {
+    "path": "docs/reviews/2026-12-01-testhub-closeout-evidence.zip",
+    "sha256": "ecd85675bcebc85a303923f817c69dc15c4c61832fba8633bb67160c72a37728",
+    "bytes": 857645,
+    "entries": 180
+  }
+}
