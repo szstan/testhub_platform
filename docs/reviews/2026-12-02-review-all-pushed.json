@@ -1,0 +1,170 @@
+{
+  "schema": "testhub-review-all-pushed/1",
+  "base": "a7c77250aec90380a7c95ef35150443baed22d52",
+  "head_before_review": "dc63beab384455f4af35483ea238e9f66a396e6c",
+  "final_scope_count": 169,
+  "final_source_fingerprint": "1398bbe5be631f3ad766ff716d91f943683405fd2f14d9b991c72f8ab254ed2e",
+  "findings": [
+    {
+      "id": "SEC-001",
+      "dimension": "security",
+      "severity": "high",
+      "title": "Defect assignment can grant cross-project access",
+      "path": "apps/defects/views.py",
+      "line": 478,
+      "status": "fixed_verified",
+      "trigger": "Direct assign/create/update supplied active user outside defect project.",
+      "evidence": "Security review found unscoped User lookup; isolated defect-target probe reproduced assign200/outsider detail200 and create201 before fix. Server-side eligible-user helper and serializer membership checks now reject it; focused target tests pass.",
+      "fix": "Validate active project owner/member in DefectWriteSerializer, assign and bulk action paths."
+    },
+    {
+      "id": "SEC-002",
+      "dimension": "security",
+      "severity": "high",
+      "title": "Readonly source binding could be reparented",
+      "path": "apps/executions/views.py",
+      "line": 1724,
+      "status": "fixed_verified",
+      "trigger": "Viewer on original project, writer on destination, native source accessible; PATCH project.",
+      "evidence": "Isolated binding-transfer probe reproduced PATCH200 before source guard. Update now requires write on original and destination; focused source binding tests pass.",
+      "fix": "Require both source and effective destination project write permissions."
+    },
+    {
+      "id": "COR-001",
+      "dimension": "correctness",
+      "severity": "high",
+      "title": "Pending ReviewForm save could navigate after a newer draft edit",
+      "path": "frontend/src/views/reviews/ReviewForm.vue",
+      "line": 28,
+      "status": "fixed_verified",
+      "trigger": "User edits while save response is pending.",
+      "evidence": "ReviewForm inputs are disabled while saving; route/session ownership still fences late completion. Focused ReviewForm tests and pending-save tests pass.",
+      "fix": "Disable form during save and retain session guards."
+    },
+    {
+      "id": "COR-002",
+      "dimension": "correctness",
+      "severity": "medium",
+      "title": "Late plan update could reset another edit dialog",
+      "path": "frontend/src/views/executions/ExecutionListView.vue",
+      "line": 790,
+      "status": "fixed_verified",
+      "trigger": "Plan A update pending; dialog closed and Plan B opened before A settles.",
+      "evidence": "Pending-save lifetime test reproduced the old reset and passes after save-generation ownership guard.",
+      "fix": "Bind update validation/response/finally to save generation, plan ID and active dialog."
+    },
+    {
+      "id": "COR-003",
+      "dimension": "correctness",
+      "severity": "high",
+      "title": "Unmounted defect create could submit after validation",
+      "path": "frontend/src/views/defects/DefectForm.vue",
+      "line": 520,
+      "status": "fixed_verified",
+      "trigger": "Create validation deferred, form unmounted, validation resolves.",
+      "evidence": "Pending-save lifetime test reproduces/guards late create; submit generation and disposed checks cover write, upload, error and navigation.",
+      "fix": "Fence submit continuation with route and disposal generation."
+    },
+    {
+      "id": "COR-004",
+      "dimension": "correctness",
+      "severity": "medium",
+      "title": "Successful defect upload could leave uploader loading",
+      "path": "frontend/src/views/defects/DefectDetail.vue",
+      "line": 492,
+      "status": "fixed_verified",
+      "trigger": "Upload succeeds and reload invalidates the detail scope.",
+      "evidence": "The previous finally scope guard could skip clearing. Upload test now performs two uploads and passes with request-owned reset.",
+      "fix": "Own upload state separately from detail reload generation."
+    },
+    {
+      "id": "COR-005",
+      "dimension": "correctness",
+      "severity": "medium",
+      "title": "Defect project change could retain old assignee",
+      "path": "frontend/src/views/defects/DefectForm.vue",
+      "line": 360,
+      "status": "fixed_verified",
+      "trigger": "Project changes while assignee lookup is pending.",
+      "evidence": "Client clears assignee immediately and server serializer validates project membership; target permission tests pass.",
+      "fix": "Clear old selection immediately and enforce target membership server-side."
+    },
+    {
+      "id": "COR-006",
+      "dimension": "correctness",
+      "severity": "high",
+      "title": "UI suite save could mutate a different dialog after switching suites",
+      "path": "frontend/src/views/ui-automation/suites/SuiteList.vue",
+      "line": 600,
+      "status": "fixed_verified",
+      "trigger": "Suite A save pending, then suite B editor opens.",
+      "evidence": "New pending-save lifetime test covers current dialog/save version; UI suite tests pass.",
+      "fix": "Bind save completion/finally to scope and suite identity."
+    },
+    {
+      "id": "MAINT-001",
+      "dimension": "maintainability",
+      "severity": "medium",
+      "title": "SFC harness teardown order and callback isolation",
+      "path": "frontend/tests/helpers/sfc-setup.mjs",
+      "line": 154,
+      "status": "fixed_verified",
+      "trigger": "Lifecycle hook throws or scope disposal ordering matters.",
+      "evidence": "Harness now runs beforeUnmount, scope.stop, then unmounted with per-hook error isolation; disposal test asserts order and later hooks.",
+      "fix": "Mirror production teardown and isolate hook errors."
+    },
+    {
+      "id": "MAINT-002",
+      "dimension": "maintainability",
+      "severity": "medium",
+      "title": "Plan write contract was previously tested only by source strings",
+      "path": "frontend/tests/review-plan-edit-scope.test.mjs",
+      "line": 20,
+      "status": "fixed_verified",
+      "trigger": "Description or active-state fields become non-writable while declarations remain.",
+      "evidence": "Added real component create/update payload test; backend API test already covered persistence.",
+      "fix": "Assert actual writable POST/PATCH payloads and outcomes."
+    },
+    {
+      "id": "BP-001",
+      "dimension": "best-practices",
+      "severity": "medium",
+      "title": "Evidence verifier accepted empty manifests and gate lists",
+      "path": "docs/reviews/2026-12-01-testhub-deferred-fixes.md",
+      "line": 39,
+      "status": "fixed_verified",
+      "trigger": "Verifier receives nonzero claimed source count but empty source/evidence/gate lists.",
+      "evidence": "Negative probe initially returned no errors for both packages. Strict schema/count/nonempty checks now reject malformed bundles; package scripts and receipts updated.",
+      "fix": "Require receipt schema, nonempty manifest/evidence/gates and matching source counts."
+    }
+  ],
+  "severity_distribution": {
+    "critical": 0,
+    "high": 5,
+    "medium": 6,
+    "low": 0,
+    "total": 11,
+    "open": 0
+  },
+  "open_findings": 0,
+  "gates": {
+    "backend": "3381 passed, 12 skipped, 87 warnings",
+    "node": "759 passed, 0 failed",
+    "lint": "passed",
+    "build": "passed",
+    "diff_check": "passed",
+    "focused": "47 frontend, 631 backend"
+  },
+  "dimension_failures_root_completed": [
+    "correctness retry",
+    "architecture retry",
+    "best-practices retry"
+  ],
+  "production_release_approved": false,
+  "external_limits": [
+    "Linux/native process acceptance",
+    "MySQL concurrency/migrations",
+    "real devices/providers/remote integrations not run"
+  ],
+  "evidence_dir": ".workflow/scratch/20261201-review-all-pushed"
+}

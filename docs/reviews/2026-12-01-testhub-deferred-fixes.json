@@ -216,8 +216,8 @@
   ],
   "evidence_package": {
     "path": "docs/reviews/2026-12-01-testhub-deferred-fixes-evidence.zip",
-    "sha256": "dee517d7fb2003d1499d7191b892ccd89449f1cd2d9ff7d12d613755813fef2d",
-    "bytes": 145000,
+    "sha256": "c4696c5aa1697bd178b71d89d72f3f40e1a4f23d2f67fa51f7d83ce0f0e6bf87",
+    "bytes": 146618,
     "entries": 38
   }
 }

@@ -55,7 +55,7 @@
 ## 交付与复验
 
 - [本轮验证收据](2026-12-01-testhub-closeout.json)。
-- [本轮证据包](2026-12-01-testhub-closeout-evidence.zip)：当前源码快照、哈希清单、原始门禁日志、修复前后反例、复核记录及离线校验器。
+- [本轮证据包](2026-12-01-testhub-closeout-evidence.zip)：当前源码快照、哈希清单、原始门禁日志、修复前后反例、复核记录及严格非空证据校验器。
 - 保留 [11 月 29 日历史报告](2026-11-29-testhub-platform-usability.md) 和 [11 月 30 日历史报告](2026-11-30-testhub-review-all-fixes.md)。
 
 在完整当前 checkout 中运行：
@@ -69,7 +69,7 @@ npm --prefix frontend run build
 git diff --check
 ```
 
-证据包离线校验会检查 checkout 的规范化源码、包内源码、日志哈希、门禁结果及生产放行边界。它不代替重新运行测试：
+证据包离线校验会检查 checkout 的规范化源码、包内源码、日志哈希、门禁结果、非空 manifest/evidence lists 及生产放行边界。它不代替重新运行测试：
 
 ```powershell
 python -m zipfile -e docs/reviews/2026-12-01-testhub-closeout-evidence.zip .workflow/scratch/verify-closeout

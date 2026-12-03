@@ -192,8 +192,8 @@
   ],
   "evidence_package": {
     "path": "docs/reviews/2026-12-01-testhub-closeout-evidence.zip",
-    "sha256": "ecd85675bcebc85a303923f817c69dc15c4c61832fba8633bb67160c72a37728",
-    "bytes": 857645,
+    "sha256": "6d0ac0c3f97b5642b1b979a2fa9afa6ec0e3a00ff450ebfb0db95f1801e17400",
+    "bytes": 863088,
     "entries": 180
   }
 }

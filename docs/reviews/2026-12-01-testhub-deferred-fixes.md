@@ -31,6 +31,7 @@
 - 前端实施子任务因网关并发限额中断，只留下部分代码和原始反例日志。主流程接手并完成补丁、18 项正式回归和全部验证；中断派工不作为完成或批准证据。
 - `frontend-partial-before.log` 的 15 failed / 3 passed 对应该中途补丁，不能当作原始源码基线；原始反例、半成品与最终门禁分别归档。
 - 当前 6 个代码/测试路径已按 OCR 规则和当前差异完成主流程复核，无跳过、无未处置发现。独立诊断不冒充对最终补丁的独立批准。
+- 两个证据包内的离线校验器要求非空 source manifest、source count、gate list 和 evidence file list，并有篡改/失败门禁负例；空证据包不能被报告为通过。
 - 此前的 [工作区收口记录](2026-12-01-testhub-closeout.md) 及其 ZIP 保持历史身份。其源码校验器不能拿来声明本轮新源码通过；本轮另有新的快照和收据。
 
 ## 交付与复验
@@ -49,7 +50,7 @@ npm --prefix frontend run build
 git diff --check
 ```
 
-离线校验检查本轮 6 个变化文件及包内日志、源码和门禁记录，不代替重新运行测试：
+离线校验检查本轮 6 个变化文件及包内日志、源码和门禁记录，并拒绝空 manifest、空门禁和篡改源码；它不代替重新运行测试：
 
 ```powershell
 python -m zipfile -e docs/reviews/2026-12-01-testhub-deferred-fixes-evidence.zip .workflow/scratch/verify-deferred
