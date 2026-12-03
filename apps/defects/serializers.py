@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from apps.projects.models import Project
+from apps.projects.models import Project, ProjectMember
 from apps.testcases.models import TestCase
 from apps.users.models import User
 from apps.users.serializers import UserDirectorySerializer
@@ -169,9 +169,19 @@ class DefectWriteSerializer(serializers.ModelSerializer):
                 attrs[model_field] = value
 
         for input_field, model_field in (('assignee_id', 'assignee'), ('verifier_id', 'verifier')):
+            value = self._get_related_value(attrs, input_field, User, model_field)
+            if value is not None and not self._is_eligible_project_user(project, value):
+                raise serializers.ValidationError({input_field: '用户必须是该项目的有效成员'})
             if self.instance is None or input_field in attrs:
-                attrs[model_field] = self._get_related_value(attrs, input_field, User, model_field)
+                attrs[model_field] = value
         return attrs
+
+    def _is_eligible_project_user(self, project, user):
+        return bool(
+            user is not None
+            and user.is_active
+            and (project.owner_id == user.pk or ProjectMember.objects.filter(project=project, user=user).exists())
+        )
 
     def create(self, validated_data):
         self._drop_write_only_fields(validated_data)

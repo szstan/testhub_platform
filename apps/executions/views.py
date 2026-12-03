@@ -1722,6 +1722,7 @@ class ExecutionSourceBindingViewSet(viewsets.ModelViewSet):
             raise PermissionDenied('没有权限管理该项目的执行 source binding')
 
     def perform_update(self, serializer):
+        self._ensure_project_write(serializer.instance.project)
         project = serializer.validated_data.get('project', serializer.instance.project)
         self._ensure_project_write(project)
         serializer.save()

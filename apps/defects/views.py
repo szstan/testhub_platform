@@ -475,7 +475,7 @@ class DefectViewSet(viewsets.ModelViewSet):
             return role_error
         serializer = DefectActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        assignee = self.get_user(serializer.validated_data.get('assignee_id'), required=True)
+        assignee = self.get_assignable_user(defect, serializer.validated_data.get('assignee_id'), required=True)
         if isinstance(assignee, Response):
             return assignee
         return self.transition_defect(
@@ -852,6 +852,17 @@ class DefectViewSet(viewsets.ModelViewSet):
         except User.DoesNotExist:
             return Response({'error': '用户不存在'}, status=status.HTTP_404_NOT_FOUND)
 
+    def get_assignable_user(self, defect, user_id, required=False):
+        user = self.get_user(user_id, required=required)
+        if isinstance(user, Response) or user is None:
+            return user
+        if not user.is_active or not (
+            defect.project.owner_id == user.pk
+            or ProjectMember.objects.filter(project=defect.project, user=user).exists()
+        ):
+            return Response({'error': '处理人必须是该项目的有效成员'}, status=status.HTTP_400_BAD_REQUEST)
+        return user
+
     def apply_bulk_action(self, defect, data):
         action_name = data['action']
         comment = data.get('comment', '')
@@ -864,7 +875,7 @@ class DefectViewSet(viewsets.ModelViewSet):
             return {'success': False, 'error': role_error.data.get('error', '无权执行该操作')}
 
         if action_name == 'assign':
-            assignee = self.get_user(data.get('assignee_id'), required=True)
+            assignee = self.get_assignable_user(defect, data.get('assignee_id'), required=True)
             if isinstance(assignee, Response):
                 return {'success': False, 'error': assignee.data['error']}
             response = self.transition_defect(defect, 'assigned', comment, assignee=assignee)
