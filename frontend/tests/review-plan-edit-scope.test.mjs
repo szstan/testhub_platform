@@ -6,9 +6,9 @@ import * as planForm from '../src/views/executions/plan-form.mjs'
 
 const turn = async () => { await new Promise(resolve => setImmediate(resolve)) }
 
-async function planPage(t, get) {
+async function planPage(t, get, apiOverrides = {}) {
   const h = await loadSfcSetup('src/views/executions/ExecutionListView.vue', {
-    '@/utils/api': { default: { get, post: async () => ({ data: {} }), put: async () => ({ data: {} }) } },
+    '@/utils/api': { default: { get, post: async () => ({ data: {} }), put: async () => ({ data: {} }), ...apiOverrides } },
     '@/utils/execution-workflows.mjs': workflows,
     './plan-form.mjs': planForm,
     'vue-router': { useRouter: () => ({ currentRoute: { value: { query: {} } }, push() {} }) },
@@ -45,6 +45,40 @@ function editOptions(get, casesByProject = {}) {
     return get(path)
   }
 }
+
+test('plan create and update send writable description, projects, cases, assignees and active state', async t => {
+  const calls = []
+  const h = await planPage(t, async path => {
+    if (path === '/executions/plans/') return { data: { results: [], count: 0 } }
+    return { data: { results: [] } }
+  }, {
+    post: async (url, data) => { calls.push({ method: 'post', url, data: plain(data) }); return { data: { id: 50 } } },
+    put: async (url, data) => { calls.push({ method: 'put', url, data: plain(data) }); return { data: { id: 51, ...data } } },
+  })
+  h.state.openCreatePlanDialog()
+  Object.assign(h.state.newPlanForm, {
+    name: 'Create plan', description: 'Create scope', projects: [10], version: null,
+    testcases: [101], assignees: [7],
+  })
+  h.state.planFormRef.value = { validate: async () => true, resetFields() {}, clearValidate() {} }
+  await h.state.createPlan()
+  assert.deepEqual(calls[0], { method: 'post', url: '/executions/plans/', data: {
+    name: 'Create plan', description: 'Create scope', projects: [10], version: null,
+    testcases: [101], assignees: [7],
+  } })
+
+  Object.assign(h.state.editPlanForm, {
+    id: 51, name: 'Updated plan', description: 'Updated scope', projects: [10], version: null,
+    testcases: [101], assignees: [7], is_active: false,
+  })
+  h.state.isEditPlanDialogOpen.value = true
+  h.state.editPlanFormRef.value = { validate: async () => true, resetFields() {}, clearValidate() {} }
+  await h.state.updatePlan()
+  assert.deepEqual(calls[1], { method: 'put', url: '/executions/plans/51/', data: {
+    name: 'Updated plan', description: 'Updated scope', projects: [10], version: null,
+    testcases: [101], assignees: [7], is_active: false,
+  } })
+})
 
 test('late detail for an older requested plan cannot replace the newer selection', async t => {
   const olderDetail = deferred()

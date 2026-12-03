@@ -153,14 +153,18 @@ export async function loadSfcSetup(relativePath, imports = {}, globals = {}, set
     dispose() {
       if (disposed) return
       disposed = true
-      try {
-        beforeUnmount.forEach(callback => callback())
-      } finally {
+      const invokeHooks = hooks => hooks.forEach(callback => {
         try {
-          unmounted.forEach(callback => callback())
-        } finally {
-          scope.stop()
+          callback()
+        } catch (error) {
+          console.error('SFC lifecycle hook failed:', error)
         }
+      })
+      invokeHooks(beforeUnmount)
+      try {
+        scope.stop()
+      } finally {
+        invokeHooks(unmounted)
       }
     },
   }

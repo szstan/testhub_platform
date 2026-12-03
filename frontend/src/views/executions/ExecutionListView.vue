@@ -403,6 +403,7 @@ const testcaseSelectorFilters = reactive({
 })
 let testcaseRequestSequence = 0
 let createPlanFlow = 0
+let editPlanSaveGeneration = 0
 let disposed = false
 
 // 分页
@@ -738,6 +739,7 @@ const viewPlan = (id) => {
 }
 
 const editPlan = async (plan) => {
+  editPlanSaveGeneration += 1
   const requestedId = String(plan?.id)
   const request = editPlanRequestGate.begin(requestedId, captureEditPlanContext())
   const isCurrentRequest = () => editPlanRequestGate.isCurrent(
@@ -788,8 +790,14 @@ const editPlan = async (plan) => {
 }
 
 const updatePlan = async () => {
+  const saveGeneration = ++editPlanSaveGeneration
+  const planId = String(editPlanForm.id)
+  const ownsSave = () => saveGeneration === editPlanSaveGeneration
+    && isEditPlanDialogOpen.value
+    && String(editPlanForm.id) === planId
   try {
     await editPlanFormRef.value.validate()
+    if (!ownsSave()) return false
     updating.value = true
 
     const updateData = {
@@ -802,22 +810,28 @@ const updatePlan = async () => {
       is_active: editPlanForm.is_active
     }
 
-    await api.put(`/executions/plans/${editPlanForm.id}/`, updateData)
+    await api.put(`/executions/plans/${planId}/`, updateData)
+    if (!ownsSave()) return false
     ElMessage.success(t('execution.updateSuccess'))
+    await fetchTestPlans()
+    if (!ownsSave()) return false
     isEditPlanDialogOpen.value = false
+    updating.value = false
     resetEditForm()
-    fetchTestPlans()
+    return true
   } catch (error) {
+    if (!ownsSave()) return false
     if (error.name !== 'ValidateError') {
       setPlanFieldErrors(editPlanFieldErrors, error)
       ElMessage.error(error.response?.data?.detail || t('execution.updateFailed'))
     }
   } finally {
-    updating.value = false
+    if (ownsSave()) updating.value = false
   }
 }
 
 const resetEditForm = () => {
+  editPlanSaveGeneration += 1
   editPlanRequestGate.invalidate()
   clearEligibleAssignees()
   testcaseRequestSequence += 1
@@ -1026,7 +1040,7 @@ const batchDeletePlans = async () => {
 
 watch(isEditPlanDialogOpen, (open) => {
   if (!open) {
-    editPlanRequestGate.invalidate()
+    editPlanSaveGeneration += 1
     clearEligibleAssignees()
   }
 })

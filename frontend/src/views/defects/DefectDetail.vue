@@ -325,6 +325,7 @@ const assigneePageSize = 20
 let disposed = false
 let loadGeneration = 0
 let userOptionsRequest = 0
+let uploadRequest = 0
 let loadedScope = null
 const getAssigneeDirectory = (params) => defectApi.getDefectAssignees
   ? defectApi.getDefectAssignees(params)
@@ -491,6 +492,7 @@ const submitComment = async () => {
 
 const uploadAttachment = async (uploadFile) => {
   const scope = captureLoaded()
+  const request = ++uploadRequest
   if (!scope || uploadingAttachment.value || !canUploadAttachment.value || !uploadFile?.raw) return
   const fileName = uploadFile.name || uploadFile.raw.name || ''
   const ext = fileName.includes('.') ? fileName.slice(fileName.lastIndexOf('.')).toLowerCase() : ''
@@ -510,11 +512,12 @@ const uploadAttachment = async (uploadFile) => {
     await uploadDefectAttachment(scope.id, formData)
     if (!scope.isCurrent()) return
     ElMessage.success('附件已上传')
+    uploadingAttachment.value = false
     await loadDefect()
   } catch (error) {
     if (scope.isCurrent()) ElMessage.error('附件上传失败')
   } finally {
-    if (scope.isCurrent()) uploadingAttachment.value = false
+    if (request === uploadRequest) uploadingAttachment.value = false
   }
 }
 
@@ -522,6 +525,7 @@ onBeforeUnmount(() => {
   disposed = true
   loadGeneration++
   userOptionsRequest++
+  uploadRequest++
   userOptionsLoading.value = false
   loadedScope = null
   loaded.value = false

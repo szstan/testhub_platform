@@ -351,6 +351,7 @@ const total = ref(0)
 let projectScopeVersion = 0
 let suiteRequestVersion = 0
 let readinessRequestVersion = 0
+let suiteSaveVersion = 0
 const pagination = reactive({
   currentPage: 1,
   pageSize: 20
@@ -599,8 +600,14 @@ const handleCreate = async () => {
   }
 
   const scopeVersion = projectScopeVersion
+  const saveVersion = ++suiteSaveVersion
   const editing = isEditing.value
   const suiteId = currentSuiteId.value
+  const isCurrent = () => saveVersion === suiteSaveVersion
+    && scopeVersion === projectScopeVersion
+    && showCreateDialog.value
+    && isEditing.value === editing
+    && currentSuiteId.value === suiteId
   const suiteData = {
     project: projectId.value,
     name: createForm.name,
@@ -612,25 +619,27 @@ const handleCreate = async () => {
   try {
     if (editing) await updateTestSuite(suiteId, suiteData)
     else await createTestSuite(suiteData)
-    if (scopeVersion !== projectScopeVersion) return
+    if (!isCurrent()) return
     ElMessage.success(t(editing ? 'uiAutomation.suite.messages.updateSuccess' : 'uiAutomation.suite.messages.createSuccess'))
     await loadSuites()
-    if (scopeVersion !== projectScopeVersion) return
+    if (!isCurrent()) return
+    saving.value = false
     showCreateDialog.value = false
     resetForm()
   } catch (error) {
-    if (scopeVersion !== projectScopeVersion) return
+    if (!isCurrent()) return
     console.error('保存测试套件失败:', error)
     const membershipError = error.response?.data?.test_case_ids
     ElMessage.error(Array.isArray(membershipError) && typeof membershipError[0] === 'string'
       ? membershipError[0] : t('uiAutomation.suite.messages.saveFailed'))
   } finally {
-    if (scopeVersion === projectScopeVersion) saving.value = false
+    if (saveVersion === suiteSaveVersion && scopeVersion === projectScopeVersion) saving.value = false
   }
 }
 
 // 编辑套件
 const editSuite = async (id) => {
+  ++suiteSaveVersion
   const scopeVersion = projectScopeVersion
   try {
     // 加载套件详情
@@ -963,6 +972,7 @@ const moveDown = (index) => {
 
 // 重置表单
 const resetForm = () => {
+  ++suiteSaveVersion
   createForm.name = ''
   createForm.description = ''
   selectedTestCases.value = []
@@ -1053,6 +1063,7 @@ const getCaseStatusText = (status) => {
 // 项目范围变化时丢弃旧响应并清理页面状态
 watch([projectId, userId], ([nextProjectId]) => {
   projectScopeVersion += 1
+  suiteSaveVersion += 1
   suiteRequestVersion += 1
   readinessRequestVersion += 1
   pagination.currentPage = 1

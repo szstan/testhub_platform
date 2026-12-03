@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { reactive, nextTick } from 'vue'
 import { deferred, loadSfcSetup, plain } from './helpers/sfc-setup.mjs'
@@ -91,6 +92,13 @@ for (const failure of [false, true]) {
     assert.deepEqual(h.navigations, [])
   })
 }
+
+test('save disables the form while the current request is pending', async t => {
+  const h = await page(t)
+  const source = await readFile(new URL('../src/views/reviews/ReviewForm.vue', import.meta.url), 'utf8')
+  assert.match(source, /:disabled="isReadOnly \\|\\| saving"/)
+  assert.equal(h.state.saving.value, false)
+})
 
 test('edit-to-create resets selections, parent, pagination and write context', async t => {
   const h = await page(t)

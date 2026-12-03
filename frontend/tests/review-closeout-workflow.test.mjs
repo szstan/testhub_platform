@@ -86,7 +86,7 @@ const options = {
 }
 
 async function defectPage(t, component, directory) {
-  const calls = [], assignments = []
+  const calls = [], assignments = [], uploads = []
   const handlers = Object.fromEntries([
     'createDefect', 'updateDefect', 'uploadDefectAttachment', 'addDefectComment',
     'closeDefect', 'rejectDefect', 'reopenDefect', 'resolveDefect',
@@ -99,10 +99,11 @@ async function defectPage(t, component, directory) {
     '@/utils/api': { default: { get: async () => ({ data: [] }) } },
     '@/api/defects': {
       ...handlers,
+      uploadDefectAttachment: async (...args) => uploads.push(args),
       assignDefect: async (id, payload) => assignments.push({ id, payload }),
       getDefect: async () => ({ data: {
         id: 15, title: 'Scoped defect', project: { id: 2 }, assignee: oldAssignee,
-        capabilities: { can_edit: true, status_actions: ['assign'] },
+        capabilities: { can_edit: true, can_upload_attachment: true, status_actions: ['assign'] },
       } }),
       getDefectAssignees: async params => {
         calls.push(params)
@@ -110,11 +111,11 @@ async function defectPage(t, component, directory) {
       },
     },
     './options': options,
-  })
+  }, { FormData: class { append() {} } })
   t.after(h.dispose)
   await h.mount()
   await turn()
-  return { ...h, calls, assignments }
+  return { ...h, calls, assignments, uploads }
 }
 
 test('explicit selected:null clears a rejected detail assignee and prevents reopening it', async t => {
@@ -161,3 +162,26 @@ for (const failure of [false, true]) {
     assert.equal(h.state.userOptionsLoading.value, false)
   })
 }
+
+test('successful defect uploads leave the uploader available for a second file', async t => {
+  const h = await defectPage(t, 'DefectDetail', async () => ({ data: { results: [otherAssignee] } }))
+  const file = { name: 'evidence.txt', uid: 'evidence-1', raw: { name: 'evidence.txt', size: 1 } }
+  await h.state.uploadAttachment(file)
+  assert.equal(h.state.uploadingAttachment.value, false)
+  await h.state.uploadAttachment({ ...file, uid: 'evidence-2' })
+  assert.equal(h.uploads.length, 2)
+})
+
+test('defect project switch retains the draft assignee until directory response resolves', async t => {
+  const h = await defectPage(t, 'DefectForm', async params => params.search
+    ? new Promise(() => {})
+    : { data: { results: [oldAssignee], selected: oldAssignee } })
+  h.state.form.assignee_id = oldAssignee.id
+  h.state.selectedAssignee.value = oldAssignee
+  h.state.form.project_id = 3
+  const pending = h.state.handleProjectChange()
+  assert.equal(h.state.form.assignee_id, oldAssignee.id)
+  assert.deepEqual(plain(h.state.selectedAssignee.value), oldAssignee)
+  h.dispose()
+  await Promise.race([pending, new Promise(resolve => setTimeout(resolve, 10))])
+})

@@ -9,13 +9,14 @@ test('SFC harness disposal invokes each lifecycle hook once, including explicit 
   const fixtureDirectory = await mkdtemp(join(tmpdir(), 'testhub-sfc-disposal-'))
   t.after(() => rm(fixtureDirectory, { recursive: true, force: true }))
   const fixturePath = join(fixtureDirectory, 'DisposalProbe.vue')
-  const hooks = { beforeUnmount: 0, unmounted: 0, scopeDispose: 0 }
+  const hooks = { beforeUnmount: 0, unmounted: 0, scopeDispose: 0, order: [] }
   await writeFile(fixturePath, `
     <script setup>
     import { onBeforeUnmount, onUnmounted, onScopeDispose } from 'vue'
-    onBeforeUnmount(() => { globalThis.disposalHooks.beforeUnmount += 1 })
-    onUnmounted(() => { globalThis.disposalHooks.unmounted += 1 })
-    onScopeDispose(() => { globalThis.disposalHooks.scopeDispose += 1 })
+    onBeforeUnmount(() => { globalThis.disposalHooks.order.push('before'); throw new Error('fixture cleanup') })
+    onBeforeUnmount(() => { globalThis.disposalHooks.beforeUnmount += 1; globalThis.disposalHooks.order.push('before-2') })
+    onScopeDispose(() => { globalThis.disposalHooks.scopeDispose += 1; globalThis.disposalHooks.order.push('scope') })
+    onUnmounted(() => { globalThis.disposalHooks.unmounted += 1; globalThis.disposalHooks.order.push('unmounted') })
     </script>
   `)
 
@@ -24,5 +25,10 @@ test('SFC harness disposal invokes each lifecycle hook once, including explicit 
   harness.dispose()
   harness.dispose()
 
-  assert.deepEqual(hooks, { beforeUnmount: 1, unmounted: 1, scopeDispose: 1 })
+  assert.deepEqual(hooks, {
+    beforeUnmount: 1,
+    unmounted: 1,
+    scopeDispose: 1,
+    order: ['before', 'before-2', 'scope', 'unmounted'],
+  })
 })

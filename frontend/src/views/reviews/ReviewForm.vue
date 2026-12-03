@@ -25,7 +25,7 @@
     />
 
     <div class="form-container">
-      <el-form :model="form" :rules="rules" ref="formRef" label-width="120px" :disabled="isReadOnly">
+      <el-form :model="form" :rules="rules" ref="formRef" label-width="120px" :disabled="isReadOnly || saving">
         <el-row :gutter="24">
           <el-col :span="12">
             <el-form-item :label="$t('reviewForm.reviewTitle')" prop="title">

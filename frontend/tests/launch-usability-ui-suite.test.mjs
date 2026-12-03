@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ref } from 'vue'
-import { loadSfcSetup, plain } from './helpers/sfc-setup.mjs'
+import { loadSfcSetup, plain, deferred } from './helpers/sfc-setup.mjs'
 import * as routes from '../src/utils/ui-project-context.mjs'
 
 async function suitePage(t, overrides = {}) {
@@ -29,6 +29,26 @@ async function suitePage(t, overrides = {}) {
   h.state.showCreateDialog.value = true
   return { ...h, calls, scope }
 }
+
+test('late suite A save cannot close a newly opened suite B editor', async t => {
+  const pending = deferred()
+  const h = await suitePage(t, { updateTestSuite: async () => pending.promise })
+  h.state.isEditing.value = true
+  h.state.currentSuiteId.value = 44
+  const saving = h.state.handleCreate()
+  await new Promise(resolve => setImmediate(resolve))
+  h.state.showCreateDialog.value = false
+  h.state.resetForm()
+  h.state.isEditing.value = true
+  h.state.currentSuiteId.value = 45
+  h.state.createForm.name = 'Suite B draft'
+  h.state.showCreateDialog.value = true
+  pending.resolve({ data: {} })
+  await saving
+  assert.equal(h.state.showCreateDialog.value, true)
+  assert.equal(h.state.currentSuiteId.value, 45)
+  assert.equal(h.state.createForm.name, 'Suite B draft')
+})
 
 test('editing a suite can atomically clear its last member with one metadata request', async t => {
   const h = await suitePage(t)

@@ -223,6 +223,7 @@ const detailLoadFailed = ref(false)
 const canSave = computed(() => !isEdit.value || openedDefect.value?.id === route.params.id)
 let detailRequest = 0
 let disposed = false
+let submitGeneration = 0
 
 const pendingFiles = ref([])
 const existingAttachments = ref([])
@@ -488,20 +489,21 @@ const removePendingFile = (uid) => {
   if (index !== -1) pendingFiles.value.splice(index, 1)
 }
 
-const uploadPendingAttachments = async (defectId) => {
-  if (!defectId || !pendingFiles.value.length) return
+const uploadPendingAttachments = async (defectId, isCurrent = () => !disposed) => {
+  if (!defectId || !pendingFiles.value.length || !isCurrent()) return
   const failed = []
   for (const item of pendingFiles.value) {
+    if (!isCurrent()) return
     const formData = new FormData()
     formData.append('file', item.raw)
     formData.append('name', item.name)
     try {
       await uploadDefectAttachment(defectId, formData)
     } catch (error) {
-      failed.push(item.name)
+      if (isCurrent()) failed.push(item.name)
     }
   }
-  if (failed.length) {
+  if (failed.length && isCurrent()) {
     ElMessage.warning(`部分附件上传失败：${failed.join('、')}`)
   }
 }
@@ -518,9 +520,11 @@ const extractErrorMessage = (errorData) => {
 }
 
 const submitForm = async () => {
-  if (!formRef.value || !canSave.value || submitting.value) return
+  if (!formRef.value || !canSave.value || submitting.value || disposed) return
 
   const defectId = route.params.id
+  const generation = ++submitGeneration
+  const isCurrent = () => !disposed && generation === submitGeneration && route.params.id === defectId
   submitting.value = true
   try {
     const payload = buildPayload()
@@ -532,40 +536,42 @@ const submitForm = async () => {
         Object.entries(payload).filter(([field, value]) => value !== openedValues[field])
       )
       if ('project_id' in changes) {
-        // A move replaces the version selection along with the project.
         changes.version_id = payload.version_id
       }
       if (Object.keys(changes).length) {
         await formRef.value.validate()
-        if (route.params.id !== defectId) return
+        if (!isCurrent()) return
         await updateDefect(defectId, changes)
-        if (route.params.id !== defectId) return
+        if (!isCurrent()) return
         openedDefect.value = { id: defectId, values: payload }
         ElMessage.success('缺陷已更新')
       }
     } else {
       await formRef.value.validate()
-      if (route.params.id !== defectId) return
+      if (!isCurrent()) return
       const response = await createDefect(payload)
+      if (!isCurrent()) return
       savedId = response.data?.id
       ElMessage.success('缺陷已创建')
     }
 
-    await uploadPendingAttachments(savedId)
-    if (route.params.id === defectId) router.push(`/defects/${savedId || 'list'}`)
+    await uploadPendingAttachments(savedId, isCurrent)
+    if (isCurrent()) router.push(`/defects/${savedId || 'list'}`)
   } catch (error) {
+    if (!isCurrent()) return
     if (error?.response) {
       const message = extractErrorMessage(error.response.data) || '保存缺陷失败'
       ElMessage.error(message)
     }
   } finally {
-    submitting.value = false
+    if (isCurrent()) submitting.value = false
   }
 }
 
 onBeforeUnmount(() => {
   disposed = true
   detailRequest += 1
+  submitGeneration += 1
   userOptionsRequest += 1
   userOptionsLoading.value = false
 })
