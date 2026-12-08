@@ -30,6 +30,49 @@ function savedCase(revision = 0) {
   }
 }
 
+test('editor starts a fresh attempt on the first retry after a persisted broker failure', async () => {
+  let submits = 0
+  const failure = { id: 301, project: 7, test_case: 55, executed_by: { id: 1 }, status: 'FAILED', end_time: '2026-12-08T00:00:00Z', error_message: 'Broker unavailable' }
+  const h = await setupEditor({ execute: async () => {
+    if (++submits === 1) throw Object.assign(new Error('503'), { response: { status: 503, data: failure } })
+    return response({ id: 302, status: 'PENDING' })
+  } })
+  await h.mount()
+  await h.state.runCase()
+  assert.equal(h.state.currentExecution.value?.id, 301)
+  assert.equal(h.state.showRunPanel.value, true)
+  assert.equal(h.state.showHistory.value, false)
+  assert.equal(h.state.pageError.value, 'Broker unavailable')
+  await h.state.runCase()
+  const submissions = h.calls.filter(call => call.method === 'execute')
+  assert.equal(submissions.length, 2)
+  assert.notEqual(submissions[0].data.idempotency_key, submissions[1].data.idempotency_key)
+  assert.equal(h.state.currentExecution.value.id, 302)
+})
+
+test('editor preserves the retry key for unconfirmed or differently scoped 503 payloads', async () => {
+  for (const data of [
+    { detail: 'Gateway unavailable' },
+    { id: 301, project: 7, test_case: 55, executed_by: { id: 1 }, status: 'RUNNING', end_time: null },
+    { id: 301, project: 8, test_case: 55, executed_by: { id: 1 }, status: 'FAILED', end_time: '2026-12-08T00:00:00Z' },
+    { id: 301, project: 7, test_case: 56, executed_by: { id: 1 }, status: 'FAILED', end_time: '2026-12-08T00:00:00Z' },
+    { id: 301, project: 7, test_case: 55, executed_by: { id: 2 }, status: 'FAILED', end_time: '2026-12-08T00:00:00Z' },
+  ]) {
+    let submits = 0
+    const h = await setupEditor({ execute: async () => {
+      if (++submits === 1) throw Object.assign(new Error('503'), { response: { status: 503, data } })
+      return response({ id: 302, status: 'PENDING' })
+    } })
+    await h.mount()
+    await h.state.runCase()
+    assert.equal(h.state.showHistory.value, true)
+    assert.equal(h.state.currentExecution.value, null)
+    await h.state.runCase()
+    const submissions = h.calls.filter(call => call.method === 'execute')
+    assert.equal(submissions[0].data.idempotency_key, submissions[1].data.idempotency_key)
+  }
+})
+
 function createSessionStorage() {
   const values = new Map()
   return {

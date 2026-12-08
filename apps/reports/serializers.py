@@ -3,6 +3,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
 from apps.projects.models import Project
+from apps.projects.access import user_can_write_project
 
 from .models import TestReport
 
@@ -27,11 +28,12 @@ class TestReportSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
         project = attrs.get('project', getattr(self.instance, 'project', None))
-        if (
-            project is not None
-            and user is not None
-            and getattr(user, 'is_authenticated', False)
-            and not accessible_report_projects(user).filter(pk=project.pk).exists()
+        projects = [project]
+        if self.instance is not None:
+            projects.append(self.instance.project)
+        if any(
+            scope is not None and not user_can_write_project(user, scope)
+            for scope in projects
         ):
             raise PermissionDenied('没有权限管理该项目的报告')
 

@@ -1,0 +1,1524 @@
+{
+  "schema": "testhub-prelaunch-journeys/1",
+  "created_at": "2026-12-08T19:50:28.623018+00:00",
+  "baseline": "bbc18535387bea39442367298ed5ad4359db085a",
+  "branch": "fix/windows-pytest-stdio",
+  "source_fingerprint": "ba8d0897f4e332e2e25eb854687d0da73625f24b2ec16979210ccd05975b5478",
+  "source_files": 1348,
+  "module_count": 20,
+  "aspect_count": 120,
+  "release_decision": "NO_GO_PRODUCTION",
+  "local_engineering_gates_passed": true,
+  "decision_reason": "本地工程门禁和注明范围的代表链路通过；真实外部执行与生产交付证据尚未闭合。",
+  "reviewer_constraint": {
+    "agents": 1,
+    "concurrency": 1,
+    "nested_agents": 0,
+    "publications": [
+      "agent://4633d080-475a-410a-96b1-853c596d4e0f",
+      "agent://7861d541-f47d-42f7-ba0e-aad3d43563db",
+      "agent://89ddde91-2574-41dd-9e05-d7411df0db95",
+      "agent://08dbf5b5-e162-45ad-9a52-6b3093b03c35"
+    ]
+  },
+  "gates": {
+    "backend": {
+      "passed": 3435,
+      "skipped": 12,
+      "warnings": 87
+    },
+    "frontend": {
+      "tests": 763,
+      "pass": 763,
+      "fail": 0,
+      "skipped": 0
+    },
+    "lint": "passed",
+    "build": "passed",
+    "diff_check": "passed",
+    "django": {
+      "created_at": "2026-12-08T19:40:10.751883+00:00",
+      "checks": [
+        {
+          "command": "check",
+          "status": "passed",
+          "output": "System check identified no issues (0 silenced).\n"
+        },
+        {
+          "command": "makemigrations",
+          "status": "passed",
+          "output": "No changes detected\n"
+        },
+        {
+          "command": "migrate",
+          "status": "passed",
+          "output": "Planned operations:\n  No planned migration operations.\n"
+        }
+      ],
+      "production_mysql_accepted": false,
+      "graph": {
+        "applied": 162,
+        "conflicts": {},
+        "unapplied_leaves": []
+      }
+    }
+  },
+  "skipped_tests": {
+    "count": 12,
+    "mysql_specific": 9,
+    "device_fixture_missing": 1,
+    "locust_installed_unavailable_branches": 2,
+    "evidence": "skips-detail.log"
+  },
+  "warnings": [
+    "后端87条warning保留在原始日志；含requests依赖、PyPDF2、模型收集及未排序分页警告。",
+    "Vite locales chunk超过500kB，构建通过；没有为消除warning调整阈值。"
+  ],
+  "local_acceptance": {
+    "entries": 96,
+    "manual_api": 9,
+    "services": 10,
+    "browser_business": 5,
+    "post_fix": 4,
+    "async_case": {
+      "created_at": "2026-12-08T19:31:31.622210+00:00",
+      "level": "real_local",
+      "concurrency": 1,
+      "external_requests": false,
+      "status": "passed",
+      "project": 3,
+      "case": 1,
+      "execution": 1,
+      "observed_states": [
+        "PENDING",
+        "COMPLETED"
+      ],
+      "final_status": "COMPLETED",
+      "total_steps": 1,
+      "passed_steps": 1,
+      "idempotency_reused": true,
+      "history_persisted": true,
+      "finished_at": "2026-12-08T19:31:32.182157+00:00"
+    },
+    "quality_roles": {
+      "created_at": "2026-12-08T19:39:15.876887+00:00",
+      "level": "real_local",
+      "source_result": "explicitly seeded synthetic failure; HTTP writes and governance transitions are real",
+      "requests": [
+        {
+          "actor": "viewer",
+          "method": "GET",
+          "path": "failures/1/",
+          "status": 200
+        },
+        {
+          "actor": "viewer",
+          "method": "PATCH",
+          "path": "failures/1/review/",
+          "status": 403
+        },
+        {
+          "actor": "writer",
+          "method": "PATCH",
+          "path": "failures/1/review/",
+          "status": 200
+        },
+        {
+          "actor": "viewer",
+          "method": "POST",
+          "path": "failure-clusters/1/create-defect/",
+          "status": 403
+        },
+        {
+          "actor": "writer",
+          "method": "POST",
+          "path": "failure-clusters/1/create-defect/",
+          "status": 201
+        },
+        {
+          "actor": "viewer",
+          "method": "POST",
+          "path": "profiles/2/quarantine/",
+          "status": 403
+        },
+        {
+          "actor": "writer",
+          "method": "POST",
+          "path": "profiles/2/quarantine/",
+          "status": 201
+        },
+        {
+          "actor": "viewer",
+          "method": "POST",
+          "path": "quarantines/1/approve/",
+          "status": 403
+        },
+        {
+          "actor": "writer",
+          "method": "POST",
+          "path": "quarantines/1/approve/",
+          "status": 409
+        },
+        {
+          "actor": "admin",
+          "method": "POST",
+          "path": "quarantines/1/approve/",
+          "status": 200
+        }
+      ],
+      "status": "passed",
+      "defect": 5,
+      "quarantine": 1,
+      "independent_approval_preserved": true
+    }
+  },
+  "classification_counts": {
+    "real_local": 68,
+    "code_trace": 11,
+    "controlled_contract": 33,
+    "not_applicable": 2,
+    "external_blocked": 6
+  },
+  "modules": [
+    {
+      "module": "users",
+      "label": "认证/用户",
+      "representative_journey": "登录、刷新、资料及会话归属",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：profile-save-reopen。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "代表性业务处理实际完成：profile-save-reopen；不扩展为未执行的分支。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：profile-save-reopen。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：登录、刷新、资料及会话归属；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://4633d080-475a-410a-96b1-853c596d4e0f",
+            "apps/users/tests/test_auth_api.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/users/tests/test_auth_api.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "projects",
+      "label": "项目/成员",
+      "representative_journey": "项目保存、成员角色及权限撤销",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-members-write-readonly。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "代表性业务处理实际完成：create-members-write-readonly；不扩展为未执行的分支。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-members-write-readonly。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：项目保存、成员角色及权限撤销；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://4633d080-475a-410a-96b1-853c596d4e0f",
+            "apps/projects/test_asset_access.py",
+            "apps/projects/test_access_policy.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/projects/test_asset_access.py",
+            "apps/projects/test_access_policy.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "versions",
+      "label": "版本",
+      "representative_journey": "跨项目版本创建、编辑及可写能力",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-update-reopen。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "not_applicable",
+          "scope": "版本单元没有独立执行器；关联/编辑归入创建配置与结果。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-update-reopen。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：跨项目版本创建、编辑及可写能力；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://4633d080-475a-410a-96b1-853c596d4e0f",
+            "apps/versions/test_access.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/versions/test_access.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "testcases",
+      "label": "手工用例",
+      "representative_journey": "用例保存、评论、附件、修订",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-edit-comment-attachment-readonly。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "代表性业务处理实际完成：create-edit-comment-attachment-readonly；不扩展为未执行的分支。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-edit-comment-attachment-readonly。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "controlled_contract",
+          "scope": "Chromium 注入一次503，点击重试后加载真实后端用例；这是受控故障注入。",
+          "evidence": [
+            "browser-business.json"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/testcases/test_manual_launch.py",
+            "apps/testcases/test_asset_atomicity.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "testsuites",
+      "label": "手工套件",
+      "representative_journey": "复用原用例、成员排序、编辑、执行计划交接",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-members-edit-readonly。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "代表性业务处理实际完成：create-members-edit-readonly；不扩展为未执行的分支。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-members-edit-readonly。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：复用原用例、成员排序、编辑、执行计划交接；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://4633d080-475a-410a-96b1-853c596d4e0f",
+            "apps/testsuites/test_manual_launch.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/testsuites/test_manual_launch.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "reviews",
+      "label": "用例评审",
+      "representative_journey": "评审创建、分配、评论解决、提交及轮次",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-comment-resolve-submit-result。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "代表性业务处理实际完成：create-comment-resolve-submit-result；不扩展为未执行的分支。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-comment-resolve-submit-result。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：评审创建、分配、评论解决、提交及轮次；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://4633d080-475a-410a-96b1-853c596d4e0f",
+            "apps/reviews/test_manual_launch.py",
+            "apps/reviews/test_manual_round_history.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/reviews/test_manual_launch.py",
+            "apps/reviews/test_manual_round_history.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "defects",
+      "label": "缺陷",
+      "representative_journey": "创建、指派、修复、验证、关闭及只读角色",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-assign-progress-resolve-verify-close。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "代表性业务处理实际完成：create-assign-progress-resolve-verify-close；不扩展为未执行的分支。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：create-assign-progress-resolve-verify-close。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：创建、指派、修复、验证、关闭及只读角色；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://4633d080-475a-410a-96b1-853c596d4e0f",
+            "apps/defects/test_launch_assignee_directory.py",
+            "frontend/tests/prelaunch-defect-project-options.test.mjs"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/defects/test_launch_assignee_directory.py",
+            "frontend/tests/prelaunch-defect-project-options.test.mjs"
+          ]
+        }
+      }
+    },
+    {
+      "module": "executions",
+      "label": "计划/执行中心",
+      "representative_journey": "计划分配、旧执行结果、统一执行读写及恢复",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：plan-assignment-persisted-case-result。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "代表性业务处理实际完成：plan-assignment-persisted-case-result；不扩展为未执行的分支。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：plan-assignment-persisted-case-result。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：计划分配、旧执行结果、统一执行读写及恢复；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://4633d080-475a-410a-96b1-853c596d4e0f",
+            "apps/executions/tests/test_prelaunch_run_report_write_scope.py",
+            "apps/executions/tests/test_source_worker_contracts.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/executions/tests/test_prelaunch_run_report_write_scope.py",
+            "apps/executions/tests/test_source_worker_contracts.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "reports_quality",
+      "label": "报告/质量智能",
+      "representative_journey": "结果汇总、CSV、质量摄取及人工治理",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "真实隔离 HTTP/持久化行为：manual-result-dashboard。详细请求及限制见原始记录。",
+          "evidence": [
+            "api-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "真实本地 HTTP 套件结果→质量摄取/幂等；显式合成失败数据上的HTTP治理动作验证只读拒绝与独立管理员审批。",
+          "evidence": [
+            "post-fix-acceptance.json",
+            "quality-role-acceptance.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "CSV含已保存passed结果；质量结果读取/重复摄取/跨项目隔离；未将合成治理数据冒充外部失败。",
+          "evidence": [
+            "post-fix-acceptance.json",
+            "quality-role-acceptance.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：结果汇总、CSV、质量摄取及人工治理；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://4633d080-475a-410a-96b1-853c596d4e0f",
+            "apps/reports/tests/test_authorization.py",
+            "apps/quality_intelligence/tests/test_prelaunch_governance_write_scope.py"
+          ]
+        },
+        "role_context": {
+          "level": "real_local",
+          "scope": "实际HTTP只读成员6次run/report写入拒绝、可写成员成功；QI只读拒绝、写者成功、本人审批409/独立管理员200。",
+          "evidence": [
+            "post-fix-acceptance.json",
+            "quality-role-acceptance.json"
+          ]
+        }
+      }
+    },
+    {
+      "module": "api_testing",
+      "label": "API 测试",
+      "representative_journey": "请求、套件、异步用例、历史、幂等及取消",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "Local request plus saved failure/history if production target policy rejects localhost; no external HTTP; request-save-execute-result-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "真实 owned HTTP 请求/套件及 Redis/Celery 单任务执行；COMPLETED、1/1步骤通过、相同幂等键复用、持久历史。没有外部目标或压测。",
+          "evidence": [
+            "service-journeys.json",
+            "post-fix-acceptance.json",
+            "async-case-acceptance.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "真实执行结果与历史回看，并向质量智能摄取、重复摄取复用。",
+          "evidence": [
+            "post-fix-acceptance.json",
+            "async-case-acceptance.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "controlled_contract",
+          "scope": "队列失败的确定终态首次重试；不确定/跨角色/跨用例503保留幂等键；真实 broker 故障未注入。",
+          "evidence": [
+            "frontend/tests/api-case-editor-execution.test.mjs",
+            "api-retry-before.log",
+            "api-retry-after.log"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/api_testing/test_api_case_recovery_access.py",
+            "frontend/tests/api-case-editor-execution.test.mjs"
+          ]
+        }
+      }
+    },
+    {
+      "module": "ui_automation",
+      "label": "UI 自动化",
+      "representative_journey": "项目、用例、套件、提交、结果及恢复",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "Persisted authoring; engine/browser execution requires separate evidence; project-case-persist-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "external_blocked",
+          "scope": "缺少符合生产网络策略且已授权的真实 UI 目标与实际引擎验收；保留工作台受控恢复测试。",
+          "evidence": [
+            "service-journeys.json",
+            "apps/ui_automation/tests/test_workbench_dispatch_recovery.py",
+            "apps/ui_automation/tests/test_authorization_boundaries.py"
+          ]
+        },
+        "result_history": {
+          "level": "controlled_contract",
+          "scope": "当前所列回归覆盖结果/状态契约；本地仅保存配置，未执行真实原生引擎。",
+          "evidence": [
+            "apps/ui_automation/tests/test_workbench_dispatch_recovery.py",
+            "apps/ui_automation/tests/test_authorization_boundaries.py"
+          ]
+        },
+        "failure_recovery": {
+          "level": "controlled_contract",
+          "scope": "所列故障/重试/停止回归已在当前全量测试执行；依赖模拟、当前数据库和平台，不外推为真实设备/Linux/provider验收。",
+          "evidence": [
+            "apps/ui_automation/tests/test_workbench_dispatch_recovery.py",
+            "apps/ui_automation/tests/test_authorization_boundaries.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/ui_automation/tests/test_workbench_dispatch_recovery.py",
+            "apps/ui_automation/tests/test_authorization_boundaries.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "app_automation",
+      "label": "APP 自动化",
+      "representative_journey": "项目、用例、设备准入、停止、结果及重试",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "Persisted authoring only; native device execution external_blocked; project-case-persist-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "external_blocked",
+          "scope": "未配置实体/仿真设备、批准 APK/session 与 native 设备执行；不可用本地配置保存代替。",
+          "evidence": [
+            "service-journeys.json",
+            "apps/app_automation/tests/test_execution_stop_recovery.py",
+            "apps/app_automation/tests/test_ui_flow_retry_timeout_regressions.py"
+          ]
+        },
+        "result_history": {
+          "level": "controlled_contract",
+          "scope": "当前所列回归覆盖结果/状态契约；本地仅保存配置，未执行真实原生引擎。",
+          "evidence": [
+            "apps/app_automation/tests/test_execution_stop_recovery.py",
+            "apps/app_automation/tests/test_ui_flow_retry_timeout_regressions.py"
+          ]
+        },
+        "failure_recovery": {
+          "level": "controlled_contract",
+          "scope": "所列故障/重试/停止回归已在当前全量测试执行；依赖模拟、当前数据库和平台，不外推为真实设备/Linux/provider验收。",
+          "evidence": [
+            "apps/app_automation/tests/test_execution_stop_recovery.py",
+            "apps/app_automation/tests/test_ui_flow_retry_timeout_regressions.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/app_automation/tests/test_execution_stop_recovery.py",
+            "apps/app_automation/tests/test_ui_flow_retry_timeout_regressions.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "perf_testing",
+      "label": "性能测试",
+      "representative_journey": "场景保存、负载校验、准入、停止、结果及比较",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "No load generator invoked; engine/stop acceptance remains environment-specific; scenario-persistence-invalid-config-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "external_blocked",
+          "scope": "未运行负载生成器或 Linux 原生停止；配置、SLA、停止状态契约测试不等于容量或进程终止验收。",
+          "evidence": [
+            "service-journeys.json",
+            "apps/perf_testing/tests/test_full_flow.py",
+            "apps/perf_testing/tests/test_launch_stop_database.py"
+          ]
+        },
+        "result_history": {
+          "level": "controlled_contract",
+          "scope": "当前所列回归覆盖结果/状态契约；本地仅保存配置，未执行真实原生引擎。",
+          "evidence": [
+            "apps/perf_testing/tests/test_full_flow.py",
+            "apps/perf_testing/tests/test_launch_stop_database.py"
+          ]
+        },
+        "failure_recovery": {
+          "level": "controlled_contract",
+          "scope": "所列故障/重试/停止回归已在当前全量测试执行；依赖模拟、当前数据库和平台，不外推为真实设备/Linux/provider验收。",
+          "evidence": [
+            "apps/perf_testing/tests/test_full_flow.py",
+            "apps/perf_testing/tests/test_launch_stop_database.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/perf_testing/tests/test_full_flow.py",
+            "apps/perf_testing/tests/test_launch_stop_database.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "requirement_analysis",
+      "label": "需求分析/生成",
+      "representative_journey": "文档、模型就绪、分析、生成及采纳",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "Persisted document input; real AI analysis external_blocked; document-upload-reopen",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "external_blocked",
+          "scope": "真实 AI 分析/生成/采纳依赖已授权 provider、模型与提示词；本地仅上传文档和受控测试。",
+          "evidence": [
+            "service-journeys.json",
+            "apps/requirement_analysis/tests/test_analysis_failure_state_recovery.py",
+            "apps/requirement_analysis/tests/test_ai_contracts.py"
+          ]
+        },
+        "result_history": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：文档、模型就绪、分析、生成及采纳；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://89ddde91-2574-41dd-9e05-d7411df0db95",
+            "apps/requirement_analysis/tests/test_analysis_failure_state_recovery.py",
+            "apps/requirement_analysis/tests/test_ai_contracts.py"
+          ]
+        },
+        "failure_recovery": {
+          "level": "controlled_contract",
+          "scope": "所列故障/重试/停止回归已在当前全量测试执行；依赖模拟、当前数据库和平台，不外推为真实设备/Linux/provider验收。",
+          "evidence": [
+            "apps/requirement_analysis/tests/test_analysis_failure_state_recovery.py",
+            "apps/requirement_analysis/tests/test_ai_contracts.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/requirement_analysis/tests/test_analysis_failure_state_recovery.py",
+            "apps/requirement_analysis/tests/test_ai_contracts.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "assistant",
+      "label": "智能助手",
+      "representative_journey": "会话、消息、投递失败及重试",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "Missing provider configuration failure; no real provider called; session-isolation-missing-provider-recovery",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "external_blocked",
+          "scope": "没有真实 Dify/provider；会话与未就绪响应通过，不等于成功外部投递。",
+          "evidence": [
+            "service-journeys.json",
+            "apps/assistant/test_lr_ai_delivery_state.py"
+          ]
+        },
+        "result_history": {
+          "level": "controlled_contract",
+          "scope": "成功结果/失败落库/批次历史仅由所列受控 provider 回归支持；不是外部成功验收。",
+          "evidence": [
+            "apps/assistant/test_lr_ai_delivery_state.py"
+          ]
+        },
+        "failure_recovery": {
+          "level": "real_local",
+          "scope": "真实 HTTP 验证缺少 provider 时的失败/未就绪响应；成功投递/评分重试仅有受控回归。",
+          "evidence": [
+            "service-journeys.json",
+            "apps/assistant/test_lr_ai_delivery_state.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/assistant/test_lr_ai_delivery_state.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "llm_judge",
+      "label": "LLM Judge/知识库",
+      "representative_journey": "预设、单条/批次、失败、历史及导出",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "Provider disabled; result is unavailable-service evidence unless explicit mock is reported; preset-role-check-and-provider-boundary",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "external_blocked",
+          "scope": "JUDGE_MOCK=false 且 provider 未配置；真实评分效果和外部批次未验收。",
+          "evidence": [
+            "service-journeys.json",
+            "apps/llm_judge/test_judge_failure_semantics.py",
+            "apps/llm_judge/test_review_user_admission.py"
+          ]
+        },
+        "result_history": {
+          "level": "controlled_contract",
+          "scope": "成功结果/失败落库/批次历史仅由所列受控 provider 回归支持；不是外部成功验收。",
+          "evidence": [
+            "apps/llm_judge/test_judge_failure_semantics.py",
+            "apps/llm_judge/test_review_user_admission.py"
+          ]
+        },
+        "failure_recovery": {
+          "level": "real_local",
+          "scope": "真实 HTTP 验证缺少 provider 时的失败/未就绪响应；成功投递/评分重试仅有受控回归。",
+          "evidence": [
+            "service-journeys.json",
+            "apps/llm_judge/test_judge_failure_semantics.py",
+            "apps/llm_judge/test_review_user_admission.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/llm_judge/test_judge_failure_semantics.py",
+            "apps/llm_judge/test_review_user_admission.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "monitor_notifications",
+      "label": "监控/通知",
+      "representative_journey": "目标、探测、历史、告警及渠道归属",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "Owned local target only, disabled recurring checks, no notification channel; owned-probe-history-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "Owned local target only, disabled recurring checks, no notification channel; owned-probe-history-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "Owned local target only, disabled recurring checks, no notification channel; owned-probe-history-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：目标、探测、历史、告警及渠道归属；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://89ddde91-2574-41dd-9e05-d7411df0db95",
+            "apps/monitor/tests/test_security_boundaries.py",
+            "apps/monitor/tests/test_alert_resend.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/monitor/tests/test_security_boundaries.py",
+            "apps/monitor/tests/test_alert_resend.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "data_factory",
+      "label": "数据工厂",
+      "representative_journey": "参数化生成、保存、历史、编辑及删除",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "Real Redis-backed cached history and synthetic integers; generate-save-history-delete-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "Real Redis-backed cached history and synthetic integers; generate-save-history-delete-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "Real Redis-backed cached history and synthetic integers; generate-save-history-delete-isolation",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "real_local",
+          "scope": "真实 Redis 历史刷新及跨用户404；LocMem生成/编辑/删除/非法页的错误语义有前后回归。",
+          "evidence": [
+            "service-journeys.json",
+            "apps/data_factory/test_prelaunch_history.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/data_factory/test_prelaunch_history.py"
+          ]
+        }
+      }
+    },
+    {
+      "module": "configuration_docs_mcp",
+      "label": "配置/文档/MCP",
+      "representative_journey": "配置就绪、文档入口、目录、待审批及通知",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "real_local",
+          "scope": "Local HTTP configuration/catalog only; no API-key material recorded or external MCP client used; configuration-catalog-and-write-boundary",
+          "evidence": [
+            "service-journeys.json"
+          ]
+        },
+        "execute_process": {
+          "level": "controlled_contract",
+          "scope": "MCP preview/confirm/独立审批及通知接收者隔离由受控测试验证；未发送真实通知或启用远端MCP client。Docs仅页面入口与静态/组件检查。",
+          "evidence": [
+            "apps/mcp/tests/test_confirm.py",
+            "apps/mcp/tests/test_prelaunch_notification_scope.py",
+            "frontend/tests/launch-usability-docs-mcp.test.mjs"
+          ]
+        },
+        "result_history": {
+          "level": "code_trace",
+          "scope": "前后端静态链路核对：配置就绪、文档入口、目录、待审批及通知；仅此范围，不等于真实外部执行。",
+          "evidence": [
+            "agent://89ddde91-2574-41dd-9e05-d7411df0db95",
+            "apps/mcp/tests/test_confirm.py",
+            "apps/mcp/tests/test_prelaunch_notification_scope.py",
+            "frontend/tests/launch-usability-docs-mcp.test.mjs"
+          ]
+        },
+        "failure_recovery": {
+          "level": "controlled_contract",
+          "scope": "过期/篡改/跨用户确认、审批失败、无授权渠道时不广播；通知sender被捕获。",
+          "evidence": [
+            "apps/mcp/tests/test_confirm.py",
+            "apps/mcp/tests/test_prelaunch_notification_scope.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/mcp/tests/test_confirm.py",
+            "apps/mcp/tests/test_prelaunch_notification_scope.py",
+            "frontend/tests/launch-usability-docs-mcp.test.mjs"
+          ]
+        }
+      }
+    },
+    {
+      "module": "analytics_portal",
+      "label": "埋点/门户",
+      "representative_journey": "导航、角色入口、事件输入及限流",
+      "aspects": {
+        "entry": {
+          "level": "real_local",
+          "scope": "四角色 Chromium 导航/刷新/DOM/API 检查；页面入口不是业务全链路验收；未做像素视觉检查。",
+          "evidence": [
+            "browser-final-entries.json"
+          ]
+        },
+        "create_configure": {
+          "level": "not_applicable",
+          "scope": "门户/埋点没有用户创建配置流程；本轮未更改部署feature flags。",
+          "evidence": [
+            "apps/analytics/urls.py"
+          ]
+        },
+        "execute_process": {
+          "level": "real_local",
+          "scope": "真实事件POST201并在隔离DB确认当前用户归属；空批次400。",
+          "evidence": [
+            "post-fix-acceptance.json"
+          ]
+        },
+        "result_history": {
+          "level": "real_local",
+          "scope": "在实际隔离数据库确认新增事件；没有对外开放事件查询历史API。",
+          "evidence": [
+            "post-fix-acceptance.json"
+          ]
+        },
+        "failure_recovery": {
+          "level": "controlled_contract",
+          "scope": "匿名限流、输入、migration/feature-off契约；不把限流失败算主流程失败。",
+          "evidence": [
+            "apps/analytics/tests.py",
+            "apps/analytics/test_migrations.py"
+          ]
+        },
+        "role_context": {
+          "level": "controlled_contract",
+          "scope": "当前全量门禁运行所列权限/上下文回归；设备、provider 和生产数据库仍独立。",
+          "evidence": [
+            "apps/analytics/tests.py",
+            "apps/analytics/test_migrations.py"
+          ]
+        }
+      }
+    }
+  ],
+  "findings": [
+    {
+      "id": "RV-001",
+      "severity": "high",
+      "title": "只读成员可修改/删除旧执行任务并级联删除历史",
+      "path": "apps/executions/views.py",
+      "fix": "原项目写入守卫；PATCH/PUT/DELETE与合法写者正例。",
+      "status": "fixed_verified"
+    },
+    {
+      "id": "RV-002",
+      "severity": "high",
+      "title": "只读成员可写报告或将报告移到自己的项目",
+      "path": "apps/reports/serializers.py",
+      "fix": "源/目标项目写权限，删除守卫，合法报告写入。",
+      "status": "fixed_verified"
+    },
+    {
+      "id": "RV-003",
+      "severity": "medium",
+      "title": "缺陷项目选择遗漏第二页且可选只读项目",
+      "path": "frontend/src/views/defects/DefectForm.vue",
+      "fix": "完整选项接口、can_write筛选、离开页面后的延迟响应丢弃。",
+      "status": "fixed_verified"
+    },
+    {
+      "id": "RV-004",
+      "severity": "medium",
+      "title": "明确的队列失败导致第一次重试复用旧失败记录",
+      "path": "frontend/src/views/api-testing/ApiTestCaseEditor.vue",
+      "fix": "匹配actor/project/case的持久FAILED终态释放key；不确定状态保留key。",
+      "status": "fixed_verified"
+    },
+    {
+      "id": "RV-005",
+      "severity": "critical",
+      "title": "MCP审批预览被广播到普通用户私人通知渠道",
+      "path": "apps/mcp/confirm.py",
+      "fix": "仅有效管理员/超级管理员拥有的启用渠道；sender捕获验证，无真实消息。",
+      "status": "fixed_verified"
+    },
+    {
+      "id": "RV-006",
+      "severity": "high",
+      "title": "只读成员可修改质量治理或创建缺陷",
+      "path": "apps/quality_intelligence/permissions.py",
+      "fix": "统一对象写权限、源/映射/目标范围、保留独立管理员审批及EXECUTION项目命名空间。",
+      "status": "fixed_verified"
+    },
+    {
+      "id": "ROOT-001",
+      "severity": "medium",
+      "title": "数据工厂历史在生成/编辑/删除后仍为旧缓存",
+      "path": "apps/data_factory/views.py",
+      "fix": "按用户旋转cache namespace，使用公共cache API，覆盖Redis/LocMem。",
+      "status": "fixed_verified"
+    },
+    {
+      "id": "ROOT-002",
+      "severity": "medium",
+      "title": "数据工厂不存在/越权删除及非法页被改写为500",
+      "path": "apps/data_factory/views.py",
+      "fix": "保留DRF404错误语义。",
+      "status": "fixed_verified"
+    },
+    {
+      "id": "ROOT-003",
+      "severity": "medium",
+      "title": "质量簇关联外部缺陷触发safe_reference未定义",
+      "path": "apps/quality_intelligence/views.py",
+      "fix": "导入既有安全引用helper，写者/管理员正例均通过。",
+      "status": "fixed_verified"
+    }
+  ],
+  "open_confirmed_findings": 0,
+  "review_coverage": [
+    {
+      "path": "apps/data_factory/views.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/executions/views.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/mcp/confirm.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/quality_intelligence/permissions.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/quality_intelligence/views.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/reports/serializers.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/reports/views.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "docs/reviews/2026-12-02-review-all-pushed.json",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "docs/reviews/2026-12-02-review-all-pushed.md",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "frontend/src/views/api-testing/ApiTestCaseEditor.vue",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "frontend/src/views/defects/DefectForm.vue",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "frontend/tests/api-case-editor-execution.test.mjs",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/data_factory/test_prelaunch_history.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/executions/tests/test_prelaunch_run_report_write_scope.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/mcp/tests/test_prelaunch_notification_scope.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "apps/quality_intelligence/tests/test_prelaunch_governance_write_scope.py",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    },
+    {
+      "path": "frontend/tests/prelaunch-defect-project-options.test.mjs",
+      "status": "reviewed",
+      "by": "root",
+      "scope": "actual current diff and related contracts; excluded backend tests examined explicitly"
+    }
+  ],
+  "closure": {
+    "technical_result_available": true,
+    "result_uri": "agent://08dbf5b5-e162-45ad-9a52-6b3093b03c35",
+    "remaining_confirmed_findings": 0,
+    "verdict": "approved_for_bounded_closure_scope",
+    "scope": [
+      "apps/mcp/confirm.py",
+      "apps/mcp/tests/test_prelaunch_notification_scope.py",
+      "apps/quality_intelligence/permissions.py",
+      "apps/quality_intelligence/views.py",
+      "apps/quality_intelligence/tests/test_prelaunch_governance_write_scope.py"
+    ],
+    "evidence_level": "code_trace",
+    "reviewable_coverage": "3 of12 OCR-reviewable changed files in final bounded scope; root self-reviewed the remaining9 and explicit excluded tests/doc metadata",
+    "evidence_limits": "Reviewer ran no tests and establishes no production acceptance. Root current full gates and actual isolated HTTP checks are recorded separately.",
+    "administrative_publication_not_used_as_approval": "agent://88f7233a-d5c3-42d8-9825-5c1fd33ea64d",
+    "summary": "Active privileged MCP channel recipients; source/mapped QI write permission; EXECUTION only in PROJECT namespace; map target writer; existing safe_reference helper; independent privileged quarantine approval preserved. No supported remaining findings."
+  },
+  "external_gates": [
+    {
+      "gate": "production_mysql",
+      "status": "external_blocked",
+      "detail": "MySQL并发/行锁/collation/JSON及正式升级未验收；SQLite162迁移通过不替代MySQL。"
+    },
+    {
+      "gate": "linux_native_engines_and_stop",
+      "status": "external_blocked",
+      "detail": "Linux pidfd/process-group停止、UI engine/Locust真实生成与终止需独立环境。"
+    },
+    {
+      "gate": "mobile_devices",
+      "status": "external_blocked",
+      "detail": "真实APP设备、批准APK/session、设备租约/动作/清理未运行。"
+    },
+    {
+      "gate": "providers_and_integrations",
+      "status": "external_blocked",
+      "detail": "真实AI/Dify/Judge、SMTP/SMS/webhook、Prometheus及外部系统端到端未运行。"
+    },
+    {
+      "gate": "strict_release_delivery",
+      "status": "external_blocked",
+      "detail": "clean-checkout manifest-v2 archive、Linux wheelhouse、CI/staging/readiness/strict pilot与rollback证据尚未在本轮生成/验收。"
+    },
+    {
+      "gate": "tls_wss",
+      "status": "external_blocked",
+      "detail": "DNS/证书/443窗口未验证；本地HTTP/WS不算TLS/WSS交付。"
+    }
+  ],
+  "unlocated_request": {
+    "action": "APP click_image step16 确定 conditional popup",
+    "status": "not_applied_no_identified_target",
+    "evidence": "agent://7861d541-f47d-42f7-ba0e-aad3d43563db",
+    "detail": "没有找到对应跟踪流程配置，不能把通用代码审查当作已修改该步骤。"
+  },
+  "runtime_cleanup": {
+    "created_at": "2026-12-08T19:46:14.956811+00:00",
+    "jobs": {
+      "redis": "bg-22-mxf22404",
+      "backend": "bg-39-mxf3q862",
+      "worker": "bg-3a-mxf3q87z",
+      "frontend": "bg-2o-mxf2wn2w",
+      "ownership": "Only these four jobs and their children belong to this isolated runtime. Stop them before completion; do not stop preexisting services.",
+      "replaced_jobs": [
+        "bg-25-mxf249io",
+        "bg-26-mxf24j1c",
+        "bg-27-mxf24rku",
+        "bg-2m-mxf2wmzc",
+        "bg-2n-mxf2wn12"
+      ]
+    },
+    "ports": {
+      "redis": {
+        "port": 62391,
+        "closed": true
+      },
+      "backend": {
+        "port": 62392,
+        "closed": true
+      },
+      "frontend": {
+        "port": 62393,
+        "closed": true
+      }
+    },
+    "processes": [
+      {
+        "pid": 6736,
+        "same_owned_wrapper_alive": false
+      },
+      {
+        "pid": 57148,
+        "same_owned_wrapper_alive": false
+      },
+      {
+        "pid": 55380,
+        "same_owned_wrapper_alive": false
+      },
+      {
+        "pid": 64416,
+        "same_owned_wrapper_alive": false
+      }
+    ],
+    "owned_ports_closed": true,
+    "owned_wrappers_stopped": true,
+    "note": "Redis/backend kill initially reported a timing failure; terminal job notifications were subsequently received. Port and exact wrapper identity checks decide cleanup. No preexisting service was stopped."
+  },
+  "evidence_bundle": "2026-12-08-prelaunch-journeys-evidence.zip",
+  "evidence_sha256": "0dfe14438ce94f2665ca57fe4b97b6ad44d32f80416dee7ffaacf5c8b15a3633",
+  "evidence_bytes": 381116
+}

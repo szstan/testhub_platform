@@ -264,10 +264,10 @@ const normalizeList = (data) => data?.results || data || []
 
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
-    projects.value = normalizeList(response.data)
+    const response = await api.get('/projects/all/')
+    if (!disposed) projects.value = normalizeList(response.data).filter(project => project.can_write === true)
   } catch (error) {
-    projects.value = []
+    if (!disposed) projects.value = []
   }
 }
 

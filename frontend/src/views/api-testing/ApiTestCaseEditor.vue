@@ -658,10 +658,21 @@ async function runCase() {
       showRunPanel.value = true
     } catch (error) {
       const status = Number(error?.response?.status)
-      const uncertain = !status || status >= 500 || status === 408
+      const failedExecution = error?.response?.data
+      const terminalFailure = status === 503 && failedExecution?.id &&
+        failedExecution.status === 'FAILED' && failedExecution.end_time &&
+        String(failedExecution.project) === projectId &&
+        String(failedExecution.test_case) === caseId &&
+        String(failedExecution.executed_by?.id) === actorId
+      const uncertain = !terminalFailure && (!status || status >= 500 || status === 408)
       if (!uncertain) pendingIdentityStore.forget(identity, key)
       if (!executionScopeIsCurrent(scope)) return
-      pageError.value = uncertain ? `${errorText(error)} ${tx('refreshBeforeRetry', '执行状态未知，请先检查历史再重试。')}` : errorText(error)
+      if (terminalFailure) {
+        currentExecution.value = failedExecution
+        showRunPanel.value = true
+      }
+      pageError.value = terminalFailure ? failedExecution.error_message || errorText(error)
+        : uncertain ? `${errorText(error)} ${tx('refreshBeforeRetry', '执行状态未知，请先检查历史再重试。')}` : errorText(error)
       showHistory.value = uncertain
     }
   } catch (error) {

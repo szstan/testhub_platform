@@ -2,7 +2,7 @@
   "schema": "testhub-review-all-pushed/1",
   "base": "a7c77250aec90380a7c95ef35150443baed22d52",
   "head_before_review": "dc63beab384455f4af35483ea238e9f66a396e6c",
-  "final_scope_count": 169,
+  "final_scope_count": 170,
   "final_source_fingerprint": "1398bbe5be631f3ad766ff716d91f943683405fd2f14d9b991c72f8ab254ed2e",
   "findings": [
     {
@@ -148,12 +148,13 @@
   },
   "open_findings": 0,
   "gates": {
-    "backend": "3381 passed, 12 skipped, 87 warnings",
-    "node": "759 passed, 0 failed",
+    "backend": "3381 passed,12 skipped,87 warnings",
+    "node": "759 passed,0 failed",
     "lint": "passed",
     "build": "passed",
     "diff_check": "passed",
-    "focused": "47 frontend, 631 backend"
+    "focused_frontend": 47,
+    "focused_backend": "631 passed,4 skipped"
   },
   "dimension_failures_root_completed": [
     "correctness retry",
@@ -166,5 +167,9 @@
     "MySQL concurrency/migrations",
     "real devices/providers/remote integrations not run"
   ],
-  "evidence_dir": ".workflow/scratch/20261201-review-all-pushed"
+  "evidence_dir": ".workflow/scratch/20261201-review-all-pushed",
+  "head_after_repairs": "bbc18535387bea39442367298ed5ad4359db085a",
+  "committed": true,
+  "pushed": true,
+  "remote": "origin/fix/windows-pytest-stdio"
 }

@@ -756,6 +756,18 @@ class TestRunViewSet(viewsets.ModelViewSet):
             project__in=get_accessible_projects(self.request.user)
         ).distinct()
 
+    def _ensure_write(self, instance):
+        if not user_can_write_project(self.request.user, instance.project):
+            raise PermissionDenied('没有权限修改该执行任务')
+
+    def perform_update(self, serializer):
+        self._ensure_write(serializer.instance)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._ensure_write(instance)
+        instance.delete()
+
 class TestRunCaseViewSet(viewsets.ModelViewSet):
     """Legacy run-case writes and their audit history commit together."""
     queryset = TestRunCase.objects.all()

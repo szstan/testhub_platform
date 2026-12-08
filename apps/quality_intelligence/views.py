@@ -21,10 +21,12 @@ from drf_spectacular.utils import extend_schema
 
 from apps.defects.models import Defect
 from apps.projects.models import Project
+from apps.projects.access import user_can_write_project
 from apps.quality_intelligence.adapters.base import (
     AdapterError,
     SourceNotFoundError,
     SourceNotTerminalError,
+    safe_reference,
 )
 from apps.quality_intelligence.filters import apply_quality_filters
 from apps.quality_intelligence.models import (
@@ -46,6 +48,7 @@ from apps.quality_intelligence.models import (
 )
 from apps.quality_intelligence.permissions import (
     QualityIntelligenceEnabledPermission,
+    QualityProjectWritePermission,
     can_access_source_execution,
     can_write_quality_project,
     is_privileged,
@@ -302,7 +305,7 @@ class IngestView(APIView):
 
 
 class RunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated]
+    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated, QualityProjectWritePermission]
     serializer_class = QualityRunSerializer
     pagination_class = QualityPagination
     http_method_names = ["get", "post", "head", "options"]
@@ -366,7 +369,7 @@ class EvidenceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets
 
 
 class FailureViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated]
+    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated, QualityProjectWritePermission]
     serializer_class = QualityFailureSerializer
     pagination_class = QualityPagination
     http_method_names = ["get", "head", "options", "patch", "post"]
@@ -415,7 +418,7 @@ class FailureReviewAuditViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin
 
 
 class FailureClusterViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated]
+    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated, QualityProjectWritePermission]
     serializer_class = QualityFailureClusterSerializer
     pagination_class = QualityPagination
     http_method_names = ['get', 'head', 'options', 'patch', 'post']
@@ -431,8 +434,8 @@ class FailureClusterViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, vi
     def map_project(self, request, pk=None):
         cluster = self.get_object()
         project = Project.objects.filter(pk=request.data.get('project_id')).first()
-        if project is None or (not is_privileged(request.user) and not (project.owner_id == request.user.pk or project.members.filter(pk=request.user.pk).exists())):
-            return _error('PROJECT_FORBIDDEN', 'project is not accessible', status.HTTP_404_NOT_FOUND)
+        if project is None or not user_can_write_project(request.user, project):
+            return _error('PROJECT_FORBIDDEN', 'project is not writable', status.HTTP_404_NOT_FOUND)
         previous = {'project_id': cluster.project_id}
         cluster.mapped_project = project
         cluster.save(update_fields=['mapped_project', 'updated_at'])
@@ -550,7 +553,7 @@ class FailureClusterAuditViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixi
 
 
 class ProfileViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated]
+    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated, QualityProjectWritePermission]
     serializer_class = QualityTestProfileSerializer
     pagination_class = QualityPagination
     http_method_names = ["get", "post", "head", "options"]
@@ -627,7 +630,7 @@ class ProfileViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
 
 
 class QuarantineViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated]
+    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated, QualityProjectWritePermission]
     serializer_class = QualityQuarantineSerializer
     pagination_class = QualityPagination
     http_method_names = ["get", "head", "options", "post"]

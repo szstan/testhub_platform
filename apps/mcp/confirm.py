@@ -16,6 +16,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.core import signing
 from django.utils import timezone
 
@@ -43,15 +44,20 @@ def _is_privileged_operator(operator) -> bool:
 
 
 def notify_pending_approval(pending: McpPendingConfirm):
-    """人工审批提醒：复用 monitor 模块已启用的通知渠道。
+    """Notify active privileged operators through their enabled channels.
 
-    未配置任何渠道或发送失败均静默降级（仅记日志），不阻断主流程。
+    Personal channels owned by ordinary users must never receive another
+    user's approval preview. Sending failures do not block the approval flow.
     """
     try:
         from apps.monitor.models import NotificationChannel
         from apps.monitor.utils.notifiers import send_via_channel
 
-        channels = NotificationChannel.objects.filter(enabled=True)
+        channels = NotificationChannel.objects.filter(
+            Q(created_by__is_staff=True) | Q(created_by__is_superuser=True),
+            enabled=True,
+            created_by__is_active=True,
+        )
         if not channels.exists():
             logger.debug('MCP 审批通知跳过：未配置启用的通知渠道')
             return

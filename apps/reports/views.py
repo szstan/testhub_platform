@@ -5,6 +5,8 @@ from io import StringIO
 from rest_framework import viewsets, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.exceptions import PermissionDenied
+from apps.projects.access import user_can_write_project
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from django.db.models import Count, Sum, F, Avg, Q, IntegerField, Func
@@ -61,6 +63,11 @@ class TestReportViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(generated_by=self.request.user)
+
+    def perform_destroy(self, instance):
+        if not user_can_write_project(self.request.user, instance.project):
+            raise PermissionDenied('没有权限管理该项目的报告')
+        instance.delete()
 
     def get_queryset(self):
         return self.queryset.filter(

@@ -7,7 +7,7 @@ from typing import Any
 from django.conf import settings
 from django.db import models
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import BasePermission, SAFE_METHODS
 
 
 _SOURCE_PROJECT_MODELS: dict[str, tuple[str, str]] = {
@@ -78,7 +78,7 @@ def can_write_quality_project(
     if not getattr(user, "is_authenticated", False):
         return False
     source_key = str(getattr(source_type, "value", source_type) or "").upper()
-    if source_key not in _SOURCE_PROJECT_MODELS:
+    if source_key not in _SOURCE_PROJECT_MODELS and source_key != 'EXECUTION':
         return False
     domain = str(project_type or "").upper()
     if domain == "PROJECT":
@@ -106,6 +106,28 @@ def can_write_quality_project(
         return project.owner_id == user.pk or project.members.filter(pk=user.pk).exists()
     except Exception:
         return False
+
+
+class QualityProjectWritePermission(BasePermission):
+    """Keep derived-data mutations inside their original and mapped scopes."""
+
+    message = '没有权限修改该项目的质量数据'
+
+    def has_object_permission(self, request, view, obj):
+        if request.method in SAFE_METHODS:
+            return True
+        scope = obj if hasattr(obj, 'source_type') else (
+            getattr(obj, 'run', None) or getattr(obj, 'profile', None)
+        )
+        if scope is None or not can_write_quality_project(
+            request.user, scope.source_type, scope.project_type, scope.project_id,
+        ):
+            return False
+        mapped_project = getattr(scope, 'mapped_project', None)
+        if mapped_project is not None:
+            from apps.projects.access import user_can_write_project
+            return user_can_write_project(request.user, mapped_project)
+        return True
 
 
 def quality_project_filter(queryset: Any, user: Any, *, source_field: str = "source_type"):
@@ -190,6 +212,7 @@ def can_access_source_execution(user: Any, source_type: Any, execution: Any) -> 
 
 __all__ = [
     "QualityIntelligenceEnabledPermission",
+    "QualityProjectWritePermission",
     "accessible_project_ids",
     "can_access_source_execution",
     "can_write_quality_project",
