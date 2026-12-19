@@ -1,8 +1,8 @@
 {
   "schema": "testhub-prelaunch-ux-round2/1",
-  "created_at": "2026-12-19T07:20:47.505867+00:00",
-  "baseline_commit": "6d751756c1e5c4a8bf7c8953b35528316956d44c",
-  "baseline_tree": "49c4fd30530d0b7510c8ffa600bf2345691c2fd9",
+  "created_at": "2026-12-19T07:24:08.640856+00:00",
+  "baseline_commit": "3bc144f29832be196e38871d30481d3498c13770",
+  "baseline_tree": "133e6c8770fdf880c7a17188a5bb5665ab483b0f",
   "prior_report": "docs/reviews/2026-12-08-prelaunch-journeys.json",
   "source_fingerprint": "24b3d1dde9a67b53bf12c3169161e88457698e01d037dab036b89334c5cb5d6e",
   "source_files": 1335,
@@ -354,7 +354,7 @@
     ],
     "note": "Fresh round2 runtime was reset after an intentional concurrent SQLite browser-harness lock; all final browser checks were rerun serially. No preexisting service was stopped."
   },
-  "evidence_members": 110,
-  "evidence_sha256": "71ed9bed265aad90db5a06e9542aafc9d292661cd11448c82dc0e3ab843530f6",
-  "evidence_bytes": 459713
+  "evidence_members": 111,
+  "evidence_sha256": "41c91d02ce42147e32a3f26e0a713e47fe5e33ab82b24588e47ff69b5aa5c9bf",
+  "evidence_bytes": 460127
 }
