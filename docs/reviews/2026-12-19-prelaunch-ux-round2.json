@@ -1,10 +1,10 @@
 {
   "schema": "testhub-prelaunch-ux-round2/1",
-  "created_at": "2026-12-19T10:45:07.796006+00:00",
-  "baseline_commit": "4b97432d00dc67b3decf7b2a34619b438d11f5a3",
-  "baseline_tree": "8d8339572bbba2355ea55426b70788763b2b4b14",
+  "created_at": "2026-12-19T15:41:13.803171+00:00",
+  "baseline_commit": "d3e9e223b62a8cf0d6dfb323527ed55eef99fea6",
+  "baseline_tree": "d715e90ce0ef316e2dbb52d495a00e6f1d777683",
   "prior_report": "docs/reviews/2026-12-08-prelaunch-journeys.json",
-  "source_fingerprint": "d158c80a0b503c97bfd344327bef9e1ccf0b8d97efaa98a897cc987dc9e78053",
+  "source_fingerprint": "122847fe5da8454a1f9480aa14556b44a5a40dd790917e33b0151329d3717a52",
   "source_files": 1335,
   "reviewer_constraint": {
     "max_concurrency": 2,
@@ -24,8 +24,8 @@
       "warnings": 87
     },
     "frontend": {
-      "tests": 786,
-      "passed": 786,
+      "tests": 787,
+      "passed": 787,
       "failed": 0
     },
     "lint": "passed",
@@ -384,7 +384,38 @@
     "production_approval": false,
     "evidence_limit": "OCR review is source/diff analysis; final gates and serial browser evidence are in the round2 report. No production services, providers, devices, or external notifications were used."
   },
-  "evidence_members": 134,
-  "evidence_sha256": "f9f93b3fc7f1cf76b472445740c58af9f0bfe0ddebb3129fb1cbcf664b9c316d",
-  "evidence_bytes": 584436
+  "parallel_review": {
+    "requested_concurrency": 2,
+    "actual_review_agents": 2,
+    "backend": {
+      "publication": "agent://e395e56b-131b-4eba-9cce-1f8c9e947459",
+      "verdict": "approved",
+      "new_findings": 0,
+      "files_reviewed": 10,
+      "scope": "Django/DRF permissions, status machines, cross-module IDs, routes, serializers, history and recovery"
+    },
+    "frontend": {
+      "publication": "agent://028c592f-737f-4ed8-beb7-d779de97fa15",
+      "technical_findings": 3,
+      "findings": [
+        "UI project pagination failure lacked persistent retry path across four screens",
+        "APP execution controls used an undefined/stale context blocking state",
+        "FailureClusters project lookup failure hid readable cluster history"
+      ],
+      "status": "fixed_verified",
+      "fixes": [
+        "Persistent UI project option error/retry while preserving prior options",
+        "APP optional project/package context no longer blocks valid device execution; identity-safe loading and bounded pagination retained",
+        "FailureClusters uses Promise.allSettled semantics and keeps cluster rows visible when project options fail"
+      ],
+      "files_reviewed": 37,
+      "scope": "Vue workflow usability, pagination, retry/recovery, role controls and cross-module handoffs"
+    },
+    "remaining_supported_findings": 0,
+    "production_approval": false,
+    "evidence_limits": "Both reviews were read-only static analyses; final absolute gates and serial browser evidence are recorded in the round2 report."
+  },
+  "evidence_members": 152,
+  "evidence_sha256": "549dfa0f4c7cc2df9022aeae463db06b87494383940e4863b412dc6da75cefe5",
+  "evidence_bytes": 777450
 }
