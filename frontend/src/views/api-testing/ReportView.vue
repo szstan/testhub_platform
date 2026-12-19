@@ -8,6 +8,9 @@
       </div>
     </div>
 
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon>
+      <el-button link :loading="loading" @click="loadReports">{{ $t('testcase.retry') }}</el-button>
+    </el-alert>
     <div class="content">
       <el-table :data="reports" v-loading="loading" style="width: 100%">
         <el-table-column prop="id" label="ID" width="80" />
@@ -42,12 +45,16 @@
           </template>
         </el-table-column>
       </el-table>
+      <el-pagination
+        v-model:current-page="currentPage" :page-size="pageSize" :total="total" :disabled="loading"
+        layout="total, prev, pager, next" @current-change="loadReports"
+      />
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import api from '@/utils/api'
@@ -56,16 +63,34 @@ import dayjs from 'dayjs'
 const { t } = useI18n()
 const reports = ref([])
 const loading = ref(false)
+const loadError = ref('')
+const currentPage = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+let listRequest = 0
+let disposed = false
 
 const loadReports = async () => {
+  if (disposed) return
+  const request = ++listRequest
+  const page = currentPage.value
   loading.value = true
+  loadError.value = ''
   try {
-    const response = await api.get('/api-testing/test-executions/')
-    reports.value = response.data.results || response.data
+    const response = await api.get('/api-testing/test-executions/', { params: { page, page_size: pageSize.value } })
+    if (disposed || request !== listRequest) return
+    reports.value = Array.isArray(response.data) ? response.data : response.data.results || []
+    total.value = Number(response.data?.count ?? reports.value.length)
   } catch (error) {
-    ElMessage.error(t('apiTesting.messages.error.loadReports'))
+    if (disposed || request !== listRequest) return
+    if (error.response?.status === 404 && page > 1) {
+      currentPage.value = 1
+      return loadReports()
+    }
+    reports.value = []
+    loadError.value = t('apiTesting.messages.error.loadReports')
   } finally {
-    loading.value = false
+    if (!disposed && request === listRequest) loading.value = false
   }
 }
 
@@ -129,6 +154,7 @@ const formatDate = (dateString) => {
   return dayjs(dateString).format('YYYY-MM-DD HH:mm:ss')
 }
 
+onBeforeUnmount(() => { disposed = true; listRequest += 1 })
 onMounted(() => {
   loadReports()
 })

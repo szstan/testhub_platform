@@ -12,6 +12,8 @@ import * as uiOptions from '../../src/utils/ui-execution-options.mjs'
 import * as uiCaseRunner from '../../src/utils/ui-case-run-controller.mjs'
 import * as apiWebSocket from '../../src/utils/api-testing-websocket.mjs'
 import * as planForm from '../../src/views/executions/plan-form.mjs'
+import * as uiProjectContext from '../../src/utils/ui-project-context.mjs'
+import { fetchAllApiPages } from '../../src/utils/api-test-case-pagination.mjs'
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -76,6 +78,8 @@ export async function loadSfcSetup(relativePath, imports = {}, globals = {}, set
     '@/utils/ui-execution-options.mjs': uiOptions,
     '@/utils/ui-case-run-controller.mjs': uiCaseRunner,
     './plan-form.mjs': planForm,
+    '@/utils/ui-project-context.mjs': uiProjectContext,
+    '@/utils/api-test-case-pagination.mjs': { fetchAllApiPages },
     '../components/SceneDataPanel.vue': { default: {} },
     '../components/NativeElementInspector.vue': { default: {} },
     ...imports,

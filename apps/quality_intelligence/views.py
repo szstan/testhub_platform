@@ -12,6 +12,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -142,7 +143,7 @@ def _comparison_queryset(user):
 
 
 def _cluster_queryset(user):
-    queryset = QualityFailureCluster.objects.all().select_related('owner', 'defect', 'last_failure_run', 'last_fixed_run')
+    queryset = QualityFailureCluster.objects.all().select_related('owner', 'defect', 'mapped_project', 'last_failure_run', 'last_fixed_run')
     return quality_project_filter(queryset, user)
 
 
@@ -636,8 +637,18 @@ class QuarantineViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     http_method_names = ["get", "head", "options", "post"]
 
     def get_queryset(self):
-        queryset = QualityQuarantine.objects.filter(profile__in=_profile_queryset(self.request.user)).select_related("profile").order_by("-created_at")
-        return apply_quality_filters(queryset, self.request.query_params)
+        params = self.request.query_params
+        profile_scope = {key: params[key] for key in (
+            'source_type', 'project_type', 'project_id', 'environment_fingerprint',
+        ) if params.get(key) not in (None, '')}
+        profiles = apply_quality_filters(_profile_queryset(self.request.user), profile_scope)
+        queryset = QualityQuarantine.objects.filter(profile__in=profiles).select_related('profile').order_by('-created_at')
+        requested_status = params.get('status')
+        if requested_status not in (None, ''):
+            if requested_status not in QualityQuarantineStatus.values:
+                raise ValidationError({'status': 'invalid quarantine status'})
+            queryset = queryset.filter(status=requested_status)
+        return apply_quality_filters(queryset, params)
 
     @action(detail=True, methods=["post"], url_path="approve")
     def approve(self, request, pk=None):

@@ -4,6 +4,10 @@
       <h1 class="page-title">{{ $t('testcase.create') }}</h1>
     </div>
 
+    <el-alert v-if="projectOptionsError" :title="projectOptionsError" type="error" :closable="false" show-icon>
+      <el-button link :loading="projectsLoading" @click="fetchProjects">{{ $t('testcase.retry') }}</el-button>
+    </el-alert>
+    <el-alert v-else-if="!projectsLoading && !projects.length" :title="$t('testcase.noWritableProjects')" type="info" :closable="false" show-icon />
     <div class="card-container">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <el-form-item :label="$t('testcase.caseTitle')" prop="title">
@@ -114,7 +118,7 @@
         </el-form-item>
 
         <el-form-item>
-          <el-button type="primary" @click="handleSubmit" :loading="submitting">
+          <el-button type="primary" @click="handleSubmit" :loading="submitting" :disabled="projectsLoading || !projects.length">
             {{ $t('testcase.createCase') }}
           </el-button>
           <el-button @click="$router.back()">{{ $t('common.cancel') }}</el-button>
@@ -136,6 +140,8 @@ const router = useRouter()
 const formRef = ref()
 const submitting = ref(false)
 const projects = ref([])
+const projectsLoading = ref(true)
+const projectOptionsError = ref('')
 const projectVersions = ref([])
 
 const form = reactive({
@@ -151,6 +157,7 @@ const form = reactive({
 })
 
 const rules = {
+  project_id: [{ required: true, message: computed(() => t('testcase.selectProject')), trigger: 'change' }],
   title: [
     { required: true, message: computed(() => t('testcase.titleRequired')), trigger: 'blur' },
     { min: 5, max: 500, message: computed(() => t('testcase.titleLength')), trigger: 'blur' }
@@ -164,11 +171,17 @@ const rules = {
 }
 
 const fetchProjects = async () => {
+  projectsLoading.value = true
+  projectOptionsError.value = ''
   try {
-    const response = await api.get('/projects/list/')
-    projects.value = response.data.results || []
+    const response = await api.get('/projects/all/')
+    const rows = Array.isArray(response.data) ? response.data : response.data?.results || []
+    projects.value = rows.filter(project => project.can_write === true)
   } catch (error) {
-    ElMessage.error(t('testcase.fetchProjectsFailed'))
+    projects.value = []
+    projectOptionsError.value = t('testcase.fetchProjectsFailed')
+  } finally {
+    projectsLoading.value = false
   }
 }
 
@@ -198,10 +211,10 @@ const onVersionChange = () => {
 }
 
 const handleSubmit = async () => {
-  if (!formRef.value) return
+  if (!formRef.value || submitting.value || projectsLoading.value || projects.value.length === 0) return
 
   await formRef.value.validate(async (valid) => {
-    if (valid) {
+    if (valid && projects.value.some(project => String(project.id) === String(form.project_id))) {
       submitting.value = true
       try {
         await api.post('/testcases/', form)

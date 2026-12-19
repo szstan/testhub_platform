@@ -56,10 +56,10 @@ export default {
     resolved: '已解决',
     occurrences: '出现次数',
     owner: '负责人',
-    projectId: '项目 ID',
-    ownerId: '负责人 ID',
+    projectId: '目标项目',
+    ownerId: '负责人',
     defect: '缺陷',
-    defectId: '缺陷 ID',
+    defectId: '关联缺陷',
     defectTitle: '缺陷标题',
     manage: '管理',
     assignOwner: '分配负责人',
@@ -68,6 +68,9 @@ export default {
     linkDefect: '关联缺陷',
     saved: '已保存',
     defectCreated: '缺陷已创建',
+    mapFirstHint: '请先保存项目映射，再选择该项目的负责人和缺陷。',
+    noWritableProjects: '暂无可写项目，请先创建项目或联系负责人申请写入权限。',
+    optionsFailed: '成员或缺陷选项加载失败，请重试。',
     empty: '暂无失败 cluster'
   },
   profiles: {

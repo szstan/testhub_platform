@@ -5,7 +5,7 @@ from io import StringIO
 from rest_framework import viewsets, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.projects.access import user_can_write_project
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -24,6 +24,32 @@ from apps.requirement_analysis.models import RequirementAnalysis, GeneratedTestC
 
 def get_accessible_projects(user):
     return accessible_report_projects(user)
+
+
+def report_window(request):
+    """Use the same inclusive local-day range for panels and CSV export."""
+    raw = str(request.query_params.get('days', '7'))
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 3 or not 1 <= int(raw) <= 366:
+        raise ValidationError({'days': 'must be an integer from 1 to 366'})
+    days = int(raw)
+    end_date = timezone.localdate() + timedelta(days=1)
+    current_tz = timezone.get_current_timezone()
+    begin = timezone.make_aware(datetime.combine(end_date - timedelta(days=days), datetime.min.time()), current_tz)
+    end = timezone.make_aware(datetime.combine(end_date, datetime.min.time()), current_tz)
+    return days, begin, end
+
+
+def report_cases(request, begin, end):
+    queryset = TestRunCase.objects.filter(
+        test_run__project__in=get_accessible_projects(request.user),
+        executed_at__gte=begin, executed_at__lt=end,
+        status__in=['passed', 'failed', 'blocked', 'retest'],
+    )
+    if request.query_params.get('project'):
+        queryset = queryset.filter(test_run__project_id=request.query_params['project'])
+    if request.query_params.get('version'):
+        queryset = queryset.filter(test_run__version_id=request.query_params['version'])
+    return queryset
 
 
 class JsonArrayLength(Func):
@@ -76,7 +102,8 @@ class TestReportViewSet(viewsets.ModelViewSet):
     
     @action(detail=False, methods=['get'])
     def dashboard(self, request):
-        """获取概览数据"""
+        """Lifetime inventory plus explicitly period-scoped execution KPIs."""
+        _, begin, end = report_window(request)
         project_id = request.query_params.get('project')
         
         # 基础查询集
@@ -119,16 +146,13 @@ class TestReportViewSet(viewsets.ModelViewSet):
             sum(total / count for total, count in plan_progresses.values()) / len(plan_progresses), 1,
         ) if plan_progresses else 0
 
-        recent_runs = annotated_runs.order_by('-created_at', '-pk').values('case_tested', 'case_passed')[:10]
-        total_executed = total_passed = 0
-        for run in recent_runs:
-            total_executed += run['case_tested']
-            total_passed += run['case_passed']
-        pass_rate = round(100 * total_passed / total_executed, 1) if total_executed else 0
-
-        defects_count = TestRunCase.objects.filter(test_run__in=runs_qs).aggregate(
-            total=Sum(JsonArrayLength('defects'), default=0),
-        )['total']
+        period = report_cases(request, begin, end).aggregate(
+            tested=Count('pk'),
+            passed=Count('pk', filter=Q(status='passed')),
+            defects=Sum(JsonArrayLength('defects'), default=0),
+        )
+        pass_rate = round(100 * period['passed'] / period['tested'], 1) if period['tested'] else 0
+        defects_count = period['defects']
         
         return Response({
             'active_plans': total_plans,
@@ -140,21 +164,9 @@ class TestReportViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def status_distribution(self, request):
-        """获取执行状态分布"""
-        project_id = request.query_params.get('project')
-        version_id = request.query_params.get('version')
-        
-        runs_qs = TestRun.objects.filter(
-            project__in=get_accessible_projects(request.user),
-        ).distinct()
-        if project_id:
-            runs_qs = runs_qs.filter(project_id=project_id)
-        if version_id:
-            runs_qs = runs_qs.filter(version_id=version_id)
-            
-        distribution = TestRunCase.objects.filter(test_run__in=runs_qs).values('status').annotate(
-            count=Count('id')
-        )
+        """获取所选时间范围内的执行状态分布。"""
+        _, begin, end = report_window(request)
+        distribution = report_cases(request, begin, end).values('status').annotate(count=Count('id'))
         
         result = {item['status']: item['count'] for item in distribution}
         for status, _ in TestRunCase.STATUS_CHOICES:
@@ -165,17 +177,9 @@ class TestReportViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def defect_distribution(self, request):
-        """获取缺陷分布 (按优先级)"""
-        project_id = request.query_params.get('project')
-        qs = TestRunCase.objects.filter(
-            status='failed',
-            test_run__project__in=get_accessible_projects(request.user),
-        )
-
-        
-        if project_id:
-            qs = qs.filter(test_run__project_id=project_id)
-            
+        """获取所选时间范围内的失败优先级分布。"""
+        _, begin, end = report_window(request)
+        qs = report_cases(request, begin, end).filter(status='failed')
         distribution = qs.values('priority').annotate(count=Count('id'))
         
         # 映射优先级显示
@@ -191,17 +195,9 @@ class TestReportViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def failed_cases_top(self, request):
-        """获取失败用例TOP榜"""
-        project_id = request.query_params.get('project')
-        
-        qs = TestRunCase.objects.filter(
-            status='failed',
-            test_run__project__in=get_accessible_projects(request.user),
-        )
-
-        if project_id:
-            qs = qs.filter(test_run__project_id=project_id)
-            
+        """获取所选时间范围内的失败用例TOP榜。"""
+        _, begin, end = report_window(request)
+        qs = report_cases(request, begin, end).filter(status='failed')
         # 按 testcase 分组统计失败次数
         top_failed = qs.values(
             'testcase__id', 'testcase__title'
@@ -213,41 +209,11 @@ class TestReportViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def execution_trend(self, request):
-        """获取每日执行趋势"""
-        project_id = request.query_params.get('project')
-        try:
-            days = int(request.query_params.get('days', 7))
-        except (TypeError, ValueError, OverflowError):
-            return Response({'days': '必须是 1 到 366 之间的整数'}, status=400)
-        if not 1 <= days <= 366:
-            return Response({'days': '必须是 1 到 366 之间的整数'}, status=400)
-        
-        # 获取当前时区的今天开始时间
+        """获取所选时间范围内的每日执行趋势。"""
+        days, begin, end = report_window(request)
         current_tz = timezone.get_current_timezone()
-        local_now = timezone.localtime(timezone.now())
-        today = local_now.date()
-        
-        # 计算起始日期
-        start_date = today - timedelta(days=days - 1)
-        
-        # 构造起始时间的 datetime 对象 (00:00:00)
-        start_datetime = datetime.combine(start_date, datetime.min.time())
-        start_datetime = timezone.make_aware(start_datetime, current_tz)
-        
-        qs = TestRunCase.objects.filter(
-            test_run__project__in=get_accessible_projects(request.user),
-            executed_at__gte=start_datetime,
-            status__in=['passed', 'failed', 'blocked', 'retest']
-        )
-
-        
-        if project_id:
-            qs = qs.filter(test_run__project_id=project_id)
-            
-        end_datetime = timezone.make_aware(
-            datetime.combine(today + timedelta(days=1), datetime.min.time()), current_tz,
-        )
-        qs = qs.filter(executed_at__lt=end_datetime)
+        start_date = timezone.localdate(begin)
+        qs = report_cases(request, begin, end)
         daily_counts = list(qs.order_by().annotate(
             day=TruncDate('executed_at', tzinfo=current_tz),
         ).values('day').annotate(count=Count('pk')))
@@ -282,17 +248,20 @@ class TestReportViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def ai_efficiency(self, request):
-        """获取AI效能分析"""
+        """AI/cohort metrics use records created in the selected period."""
+        _, begin, end = report_window(request)
         project_id = request.query_params.get('project')
         
         cases_qs = TestCase.objects.filter(
-            project__in=get_accessible_projects(request.user),
+            project__in=get_accessible_projects(request.user), created_at__gte=begin, created_at__lt=end,
         )
         generated_qs = GeneratedTestCase.objects.filter(
             requirement__analysis__document__project__in=get_accessible_projects(request.user),
+            created_at__gte=begin, created_at__lt=end,
         )
         requirements_qs = BusinessRequirement.objects.filter(
             analysis__document__project__in=get_accessible_projects(request.user),
+            created_at__gte=begin, created_at__lt=end,
         )
         
         if project_id:
@@ -330,12 +299,7 @@ class TestReportViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def export(self, request):
         """Export a bounded, project-scoped report as a downloadable CSV."""
-        raw_days = request.query_params.get('days', '7')
-        if not str(raw_days).isascii() or not str(raw_days).isdecimal() or len(str(raw_days)) > 3:
-            return Response({'days': 'must be an integer from 1 to 366'}, status=400)
-        days = int(raw_days)
-        if not 1 <= days <= 366:
-            return Response({'days': 'must be an integer from 1 to 366'}, status=400)
+        days, start_at, end_at = report_window(request)
 
         projects = get_accessible_projects(request.user)
         project_id = request.query_params.get('project')
@@ -351,12 +315,8 @@ class TestReportViewSet(viewsets.ModelViewSet):
             projects = projects.filter(pk=project.pk)
             project_name = project.name
 
-        local_now = timezone.localtime(timezone.now())
-        end_date = local_now.date() + timedelta(days=1)
-        start_date = end_date - timedelta(days=days)
+        start_date = timezone.localdate(start_at)
         current_tz = timezone.get_current_timezone()
-        start_at = timezone.make_aware(datetime.combine(start_date, datetime.min.time()), current_tz)
-        end_at = timezone.make_aware(datetime.combine(end_date, datetime.min.time()), current_tz)
         executed_cases = TestRunCase.objects.filter(
             test_run__project__in=projects,
             executed_at__gte=start_at,
@@ -426,19 +386,9 @@ class TestReportViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def team_workload(self, request):
-        """获取团队工作量"""
-        project_id = request.query_params.get('project')
-        
-        qs = TestRunCase.objects.filter(
-            test_run__project__in=get_accessible_projects(request.user),
-            status__in=['passed', 'failed', 'blocked', 'retest'],
-            executed_by__isnull=False
-        )
-
-        
-        if project_id:
-            qs = qs.filter(test_run__project_id=project_id)
-            
+        """获取所选时间范围内的团队工作量。"""
+        _, begin, end = report_window(request)
+        qs = report_cases(request, begin, end).filter(executed_by__isnull=False)
         # 统计执行数量
         execution_stats = qs.values(
             'executed_by__username'

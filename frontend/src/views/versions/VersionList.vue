@@ -129,7 +129,7 @@
       width="600px"
       :close-on-click-modal="false"
     >
-      <el-form :model="versionForm" :rules="versionRules" ref="versionFormRef" label-width="120px">
+      <el-form :model="versionForm" :rules="versionRules" ref="versionFormRef" :disabled="saving" label-width="120px">
         <el-form-item :label="$t('version.versionName')" prop="name">
           <el-input v-model="versionForm.name" :placeholder="$t('version.versionNamePlaceholder')" />
         </el-form-item>
@@ -173,7 +173,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, Delete } from '@element-plus/icons-vue'
@@ -199,6 +199,16 @@ const versionFormRef = ref()
 const saving = ref(false)
 const isEdit = ref(false)
 const editingVersionId = ref(null)
+let disposed = false
+let dialogGeneration = 0
+let saveSequence = 0
+let listRequest = 0
+const changeDialogSession = () => {
+  dialogGeneration += 1
+  saveSequence += 1
+  saving.value = false
+}
+watch(versionDialogVisible, changeDialogSession, { flush: 'sync' })
 
 const versionForm = reactive({
   name: '',
@@ -226,6 +236,8 @@ const isVersionWritable = version => (
 )
 
 const fetchVersions = async ({ excludeIds = [] } = {}) => {
+  if (disposed) return
+  const request = ++listRequest
   const excludedIds = new Set(excludeIds.map(id => String(id)))
   if (excludedIds.size > 0) {
     versions.value = versions.value.filter(version => !excludedIds.has(String(version.id)))
@@ -244,7 +256,9 @@ const fetchVersions = async ({ excludeIds = [] } = {}) => {
           is_baseline: baselineFilter.value
         }
         response = await api.get('/versions/', { params })
+        if (disposed || request !== listRequest) return
       } catch (error) {
+        if (disposed || request !== listRequest) return
         if (error.response?.status === 404 && page > 1) {
           page -= 1
           currentPage.value = page
@@ -276,9 +290,9 @@ const fetchVersions = async ({ excludeIds = [] } = {}) => {
       return
     }
   } catch (error) {
-    ElMessage.error(t('version.fetchListFailed'))
+    if (!disposed && request === listRequest) ElMessage.error(t('version.fetchListFailed'))
   } finally {
-    loading.value = false
+    if (!disposed && request === listRequest) loading.value = false
   }
 }
 
@@ -306,7 +320,8 @@ const handlePageChange = () => {
 }
 
 const createVersion = () => {
-  if (writableProjects.value.length === 0) return false
+  if (disposed || writableProjects.value.length === 0) return false
+  changeDialogSession()
   isEdit.value = false
   resetVersionForm()
   versionDialogVisible.value = true
@@ -314,7 +329,8 @@ const createVersion = () => {
 }
 
 const editVersion = (version) => {
-  if (!isVersionWritable(version)) return false
+  if (disposed || !isVersionWritable(version)) return false
+  changeDialogSession()
   isEdit.value = true
   editingVersionId.value = version.id
   
@@ -328,34 +344,35 @@ const editVersion = (version) => {
 }
 
 const saveVersion = async () => {
-  if (!versionFormRef.value || !hasWritableProjectIds(versionForm.project_ids)) return false
+  if (disposed || saving.value || !versionDialogVisible.value || !versionFormRef.value || !hasWritableProjectIds(versionForm.project_ids)) return false
   if (isEdit.value && !isVersionWritable(versions.value.find(version => version.id === editingVersionId.value))) return false
-
+  const generation = dialogGeneration
+  const request = ++saveSequence
+  const editing = isEdit.value
+  const targetId = editingVersionId.value
+  const payload = { ...versionForm, project_ids: [...versionForm.project_ids] }
+  const snapshot = JSON.stringify(payload)
+  const isCurrent = () => !disposed && generation === dialogGeneration && request === saveSequence && versionDialogVisible.value
+  saving.value = true
   try {
-    await versionFormRef.value.validate()
-    saving.value = true
-
-    if (isEdit.value) {
-      await api.put(`/versions/${editingVersionId.value}/`, versionForm)
-      ElMessage.success(t('version.updateSuccess'))
-    } else {
-      await api.post('/versions/', versionForm)
-      ElMessage.success(t('version.createSuccess'))
-    }
-
+    let valid
+    try { valid = await versionFormRef.value.validate() } catch { return false }
+    if (valid === false || !isCurrent() || JSON.stringify(versionForm) !== snapshot || !hasWritableProjectIds(payload.project_ids)) return false
+    if (editing) await api.put(`/versions/${targetId}/`, payload)
+    else await api.post('/versions/', payload)
+    if (!isCurrent() || JSON.stringify(versionForm) !== snapshot) return false
+    ElMessage.success(t(editing ? 'version.updateSuccess' : 'version.createSuccess'))
     versionDialogVisible.value = false
     await fetchVersions()
     return true
-
   } catch (error) {
-    if (error.response?.data) {
-      const errors = Object.values(error.response.data).flat()
+    if (isCurrent()) {
+      const errors = error.response?.data ? Object.values(error.response.data).flat() : []
       ElMessage.error(errors[0] || t('version.saveFailed'))
-    } else {
-      ElMessage.error(t('version.saveFailed'))
     }
+    return false
   } finally {
-    saving.value = false
+    if (isCurrent()) saving.value = false
   }
 }
 
@@ -473,6 +490,11 @@ const getProjectsTooltip = (projects) => {
   return projects.map(p => p.name).join('、')
 }
 
+onBeforeUnmount(() => {
+  disposed = true
+  listRequest += 1
+  changeDialogSession()
+})
 onMounted(() => {
   fetchProjects()
   fetchVersions()

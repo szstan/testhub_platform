@@ -36,6 +36,11 @@
       </div>
     </div>
 
+    <div v-if="projectsLoadError" class="stats-error" role="alert">
+      {{ projectsLoadError }}
+      <button class="text-button" type="button" @click="fetchProjects">{{ $t('generatedTestCases.retryStats') }}</button>
+    </div>
+
     <!-- 统计信息 -->
     <div v-if="statsLoading" class="stats-state" role="status">{{ $t('generatedTestCases.loadingStats') }}</div>
     <div v-else-if="statsError" class="stats-error" role="alert">
@@ -324,7 +329,7 @@
                 <label>{{ $t('generatedTestCases.belongsToProject') }} <span class="required">*</span></label>
                 <select v-model="adoptForm.project_id" @change="onAdoptProjectChange">
                   <option value="">{{ $t('generatedTestCases.selectProject') }}</option>
-                  <option v-for="project in projects" :key="project.id" :value="project.id">
+                  <option v-for="project in writableProjects" :key="project.id" :value="project.id">
                     {{ project.name }}
                   </option>
                 </select>
@@ -425,7 +430,7 @@
             <label for="task-adoption-project">{{ $t('generatedTestCases.belongsToProject') }}</label>
             <select id="task-adoption-project" v-model="taskAdoptionProjectId">
               <option value="">{{ $t('generatedTestCases.selectProject') }}</option>
-              <option v-for="project in projects" :key="project.id" :value="project.id">
+              <option v-for="project in writableProjects" :key="project.id" :value="project.id">
                 {{ project.name }}
               </option>
             </select>
@@ -480,6 +485,7 @@ export default {
       taskAdoptionCaseIds: [],
       taskAdoptionProjectId: '',
       projects: [],
+      projectsLoadError: '',
       projectVersions: [],
       allVersions: [], // 存储所有版本列表
       adoptForm: {
@@ -520,6 +526,9 @@ export default {
   },
 
   computed: {
+    writableProjects() {
+      return this.projects.filter(project => project.can_write === true)
+    },
     // 可用版本列表 - 根据是否选择项目来决定显示哪些版本
     availableVersions() {
       if (this.adoptForm.project_id) {
@@ -775,8 +784,12 @@ export default {
           return
         }
 
-        if (this.projects.length === 0) await this.fetchProjects()
-        if (this.projects.length === 0) {
+        if (this.writableProjects.length === 0) await this.fetchProjects()
+        if (this.projectsLoadError) {
+          this.resetTaskAdoption()
+          return
+        }
+        if (this.writableProjects.length === 0) {
           ElMessage.error(this.$t('generatedTestCases.noAccessibleProjects'))
           this.resetTaskAdoption()
           return
@@ -878,11 +891,15 @@ export default {
     // 获取项目列表
     async fetchProjects() {
       try {
-        const response = await api.get('/projects/list/')
-        this.projects = Array.isArray(response.data.results)
-          ? response.data.results
-          : (Array.isArray(response.data) ? response.data : [])
+        const response = await api.get('/projects/all/')
+        const rows = Array.isArray(response.data)
+          ? response.data
+          : (Array.isArray(response.data?.results) ? response.data.results : [])
+        this.projects = rows.filter(project => project.can_write === true)
+        this.projectsLoadError = ''
       } catch (error) {
+        this.projects = []
+        this.projectsLoadError = this.$t('generatedTestCases.fetchProjectsFailed')
         console.error(this.$t('generatedTestCases.fetchProjectsFailed'), error)
       }
     },

@@ -319,6 +319,7 @@ import {
   deletePageObjectElement,
   getElements
 } from '@/api/ui_automation'
+import { loadUiProjectOptions } from '@/utils/ui-project-context.mjs'
 
 const { t } = useI18n()
 
@@ -402,9 +403,9 @@ const filteredElements = computed(() => {
 // 方法定义
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
-    projects.value = response.data.results || response.data
+    projects.value = await loadUiProjectOptions(getUiProjects)
   } catch (error) {
+    projects.value = []
     ElMessage.error(t('uiAutomation.pageObject.messages.loadProjectsFailed'))
     console.error('获取项目列表失败:', error)
   }

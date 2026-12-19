@@ -98,6 +98,7 @@ export default {
     fetchDetailFailed: 'Failed to fetch test case details',
     retry: 'Retry',
     readOnlyProject: 'You have read-only access to this project. Editing is unavailable.',
+    noWritableProjects: 'No writable projects are available. Create a project or ask its owner for write access.',
     viewDetails: 'Back to case details',
     revisionHistory: 'Revision history',
     revisionNumber: 'Revision {number}',

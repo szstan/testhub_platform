@@ -131,24 +131,19 @@ test('suite create and edit can select a case after the first hundred without lo
   assert.ok(calls.every(row => row.project === 7 && row.ordering === 'title,id'))
 })
 
-test('suite manage cases loads every option page and preserves the existing execution order', async t => {
-  const additions = []
-  const reorders = []
+test('suite manage cases loads every option page and atomically preserves the execution order', async t => {
+  const replacements = []
   const h = await suites(t, async (_url, { params }) => params.page === 1
     ? page(firstPage, 101, '/testcases/?page=2') : page([{ id: 101, title: 'Later case' }], 101), {
     listTestSuiteCases: async () => ({ data: [{ testcase_id: 101 }, { testcase_id: 2 }] }),
-    addTestSuiteCases: async (...args) => additions.push(plain(args)),
-    reorderTestSuiteCases: async (...args) => reorders.push(plain(args))
+    updateTestSuite: async (...args) => replacements.push(plain(args))
   })
   await h.state.openCasesDialog({ id: 3, project_id: 7 })
   assert.equal(h.state.caseOptions.value.length, 101)
   assert.deepEqual(plain(h.state.selectedCaseIds.value), [101, 2])
   h.state.selectedCaseIds.value.push(100)
   await h.state.saveCases()
-  assert.deepEqual(additions, [[3, [100]]])
-  assert.deepEqual(reorders[0], [3, [
-    { test_case_id: 101, order: 0 }, { test_case_id: 2, order: 1 }, { test_case_id: 100, order: 2 }
-  ]])
+  assert.deepEqual(replacements, [[3, { test_case_ids: [101, 2, 100] }]])
 })
 
 test('suite option pagination failure never publishes a partial first page', async t => {

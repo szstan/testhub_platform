@@ -616,10 +616,9 @@ export default {
 
       this.isPreparingAdoption = true
       try {
-        const response = await api.get('/projects/list/')
-        this.projects = Array.isArray(response.data.results)
-          ? response.data.results
-          : (Array.isArray(response.data) ? response.data : [])
+        const response = await api.get('/projects/all/')
+        const rows = Array.isArray(response.data) ? response.data : response.data?.results || []
+        this.projects = rows.filter(project => project.can_write === true)
       } catch (error) {
         this.pendingAdoptionCaseIds = []
         const detail = error.response?.data?.error || error.message

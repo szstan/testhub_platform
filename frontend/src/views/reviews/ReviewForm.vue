@@ -161,6 +161,9 @@
           </template>
         </el-input>
 
+        <el-alert v-if="testcaseLoadError" :title="testcaseLoadError" type="error" :closable="false" show-icon>
+          <el-button link type="primary" :loading="testcaseLoading" @click="fetchTestcases(form.projects)">{{ $t('testcase.retry') }}</el-button>
+        </el-alert>
         <el-table
           ref="testcaseTableRef"
           :data="testcases"
@@ -273,6 +276,7 @@ const currentPage = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
 const testcaseLoading = ref(false)
+const testcaseLoadError = ref('')
 
 // 按 id 查已选用例，便于跨页判定与回填勾选
 const isSelected = (id) => selectedTestcases.value.some(tc => tc.id === id)
@@ -311,6 +315,7 @@ const resetFormSession = () => {
   followUpParent.value = null
   templates.value = []
   testcases.value = []
+  testcaseLoadError.value = ''
   selectedTestcases.value = []
   testcaseSelectorVisible.value = false
   testcaseSearchInDialog.value = ''
@@ -411,6 +416,7 @@ const fetchEligibleReviewers = async (projectIds = form.projects, session = sess
 const fetchTestcases = async (projectIds, session = sessionGeneration) => {
   if (!isSessionCurrent(session)) return false
   const requestId = beginRequest('testcases')
+  testcaseLoadError.value = ''
   const ids = [...(projectIds || [])]
   if (!ids.length) {
     testcases.value = []
@@ -436,7 +442,10 @@ const fetchTestcases = async (projectIds, session = sessionGeneration) => {
     restoreTableSelection()
     return true
   } catch (error) {
-    if (isRequestCurrent('testcases', requestId, session)) console.error('Fetch testcases failed:', error)
+    if (isRequestCurrent('testcases', requestId, session)) {
+      testcases.value = []
+      testcaseLoadError.value = t('reviewForm.fetchTestcasesFailed')
+    }
     return false
   } finally {
     if (isRequestCurrent('testcases', requestId, session)) testcaseLoading.value = false

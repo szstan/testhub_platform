@@ -2,6 +2,7 @@ export default {
   // Title
   title: 'Smart Judge',
   subtitle: 'Rule engine + LLM Judge hybrid scoring, supports single/batch scoring and gate interception',
+  kb: { loadFailed: 'Knowledge-base data could not be loaded completely. Try again.' },
   // Menu
   menu: {
     dashboard: 'Dashboard',

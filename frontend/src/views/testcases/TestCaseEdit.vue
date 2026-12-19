@@ -209,8 +209,11 @@ const fetchProjects = async () => {
   const sequence = ++projectsSequence
   if (!sessionIsCurrent()) return
   try {
-    const response = await api.get('/projects/list/')
-    if (sessionIsCurrent() && sequence === projectsSequence) projects.value = response.data.results || []
+    const response = await api.get('/projects/all/')
+    if (sessionIsCurrent() && sequence === projectsSequence) {
+      const rows = Array.isArray(response.data) ? response.data : response.data?.results || []
+      projects.value = rows.filter(project => project.can_write === true)
+    }
   } catch (error) {
     if (sessionIsCurrent() && sequence === projectsSequence) ElMessage.error(t('testcase.fetchProjectsFailed'))
   }

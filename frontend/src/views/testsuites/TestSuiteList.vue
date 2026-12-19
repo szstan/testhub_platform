@@ -200,13 +200,10 @@ import dayjs from 'dayjs'
 import api from '@/utils/api'
 import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
 import {
-  addTestSuiteCases,
   createTestSuite,
   deleteTestSuite,
   listTestSuiteCases,
   listTestSuites,
-  removeTestSuiteCase,
-  reorderTestSuiteCases,
   updateTestSuite
 } from '@/api/test-suites'
 
@@ -386,6 +383,7 @@ const submitSuite = async () => {
 
 const openCasesDialog = async (suite) => {
   const request = ++casesRequest
+  savingCases.value = false
   selectedSuite.value = suite
   caseOptions.value = []
   currentCaseIds.value = []
@@ -415,26 +413,24 @@ const openCasesDialog = async (suite) => {
 }
 
 const saveCases = async () => {
-  if (!selectedSuite.value || casesLoading.value) return
+  if (!selectedSuite.value || casesLoading.value || savingCases.value) return
+  const suiteId = selectedSuite.value.id
+  const request = casesRequest
   const desiredIds = selectedCaseIds.value.map(Number)
-  const currentIds = currentCaseIds.value.map(Number)
-  const additions = desiredIds.filter(id => !currentIds.includes(id))
-  const removals = currentIds.filter(id => !desiredIds.includes(id))
+  const isCurrent = () => request === casesRequest && selectedSuite.value?.id === suiteId
   savingCases.value = true
   try {
-    if (additions.length > 0) await addTestSuiteCases(selectedSuite.value.id, additions)
-    await Promise.all(removals.map(id => removeTestSuiteCase(selectedSuite.value.id, id)))
-    await reorderTestSuiteCases(
-      selectedSuite.value.id,
-      desiredIds.map((testCaseId, order) => ({ test_case_id: testCaseId, order }))
-    )
+    // A full replacement is atomic and remains safe to retry after a lost ACK.
+    await updateTestSuite(suiteId, { test_case_ids: desiredIds })
+    if (!isCurrent() || !casesDialogVisible.value) return
+    currentCaseIds.value = [...desiredIds]
     ElMessage.success(t('testSuite.casesSaved'))
     casesDialogVisible.value = false
     await fetchSuites()
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || t('testSuite.saveCasesFailed'))
+    if (isCurrent()) ElMessage.error(error.response?.data?.detail || t('testSuite.saveCasesFailed'))
   } finally {
-    savingCases.value = false
+    if (isCurrent()) savingCases.value = false
   }
 }
 

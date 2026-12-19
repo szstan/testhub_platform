@@ -59,6 +59,7 @@ export default {
   fetchProjectsFailed: 'Failed to fetch projects',
   fetchDashboardFailed: 'Failed to fetch dashboard data',
   "manualScopeTitle": "Manual test statistics",
+  "inventoryScopeNote": "Plan and case totals and plan progress cover all history. Execution metrics use the selected period; AI metrics use records created in that period.",
   "manualScopeDescription": "This dashboard and its CSV export use legacy test plans, runs, and run cases. Unified execution jobs are reported separately.",
   "unifiedResultsLink": "Unified execution results",
   "executionEvidenceLink": "Execution evidence"

@@ -586,6 +586,7 @@ export default {
     stopFailed: '停止失败',
     pleaseSelectDevice: '请先选择设备',
     deviceLoadFailed: '无法加载设备列表，请重试后再启动执行。',
+    contextOptionsFailed: '项目或应用选项未能完整加载，请重试后再启动执行。',
     noDevicesAvailable: '当前没有可用于执行的设备。',
     retryDeviceLoad: '重试加载设备',
     submitted: '测试已提交执行',

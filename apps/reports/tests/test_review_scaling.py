@@ -47,12 +47,12 @@ def test_dashboard_query_count_does_not_grow_per_run(data):
     assert first.data['total_defects'] == 2
     for index in range(25):
         run = Run.objects.create(name=f'Run {index}', test_plan=data['plan'], project=data['project'], assignee=data['owner'], creator=data['owner'])
-        RunCase.objects.create(test_run=run, testcase=data['case'], status='failed')
+        RunCase.objects.create(test_run=run, testcase=data['case'], status='failed', executed_at=timezone.now())
     with CaptureQueriesContext(connection) as large:
         response = data['client'].get(url)
     assert response.status_code == 200, response.data
     assert response.data['plan_progress'] == 100
-    assert response.data['pass_rate'] == 0  # the most recent ten runs failed
+    assert response.data['pass_rate'] == round(100 / 26, 1)  # all executions in the selected period
     assert response.data['total_defects'] == 2
     assert len(large) <= len(small) + 1, [query['sql'] for query in large]
     assert len(large) <= 8

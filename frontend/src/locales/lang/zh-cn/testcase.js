@@ -98,6 +98,7 @@ export default {
     fetchDetailFailed: '获取用例详情失败',
     retry: '重试',
     readOnlyProject: '你只有此项目的只读权限，无法编辑用例。',
+    noWritableProjects: '暂无可写项目，请先创建项目或联系项目负责人申请写入权限。',
     viewDetails: '返回用例详情',
     revisionHistory: '修订历史',
     revisionNumber: '修订 {number}',

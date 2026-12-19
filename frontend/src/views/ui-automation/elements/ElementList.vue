@@ -227,6 +227,7 @@ import {
   getElementDetail,
   getLocatorStrategies
 } from '@/api/ui_automation'
+import { loadUiProjectOptions } from '@/utils/ui-project-context.mjs'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -315,9 +316,9 @@ const formatDate = (row, column, cellValue) => {
 // 加载项目列表
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
-    projects.value = response.data.results || response.data
+    projects.value = await loadUiProjectOptions(getUiProjects)
   } catch (error) {
+    projects.value = []
     ElMessage.error(t('uiAutomation.project.messages.loadFailed'))
     console.error('获取项目列表失败:', error)
   }

@@ -59,6 +59,7 @@ export default {
   fetchProjectsFailed: '获取项目失败',
   fetchDashboardFailed: '获取概览数据失败',
   "manualScopeTitle": "手工测试统计",
+  "inventoryScopeNote": "计划数、用例总数和计划进度为累计值；执行指标按所选时段统计，AI 指标按该时段内创建的数据统计。",
   "manualScopeDescription": "此看板和 CSV 导出统计传统测试计划、执行和执行用例；统一执行任务单独展示，不合并计算。",
   "unifiedResultsLink": "统一执行结果",
   "executionEvidenceLink": "执行证据"

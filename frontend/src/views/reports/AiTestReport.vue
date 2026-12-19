@@ -35,6 +35,7 @@
       </div>
     </div>
 
+    <p class="report-scope-banner" role="note">{{ reportMessage('report.inventoryScopeNote', 'Plan and case totals and plan progress cover all history. Execution metrics use the selected period; AI metrics use records created in that period.') }}</p>
     <!-- Dashboard cards -->
     <div class="dashboard-cards">
       <div class="card total-plans">
@@ -219,8 +220,8 @@ const workloadChartRef = ref(null)
 // Fetch projects
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
-    projects.value = response.data.results || []
+    const response = await api.get('/projects/all/')
+    projects.value = Array.isArray(response.data) ? response.data : response.data.results || []
   } catch (error) {
     console.error(t('report.fetchProjectsFailed'), error)
   }
@@ -229,7 +230,7 @@ const fetchProjects = async () => {
 // Fetch dashboard data
 const fetchDashboardData = async () => {
   try {
-    const params = { project: filters.project }
+    const params = { project: filters.project, days: filters.days }
     const response = await api.get('/reports/reports/dashboard/', { params })
     dashboardData.value = response.data
   } catch (error) {

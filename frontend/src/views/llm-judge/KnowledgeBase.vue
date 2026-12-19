@@ -51,6 +51,9 @@
         </div>
       </template>
 
+      <el-alert v-if="lookupLoadError" :title="lookupLoadError" type="error" :closable="false" show-icon>
+        <el-button link @click="reloadLookups">{{ $t('testcase.retry') }}</el-button>
+      </el-alert>
       <!-- KB 概览统计 -->
       <div v-if="currentKb" class="kb-overview">
         <div class="overview-grid">
@@ -466,7 +469,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Check, MagicStick, Upload, Edit, Delete } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
@@ -477,6 +480,7 @@ import {
   getKBMetricList, createKBMetric, updateKBMetric, deleteKBMetric,
   getKBValueList, createKBValue, updateKBValue, deleteKBValue,
 } from '@/api/llm-judge'
+import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
 
 const { t } = useI18n()
 const pageSize = 15
@@ -487,11 +491,30 @@ const kbList = ref([])
 const currentKbId = ref(null)
 const currentKb = ref(null)
 const activeTab = ref('companies')
+const listErrors = reactive({ kbs: '', companies: '', periods: '', metrics: '', values: '' })
+const valuesLoadError = computed(() => listErrors.values)
+const lookupLoadError = computed(() => Object.values(listErrors).find(Boolean) || '')
+const listRequests = Object.create(null)
+let disposed = false
+const loadKbRows = async (key, requestPage, params, target) => {
+  const request = (listRequests[key] || 0) + 1
+  listRequests[key] = request
+  const kbId = currentKbId.value
+  const isCurrent = () => !disposed && request === listRequests[key] && (key === 'kbs' || kbId === currentKbId.value)
+  listErrors[key] = ''
+  try {
+    const rows = await fetchAllApiPages((_url, { params: pageParams }) => requestPage(pageParams), 'kb-options', params, { pageSize: 200 })
+    if (!isCurrent()) return false
+    target.value = rows
+    return true
+  } catch {
+    if (isCurrent()) { target.value = []; listErrors[key] = t('llmJudge.kb.loadFailed') }
+    return false
+  }
+}
 
 const loadKBs = async () => {
-  try {
-    const { data } = await getKBList({ page_size: 100 })
-    kbList.value = (data.results || data) || []
+  if (await loadKbRows('kbs', getKBList, {}, kbList)) {
     if (kbList.value.length && !currentKbId.value) {
       const def = kbList.value.find(k => k.is_default) || kbList.value[0]
       currentKbId.value = def.id
@@ -499,7 +522,7 @@ const loadKBs = async () => {
     } else if (currentKbId.value) {
       currentKb.value = kbList.value.find(k => k.id === currentKbId.value) || currentKb.value
     }
-  } catch (_) { /* ignore */ }
+  }
 }
 
 const handleKbChange = async () => {
@@ -606,10 +629,9 @@ const companyForm = reactive({ id: null, name: '', aliases: [] })
 
 const loadCompanies = async () => {
   if (!currentKbId.value) return
-  try {
-    const { data } = await getKBCompanyList({ kb: currentKbId.value, page_size: 500 })
-    companies.value = (data.results || data) || []
-  } catch (_) { companies.value = [] }
+  if (await loadKbRows('companies', getKBCompanyList, { kb: currentKbId.value }, companies)) {
+    pCompany.value = Math.min(pCompany.value, Math.max(1, Math.ceil(filteredCompanies.value.length / pageSize)))
+  }
 }
 const openCompanyDialog = (row = null) => {
   if (row) {
@@ -649,10 +671,9 @@ const periodDialogVisible = ref(false)
 const periodForm = reactive({ id: null, name: '', aliases: [] })
 const loadPeriods = async () => {
   if (!currentKbId.value) return
-  try {
-    const { data } = await getKBPeriodList({ kb: currentKbId.value, page_size: 500 })
-    periods.value = (data.results || data) || []
-  } catch (_) { periods.value = [] }
+  if (await loadKbRows('periods', getKBPeriodList, { kb: currentKbId.value }, periods)) {
+    pPeriod.value = Math.min(pPeriod.value, Math.max(1, Math.ceil(filteredPeriods.value.length / pageSize)))
+  }
 }
 const openPeriodDialog = (row = null) => {
   if (row) { periodForm.id = row.id; periodForm.name = row.name; periodForm.aliases = [...(row.aliases || [])] }
@@ -689,10 +710,9 @@ const metricDialogVisible = ref(false)
 const metricForm = reactive({ id: null, name: '', aliases: [], default_unit: '', default_tolerance: 5 })
 const loadMetrics = async () => {
   if (!currentKbId.value) return
-  try {
-    const { data } = await getKBMetricList({ kb: currentKbId.value, page_size: 500 })
-    metrics.value = (data.results || data) || []
-  } catch (_) { metrics.value = [] }
+  if (await loadKbRows('metrics', getKBMetricList, { kb: currentKbId.value }, metrics)) {
+    pMetric.value = Math.min(pMetric.value, Math.max(1, Math.ceil(filteredMetrics.value.length / pageSize)))
+  }
 }
 const openMetricDialog = (row = null) => {
   if (row) {
@@ -742,10 +762,9 @@ const valueDialogVisible = ref(false)
 const valueForm = reactive({ id: null, company: null, period: null, metric: null, value: 0, unit: '', tolerance: 5 })
 const loadValues = async () => {
   if (!currentKbId.value) return
-  try {
-    const { data } = await getKBValueList({ 'company__kb': currentKbId.value, page_size: 2000 })
-    values.value = (data.results || data) || []
-  } catch (_) { values.value = [] }
+  if (await loadKbRows('values', getKBValueList, { 'company__kb': currentKbId.value }, values)) {
+    pValue.value = Math.min(pValue.value, Math.max(1, Math.ceil(filteredValues.value.length / pageSize)))
+  }
 }
 const openValueDialog = (row = null) => {
   if (row) {
@@ -835,12 +854,12 @@ const handleImport = async () => {
   finally { importing.value = false }
 }
 
-onMounted(async () => {
+const reloadLookups = async () => {
   await loadKBs()
-  if (currentKbId.value) {
-    await Promise.all([loadCompanies(), loadPeriods(), loadMetrics(), loadValues()])
-  }
-})
+  if (currentKbId.value) await Promise.all([loadCompanies(), loadPeriods(), loadMetrics(), loadValues()])
+}
+onMounted(reloadLookups)
+onBeforeUnmount(() => { disposed = true })
 </script>
 
 <style scoped lang="scss">

@@ -28,6 +28,8 @@
                 clearable
                 filterable
                 style="width: 100%"
+                :loading="projectsLoading"
+                :disabled="projectsLoading || projectsLoadError"
                 @change="loadTestCases"
               >
                 <el-option
@@ -67,7 +69,8 @@
                 clearable
                 filterable
                 style="width: 100%"
-                :disabled="executionSubmitting"
+                :loading="packagesLoading"
+                :disabled="executionSubmitting || packagesLoading || packagesLoadError"
               >
                 <el-option
                   v-for="pkg in appPackages"
@@ -97,6 +100,9 @@
             </el-form-item>
           </el-col>
         </el-row>
+        <el-alert v-if="optionsLoadError" type="error" :closable="false" show-icon :title="$t('appAutomation.testCase.contextOptionsFailed')">
+          <el-button link type="primary" :loading="optionsLoading" @click="loadContextOptions">{{ $t('testcase.retry') }}</el-button>
+        </el-alert>
         <el-alert
           v-if="devicesLoadError"
           class="device-load-alert"
@@ -133,7 +139,7 @@
     <!-- 批量操作栏 -->
     <div v-if="selectedCases.length > 0" class="batch-bar">
       <span>{{ $t('appAutomation.testCase.selectedCasesCount', { count: selectedCases.length }) }}</span>
-      <el-button type="success" size="small" :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="batchRun">
+      <el-button type="success" size="small" :disabled="contextOptionsBlocked || executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="batchRun">
         {{ $t('appAutomation.testCase.batchRun') }}
       </el-button>
       <el-button size="small" :disabled="executionSubmitting" @click="clearSelection">
@@ -164,10 +170,10 @@
       </el-table-column>
       <el-table-column :label="$t('appAutomation.common.operation')" width="200">
         <template #default="{ row }">
-          <el-button link type="success" size="small" :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runCase(row)">
+          <el-button link type="success" size="small" :disabled="contextOptionsBlocked || executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runCase(row)">
             {{ $t('appAutomation.common.run') }}
           </el-button>
-          <el-button link type="primary" size="small" :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="openDatasetDialog(row)">
+          <el-button link type="primary" size="small" :disabled="contextOptionsBlocked || executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="openDatasetDialog(row)">
             {{ $t('appAutomation.sceneData.runWithData') }}
           </el-button>
           <el-button link type="primary" size="small" @click="editCase(row)">
@@ -302,7 +308,7 @@
       </el-form>
       <template #footer>
         <el-button :disabled="executionSubmitting" @click="datasetDialogOpen = false">{{ $t('appAutomation.common.cancel') }}</el-button>
-        <el-button type="primary" :loading="executionSubmitting" :disabled="!selectedDatasetId || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runDatasetCase">
+        <el-button type="primary" :loading="executionSubmitting" :disabled="contextOptionsBlocked || !selectedDatasetId || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runDatasetCase">
           {{ $t('appAutomation.common.run') }}
         </el-button>
       </template>
@@ -330,6 +336,7 @@ import {
   batchExecuteTestCases,
 } from '@/api/app-automation'
 import { getAllAppDevices } from '@/api/app-device-options'
+import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
 import { getExecutionStatusType, getExecutionStatusText, getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers'
 import { openAppExecutionReport } from '@/utils/app-automation-report.mjs'
 import { buildWebSocketUrl, issueWebSocketTicket } from '@/utils/websocket'
@@ -357,6 +364,15 @@ const executionSubmitting = ref(false)
 const stoppingExecutionIds = ref(new Set())
 const availableDevices = ref([])
 const appPackages = ref([])
+const projectsLoading = ref(false)
+const packagesLoading = ref(false)
+const projectsLoadError = ref(false)
+const packagesLoadError = ref(false)
+const optionsLoading = computed(() => projectsLoading.value || packagesLoading.value)
+const optionsLoadError = computed(() => projectsLoadError.value || packagesLoadError.value)
+const contextOptionsBlocked = computed(() => optionsLoading.value || optionsLoadError.value)
+let projectOptionsRequest = 0
+let packageOptionsRequest = 0
 const searchQuery = ref('')
 const datasetDialogOpen = ref(false)
 const datasetLoading = ref(false)
@@ -401,12 +417,28 @@ const lastStatusMessages = ref({})
 // 定时刷新执行记录
 let refreshTimer = null
 
-// 加载项目列表
+const loadContextPages = requestPage => fetchAllApiPages(async (_url, { params }) => {
+  const response = await requestPage(params)
+  const data = response?.data ?? response
+  if (data?.success === false) throw new Error('APP option request failed')
+  return { data: data?.success !== undefined ? data.data : data }
+}, 'app-context-options')
+
+// Load every project page before publishing a complete option list.
 const loadProjectList = async () => {
+  const request = ++projectOptionsRequest
+  const identity = captureExecutionIdentity()
+  const isCurrent = () => !unmounted && request === projectOptionsRequest && isExecutionIdentityCurrent(identity)
+  projectsLoading.value = true
+  projectsLoadError.value = false
   try {
-    const res = await getAppProjects({ page_size: 100 })
-    projectList.value = res.data.results || res.data || []
-  } catch { /* ignore */ }
+    const rows = await loadContextPages(getAppProjects)
+    if (isCurrent()) projectList.value = rows
+  } catch {
+    if (isCurrent()) { projectList.value = []; projectsLoadError.value = true }
+  } finally {
+    if (isCurrent()) projectsLoading.value = false
+  }
 }
 
 // 加载设备列表
@@ -460,19 +492,21 @@ const verifyExecutionUser = identity => {
 }
 
 const loadPackages = async () => {
+  const request = ++packageOptionsRequest
+  const identity = captureExecutionIdentity()
+  const isCurrent = () => !unmounted && request === packageOptionsRequest && isExecutionIdentityCurrent(identity)
+  packagesLoading.value = true
+  packagesLoadError.value = false
   try {
-    const res = await getPackageList({ page_size: 200 })
-    const data = res.data
-    if (data.success !== undefined) {
-      appPackages.value = data.data?.results || data.data || []
-    } else {
-      appPackages.value = data.results || data || []
-    }
-  } catch (error) {
-    console.error('加载应用包名失败')
-    appPackages.value = []
+    const rows = await loadContextPages(getPackageList)
+    if (isCurrent()) appPackages.value = rows
+  } catch {
+    if (isCurrent()) { appPackages.value = []; packagesLoadError.value = true }
+  } finally {
+    if (isCurrent()) packagesLoading.value = false
   }
 }
+const loadContextOptions = () => Promise.all([loadProjectList(), loadPackages()])
 
 // 加载测试用例列表
 const loadTestCases = async () => {
@@ -593,7 +627,7 @@ const stopTest = async (execution) => {
 
 // Dataset execution uses the same device lease and account-switch fences as ordinary execution.
 const openDatasetDialog = async (testCase) => {
-  if (executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
+  if (contextOptionsBlocked.value || executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   const identity = captureExecutionIdentity()
   const deviceId = form.value.deviceId
   const projectId = typeof testCase.project === 'object' ? testCase.project?.id : testCase.project
@@ -631,7 +665,7 @@ const openDatasetDialog = async (testCase) => {
 
 const runDatasetCase = async () => {
   const context = datasetRunContext.value
-  if (executionSubmitting.value || !context || !selectedDatasetId.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
+  if (contextOptionsBlocked.value || executionSubmitting.value || !context || !selectedDatasetId.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   if (!isExecutionIdentityCurrent(context.identity) || String(form.value.deviceId) !== String(context.deviceId)) {
     ElMessage.error(t('appAutomation.device.messages.executionUserChanged'))
     datasetDialogOpen.value = false
@@ -673,7 +707,7 @@ const runDatasetCase = async () => {
 
 // 运行测试用例
 const runCase = async (testCase) => {
-  if (executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
+  if (contextOptionsBlocked.value || executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   const selectedDeviceId = form.value.deviceId
   const executionIdentity = captureExecutionIdentity()
   const executionUserId = executionIdentity.userId
@@ -956,7 +990,7 @@ const clearSelection = () => {
 }
 
 const batchRun = async () => {
-  if (executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
+  if (contextOptionsBlocked.value || executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   const selectedDeviceId = form.value.deviceId
   const executionIdentity = captureExecutionIdentity()
   const executionUserId = executionIdentity.userId

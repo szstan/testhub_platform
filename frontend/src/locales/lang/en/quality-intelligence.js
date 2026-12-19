@@ -56,10 +56,10 @@ export default {
     resolved: 'Resolved',
     occurrences: 'Occurrences',
     owner: 'Owner',
-    projectId: 'Project ID',
-    ownerId: 'Owner ID',
+    projectId: 'Target project',
+    ownerId: 'Owner',
     defect: 'Defect',
-    defectId: 'Defect ID',
+    defectId: 'Existing defect',
     defectTitle: 'Defect title',
     manage: 'Manage',
     assignOwner: 'Assign owner',
@@ -68,6 +68,9 @@ export default {
     linkDefect: 'Link defect',
     saved: 'Saved',
     defectCreated: 'Defect created',
+    mapFirstHint: 'Save the project mapping before choosing its owner and defects.',
+    noWritableProjects: 'No writable projects. Create a project or ask its owner for write access.',
+    optionsFailed: 'Member or defect options could not be loaded. Try again.',
     empty: 'No failure clusters'
   },
   profiles: {

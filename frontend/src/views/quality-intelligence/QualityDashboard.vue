@@ -133,6 +133,10 @@ const summary = ref({})
 const trendPoints = ref([])
 const profiles = ref([])
 const quarantines = ref([])
+const flakyTotal = ref(0)
+const activeQuarantineTotal = ref(0)
+let dashboardRequest = 0
+let disposed = false
 const dateRange = ref([])
 const filters = ref({ source_type: '' })
 const trendChartRef = ref(null)
@@ -158,8 +162,8 @@ const metrics = computed(() => [
 ])
 
 const sourceBreakdown = computed(() => Object.entries(summary.value.runs_by_source || {}).map(([name, count]) => ({ name, count })))
-const flakyProfiles = computed(() => profiles.value.filter(profile => profile.reliability_status === 'FLAKY').length)
-const activeQuarantines = computed(() => quarantines.value.filter(item => item.status === 'ACTIVE').length)
+const flakyProfiles = computed(() => flakyTotal.value)
+const activeQuarantines = computed(() => activeQuarantineTotal.value)
 const qualityStatuses = computed(() => {
   const values = summary.value.runs_by_quality_status || {}
   const total = Math.max(Object.values(values).reduce((sum, value) => sum + numberOf(value), 0), 1)
@@ -172,25 +176,31 @@ const qualityStatuses = computed(() => {
 })
 
 const loadDashboard = async () => {
+  if (disposed) return
+  const request = ++dashboardRequest
+  const params = { ...requestParams.value }
   loading.value = true
   error.value = ''
   try {
     const [summaryResponse, trendResponse, profileResponse, quarantineResponse] = await Promise.all([
-      getQualitySummary(requestParams.value),
-      getQualityTrend(requestParams.value),
-      getQualityProfiles({ page_size: 200, ...requestParams.value }),
-      getQualityQuarantines({ page_size: 200, status: 'ACTIVE' })
+      getQualitySummary(params),
+      getQualityTrend(params),
+      getQualityProfiles({ page_size: 1, ...params, reliability_status: 'FLAKY' }),
+      getQualityQuarantines({ page_size: 1, ...params, status: 'ACTIVE' })
     ])
+    if (disposed || request !== dashboardRequest) return
     summary.value = summaryResponse.data || {}
     trendPoints.value = trendResponse.data?.points || rowsFrom(trendResponse.data)
     profiles.value = rowsFrom(profileResponse.data)
     quarantines.value = rowsFrom(quarantineResponse.data)
+    flakyTotal.value = Number(profileResponse.data?.count ?? profiles.value.filter(profile => profile.reliability_status === 'FLAKY').length)
+    activeQuarantineTotal.value = Number(quarantineResponse.data?.count ?? quarantines.value.filter(item => item.status === 'ACTIVE').length)
     await nextTick()
-    renderTrend()
+    if (!disposed && request === dashboardRequest) renderTrend()
   } catch (requestError) {
-    error.value = requestError?.response?.data?.detail || t('qualityIntelligence.errors.loadDashboard')
+    if (!disposed && request === dashboardRequest) error.value = requestError?.response?.data?.detail || t('qualityIntelligence.errors.loadDashboard')
   } finally {
-    loading.value = false
+    if (!disposed && request === dashboardRequest) loading.value = false
   }
 }
 
@@ -224,6 +234,8 @@ onMounted(() => {
   loadDashboard()
 })
 onBeforeUnmount(() => {
+  disposed = true
+  dashboardRequest += 1
   window.removeEventListener('resize', handleResize)
   trendChart?.dispose()
   trendChart = null

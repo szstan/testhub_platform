@@ -198,6 +198,7 @@ import {
   getElementGroupTree,
   validateElementLocator
 } from '@/api/ui_automation'
+import { loadUiProjectOptions } from '@/utils/ui-project-context.mjs'
 import { downloadScriptFile } from '@/utils/script-download.mjs'
 
 // i18n
@@ -227,9 +228,9 @@ const codeEditor = ref(null)
 // 方法定义
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
-    projects.value = response.data.results || response.data
+    projects.value = await loadUiProjectOptions(getUiProjects)
   } catch (error) {
+    projects.value = []
     ElMessage.error(t('uiAutomation.scriptEditor.messages.loadProjectsFailed'))
     console.error('Failed to load projects:', error)
   }

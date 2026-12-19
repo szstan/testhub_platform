@@ -157,12 +157,16 @@ class QualityEvidenceSerializer(PublicModelSerializer):
 
 
 class QualityFailureClusterSerializer(PublicModelSerializer):
+    owner_name = serializers.CharField(source='owner.username', read_only=True, default='')
+    defect_title = serializers.CharField(source='defect.title', read_only=True, default='')
+    mapped_project_name = serializers.CharField(source='mapped_project.name', read_only=True, default='')
+
     class Meta:
         model = QualityFailureCluster
         fields = (
-            'id', 'cluster_key', 'mapped_project', 'source_type', 'project_type', 'project_id',
+            'id', 'cluster_key', 'mapped_project', 'mapped_project_name', 'source_type', 'project_type', 'project_id',
             'test_key', 'environment_fingerprint', 'signature', 'taxonomy_code',
-            'subtype', 'owner', 'defect', 'external_provider', 'external_key',
+            'subtype', 'owner', 'owner_name', 'defect', 'defect_title', 'external_provider', 'external_key',
             'external_url', 'first_seen_at', 'last_seen_at', 'occurrence_count',
             'last_failure_run', 'last_fixed_run', 'resolved_at', 'metadata',
             'created_at', 'updated_at', 'classification_mode',

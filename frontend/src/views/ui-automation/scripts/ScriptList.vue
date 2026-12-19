@@ -172,6 +172,7 @@ import {
   updateTestScript,
   deleteTestScript
 } from '@/api/ui_automation'
+import { loadUiProjectOptions } from '@/utils/ui-project-context.mjs'
 import { downloadScriptFile } from '@/utils/script-download.mjs'
 
 const router = useRouter()
@@ -204,9 +205,9 @@ const renameForm = reactive({
 // 加载项目列表
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
-    projects.value = response.data.results || response.data
+    projects.value = await loadUiProjectOptions(getUiProjects)
   } catch (error) {
+    projects.value = []
     ElMessage.error(t('uiAutomation.script.messages.loadProjectsFailed'))
     console.error('获取项目列表失败:', error)
   }

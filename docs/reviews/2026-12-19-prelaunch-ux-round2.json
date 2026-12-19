@@ -1,0 +1,360 @@
+{
+  "schema": "testhub-prelaunch-ux-round2/1",
+  "created_at": "2026-12-19T07:20:47.505867+00:00",
+  "baseline_commit": "6d751756c1e5c4a8bf7c8953b35528316956d44c",
+  "baseline_tree": "49c4fd30530d0b7510c8ffa600bf2345691c2fd9",
+  "prior_report": "docs/reviews/2026-12-08-prelaunch-journeys.json",
+  "source_fingerprint": "24b3d1dde9a67b53bf12c3169161e88457698e01d037dab036b89334c5cb5d6e",
+  "source_files": 1335,
+  "reviewer_constraint": {
+    "max_concurrency": 2,
+    "actual_review_agents": 1,
+    "nested_agents": 0,
+    "final_reviewer_status": "terminated_after_technical_result_without_lifecycle_confirmation",
+    "technical_result": "agent://91db9c1e-b787-4ad9-8dcf-b4cdd96e1776",
+    "termination_notice": "agent://f0960856-19fc-42b5-834a-44e77b77f70d"
+  },
+  "decision": "NO_GO_PRODUCTION",
+  "local_engineering_gates_passed": true,
+  "open_confirmed_findings": 0,
+  "gates": {
+    "backend": {
+      "passed": 3448,
+      "skipped": 12,
+      "warnings": 87
+    },
+    "frontend": {
+      "tests": 786,
+      "passed": 786,
+      "failed": 0
+    },
+    "lint": "passed",
+    "build": "passed",
+    "diff_check": "passed",
+    "django": {
+      "created_at": "2026-12-19T07:17:37.891630+00:00",
+      "checks": [
+        {
+          "command": "check",
+          "status": "passed",
+          "output": "System check identified no issues (0 silenced).\n"
+        },
+        {
+          "command": "makemigrations",
+          "status": "passed",
+          "output": "No changes detected\n"
+        },
+        {
+          "command": "migrate",
+          "status": "passed",
+          "output": "Planned operations:\n  No planned migration operations.\n"
+        }
+      ],
+      "production_mysql_accepted": false,
+      "graph": {
+        "applied": 162,
+        "conflicts": {},
+        "unapplied_leaves": []
+      }
+    }
+  },
+  "findings": [
+    {
+      "id": "UX2-001",
+      "severity": "medium",
+      "title": "手工用例创建/编辑向用户提供不可写项目",
+      "path": "frontend/src/views/testcases/TestCaseForm.vue; TestCaseEdit.vue",
+      "status": "fixed_verified",
+      "evidence": "实际只读页面无可写选项、保存按钮禁用；全量Node回归。"
+    },
+    {
+      "id": "UX2-002",
+      "severity": "medium",
+      "title": "套件成员保存部分成功后无法在原地安全重试",
+      "path": "frontend/src/views/testsuites/TestSuiteList.vue",
+      "status": "fixed_verified",
+      "evidence": "改为完整test_case_ids原子替换；实际丢失ACK后第二次保存收敛。"
+    },
+    {
+      "id": "UX2-003",
+      "severity": "medium",
+      "title": "评审用例分页失败保留旧行且无重试状态",
+      "path": "frontend/src/views/reviews/ReviewForm.vue",
+      "status": "fixed_verified",
+      "evidence": "失败清空旧行、可见错误和重试；实际第2页503后恢复。"
+    },
+    {
+      "id": "UX2-004",
+      "severity": "high",
+      "title": "报告日期选择器导致各面板统计时间口径混杂",
+      "path": "apps/reports/views.py; frontend/src/views/reports/AiTestReport.vue",
+      "status": "fixed_verified",
+      "evidence": "所有执行面板和导出共享days窗口，累计计划/用例口径在界面说明；专项129 passed、实际days=30请求验证。"
+    },
+    {
+      "id": "UX2-005",
+      "severity": "medium",
+      "title": "报告项目筛选只加载第一页",
+      "path": "frontend/src/views/reports/AiTestReport.vue",
+      "status": "fixed_verified",
+      "evidence": "使用完整项目选项接口；实际第21个项目可选。"
+    },
+    {
+      "id": "UX2-006",
+      "severity": "medium",
+      "title": "质量智能看板统计只计算前200条",
+      "path": "frontend/src/views/quality-intelligence/QualityDashboard.vue; apps/quality_intelligence/views.py",
+      "status": "fixed_verified",
+      "evidence": "使用分页count与筛选；实际201个flaky/active quarantine显示201。"
+    },
+    {
+      "id": "UX2-007",
+      "severity": "medium",
+      "title": "失败簇交接需要用户填写数据库ID",
+      "path": "frontend/src/views/quality-intelligence/FailureClusters.vue; apps/quality_intelligence/serializers.py",
+      "status": "fixed_verified",
+      "evidence": "项目/成员/缺陷改为受权限筛选的名称选择；实际完成映射、分配、关联。"
+    },
+    {
+      "id": "UX2-008",
+      "severity": "medium",
+      "title": "API测试报告历史只能看到最新20次执行",
+      "path": "frontend/src/views/api-testing/ReportView.vue",
+      "status": "fixed_verified",
+      "evidence": "加入服务器分页和失败重试；实际第2页旧执行可达。"
+    },
+    {
+      "id": "UX2-009",
+      "severity": "medium",
+      "title": "UI脚本及相关管理页项目选择截断在第一页",
+      "path": "frontend/src/utils/ui-project-context.mjs; frontend/src/views/ui-automation/scripts/ScriptEditorEnhanced.vue; ScriptList.vue; ElementList.vue; PageObjectManager.vue",
+      "status": "fixed_verified",
+      "evidence": "统一完整分页helper；实际第101个UI项目可选。"
+    },
+    {
+      "id": "UX2-010",
+      "severity": "medium",
+      "title": "APP用例项目/应用包选项截断且失败时仍可能进入执行",
+      "path": "frontend/src/views/app-automation/test-cases/TestCaseList.vue",
+      "status": "fixed_verified",
+      "evidence": "完整分页、失败态和执行禁用；实际第101个项目/包可选，未调用设备动作。"
+    },
+    {
+      "id": "UX2-011",
+      "severity": "medium",
+      "title": "Judge知识库指标值只读取前200条",
+      "path": "frontend/src/views/llm-judge/KnowledgeBase.vue",
+      "status": "fixed_verified",
+      "evidence": "完整分页和错误重试；实际第201条可查、编辑保存。"
+    },
+    {
+      "id": "ROOT-UX2-001",
+      "severity": "high",
+      "title": "版本延迟保存会写入新弹窗或关闭其未保存草稿",
+      "path": "frontend/src/views/versions/VersionList.vue",
+      "status": "fixed_verified",
+      "evidence": "实际SFC和浏览器延迟ACK复现；保存代际/目标快照/卸载守卫及回归已加入。"
+    },
+    {
+      "id": "ROOT-UX2-002",
+      "severity": "medium",
+      "title": "AI采纳流程向只读用户提供不可写项目",
+      "path": "frontend/src/views/requirement-analysis/TaskDetail.vue; GeneratedTestCaseList.vue",
+      "status": "fixed_verified",
+      "evidence": "实际只读角色无采纳项目可选项；写者合成输出采纳后进入手工用例、套件、计划、执行、报表。"
+    },
+    {
+      "id": "RV2-001",
+      "severity": "medium",
+      "title": "质量智能日期范围的结束日排除当天后续记录",
+      "path": "apps/quality_intelligence/filters.py",
+      "status": "fixed_verified",
+      "evidence": "日期型created_before使用次日午夜exclusive上界；同日记录回归通过。"
+    },
+    {
+      "id": "RV2-002",
+      "severity": "medium",
+      "title": "生成用例项目加载失败后采纳弹窗缺少恢复入口",
+      "path": "frontend/src/views/requirement-analysis/GeneratedTestCaseList.vue",
+      "status": "fixed_verified",
+      "evidence": "项目加载错误显示可见重试状态；Node回归通过。"
+    }
+  ],
+  "module_delta": [
+    {
+      "module": "users",
+      "evidence": "controlled_contract",
+      "detail": "profile save failure retains draft and retry persists; auth success provider/external not retested."
+    },
+    {
+      "module": "projects",
+      "evidence": "controlled_contract",
+      "detail": "project save failure retains draft and retry persists; role boundaries retained."
+    },
+    {
+      "module": "versions",
+      "evidence": "real_local_with_delayed_response",
+      "detail": "save failure retry and delayed ACK dialog isolation verified."
+    },
+    {
+      "module": "testcases",
+      "evidence": "real_local",
+      "detail": "readonly empty options and manual project options verified."
+    },
+    {
+      "module": "testsuites",
+      "evidence": "controlled_contract",
+      "detail": "lost ACK membership retry converges; suite handoff remains from prior evidence."
+    },
+    {
+      "module": "reviews",
+      "evidence": "controlled_contract",
+      "detail": "failed page2 selection clears and same-page retry loads."
+    },
+    {
+      "module": "defects",
+      "evidence": "reused_prior_validated",
+      "detail": "previous complete local lifecycle and project options remain valid."
+    },
+    {
+      "module": "executions",
+      "evidence": "reused_prior_validated",
+      "detail": "previous plan/run/result/permission evidence remains valid."
+    },
+    {
+      "module": "reports_quality",
+      "evidence": "real_local",
+      "detail": "period consistency, full project options, QI counts, named failure-cluster handoff verified."
+    },
+    {
+      "module": "api_testing",
+      "evidence": "real_local",
+      "detail": "old API execution page2 reachable; prior async execute/idempotency remains valid."
+    },
+    {
+      "module": "ui_automation",
+      "evidence": "real_local",
+      "detail": "101st UI project selectable in authoring screens; no engine executed."
+    },
+    {
+      "module": "app_automation",
+      "evidence": "real_local",
+      "detail": "101st APP project/package selectable; device actions blocked/not invoked."
+    },
+    {
+      "module": "perf_testing",
+      "evidence": "reused_prior_validated",
+      "detail": "configuration/invalid-load/stop contracts; native load external_blocked."
+    },
+    {
+      "module": "requirement_analysis",
+      "evidence": "real_local",
+      "detail": "synthetic output adopted into actual downstream manual chain; provider blocked."
+    },
+    {
+      "module": "assistant",
+      "evidence": "reused_prior_validated",
+      "detail": "missing provider recovery and session isolation remain valid."
+    },
+    {
+      "module": "llm_judge",
+      "evidence": "real_local",
+      "detail": "KB value page201 edit saved; real judging provider not invoked."
+    },
+    {
+      "module": "monitor_notifications",
+      "evidence": "reused_prior_validated",
+      "detail": "owned probe/history and notification ownership previous evidence valid."
+    },
+    {
+      "module": "data_factory",
+      "evidence": "reused_prior_validated",
+      "detail": "Redis history freshness/deletion semantics previous evidence valid."
+    },
+    {
+      "module": "configuration_docs_mcp",
+      "evidence": "reused_prior_validated",
+      "detail": "configuration/catalog/approval and active-channel boundary previous evidence valid."
+    },
+    {
+      "module": "analytics_portal",
+      "evidence": "reused_prior_validated",
+      "detail": "analytics persistence and portal entry previous evidence valid."
+    }
+  ],
+  "external_gates": [
+    {
+      "gate": "production_mysql",
+      "status": "external_blocked",
+      "detail": "MySQL row locks/concurrency/collation/JSON and production migration upgrade not exercised."
+    },
+    {
+      "gate": "linux_native_execution",
+      "status": "external_blocked",
+      "detail": "Linux process-group/pidfd stop, native UI/Locust engine not exercised."
+    },
+    {
+      "gate": "mobile_devices",
+      "status": "external_blocked",
+      "detail": "Physical/approved APP device, APK/session/lease actions not exercised."
+    },
+    {
+      "gate": "providers_notifications_integrations",
+      "status": "external_blocked",
+      "detail": "Real AI/Dify/Judge, SMTP/SMS/webhook/Prometheus/external systems not called."
+    },
+    {
+      "gate": "strict_release_delivery",
+      "status": "external_blocked",
+      "detail": "manifest-v2 clean archive, Linux wheelhouse, staging/readiness/strict pilot/rollback not performed."
+    },
+    {
+      "gate": "tls_wss",
+      "status": "external_blocked",
+      "detail": "TLS certificate/DNS/443/WSS acceptance not performed."
+    }
+  ],
+  "local_acceptance": {
+    "entries": 96,
+    "wave1": 6,
+    "pagination": 4,
+    "recovery": 6,
+    "adoption": 2,
+    "service": 10,
+    "manual_api": 9,
+    "round2_focused_node": 786,
+    "report_quality_backend": 129
+  },
+  "evidence_limits": [
+    "实际模型输出为明确标记的合成夹具，未调用provider。",
+    "APP/UI/性能native执行与真实设备外部阻塞。",
+    "浏览器证据为DOM/HTTP/导航检查，没有像素视觉评估。",
+    "SQLite测试运行保持串行；并发锁问题仅出现在同时运行多个浏览器写入脚本的测试编排，清库串行重跑通过。"
+  ],
+  "unlocated_request": {
+    "action": "APP click_image step16 确定 conditional popup",
+    "status": "not_applied_no_identified_target"
+  },
+  "cleanup": {
+    "created_at": "2026-12-19T07:12:00Z",
+    "runtime_jobs": "runtime-jobs.json",
+    "owned_ports_closed": true,
+    "owned_wrappers_stopped": true,
+    "ports": {
+      "redis": 54812,
+      "backend": 54813,
+      "frontend": 54814
+    },
+    "processes_checked": [
+      35332,
+      38472,
+      50620,
+      36172,
+      38148
+    ],
+    "note": "Fresh round2 runtime was reset after an intentional concurrent SQLite browser-harness lock; all final browser checks were rerun serially. No preexisting service was stopped."
+  },
+  "evidence_members": 110,
+  "evidence_sha256": "71ed9bed265aad90db5a06e9542aafc9d292661cd11448c82dc0e3ab843530f6",
+  "evidence_bytes": 459713
+}

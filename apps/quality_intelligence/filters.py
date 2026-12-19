@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
+from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework.exceptions import ValidationError
 
@@ -63,10 +64,25 @@ def apply_quality_filters(queryset: Any, params: Any, *, date_field: str = "crea
             queryset = queryset.filter(test_key__icontains=search)
     for param, lookup in (("created_after", "gte"), ("created_before", "lte")):
         value = params.get(param)
-        if value not in (None, ""):
-            if date_field not in direct_fields:
-                continue
-            queryset = queryset.filter(**{f"{date_field}__{lookup}": _date_value(value, param)})
+        if value in (None, "") or date_field not in direct_fields:
+            continue
+        parsed_datetime = parse_datetime(value)
+        parsed_date = parse_date(value)
+        date_only = parsed_date is not None and isinstance(value, str) and len(value) == 10
+        if param == "created_before" and date_only:
+            # Date pickers send an inclusive calendar day; use the next midnight
+            # as an exclusive bound so records later on that day remain visible.
+            end_of_day = timezone.make_aware(
+                datetime.combine(parsed_date + timedelta(days=1), datetime.min.time()),
+                timezone.get_current_timezone(),
+            )
+            queryset = queryset.filter(**{
+                f"{date_field}__lt": end_of_day
+            })
+            continue
+        queryset = queryset.filter(**{
+            f"{date_field}__{lookup}": _date_value(value, param)
+        })
     return queryset
 
 
