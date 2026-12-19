@@ -68,7 +68,7 @@ for (const component of ['scripts/ScriptEditorEnhanced', 'scripts/ScriptList', '
     assert.equal(h.state.projects.value.at(-1).id, 101)
     fail = true
     await h.state.loadProjects()
-    assert.deepEqual(plain(h.state.projects.value), [])
+    assert.equal(h.state.projects.value.length, 101)
     assert.equal(h.messages.at(-1).type, 'error')
   })
 }

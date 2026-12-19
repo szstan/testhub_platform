@@ -7,6 +7,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import { loadSfcSetup, plain } from './helpers/sfc-setup.mjs'
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const icons = { Collection: {}, Document: {}, CircleCheck: {}, Warning: {}, Download: {}, Refresh: {}, Plus: {}, Search: {}, Delete: {}, Edit: {}, List: {}, Sort: {} }
 const planForm = await import(pathToFileURL(join(frontend, 'src/views/executions/plan-form.mjs'))).catch(() => null)
 
 const sfc = async relativePath => {
@@ -98,6 +99,23 @@ async function reportView(t) {
   t.after(h.dispose)
   return { h, calls }
 }
+
+test('failure cluster history remains visible when project options fail', async t => {
+  const h = await loadSfcSetup('src/views/quality-intelligence/FailureClusters.vue', {
+    '@element-plus/icons-vue': icons,
+    '@/utils/api': { default: { get: async () => { throw new Error('project directory offline') } } },
+    '@/api/quality-intelligence': {
+      getQualityFailureClusters: async () => ({ data: { count: 1, results: [{ id: 1, source_type: 'API', project_type: 'PROJECT', project_id: '1', signature: 'visible cluster' }] } }),
+      assignQualityFailureCluster: async () => ({}), mapQualityFailureClusterProject: async () => ({}),
+      createQualityFailureDefect: async () => ({}), linkQualityFailureDefect: async () => ({})
+    }
+  })
+  t.after(h.dispose)
+  await h.mount()
+  assert.equal(h.state.clusters.value.length, 1)
+  assert.ok(h.state.projectOptionsError.value)
+  assert.equal(h.state.error.value, '')
+})
 
 test('manual report buttons invoke real handlers and navigate to the registered destinations', async t => {
   const report = await sfc('src/views/reports/AiTestReport.vue')

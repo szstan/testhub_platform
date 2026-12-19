@@ -13,6 +13,10 @@
       </div>
     </div>
 
+    <el-alert v-if="projectsLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.pageObject.messages.loadProjectsFailed')">
+      <el-button link type="primary" @click="loadProjects">{{ $t('testcase.retry') }}</el-button>
+    </el-alert>
+
     <div class="main-content">
       <!-- 页面对象列表 -->
       <div class="left-panel">
@@ -325,6 +329,7 @@ const { t } = useI18n()
 
 // 响应式数据
 const projects = ref([])
+const projectsLoadError = ref(false)
 const projectId = ref('')
 const pageObjects = ref([])
 const selectedPageObject = ref(null)
@@ -404,8 +409,9 @@ const filteredElements = computed(() => {
 const loadProjects = async () => {
   try {
     projects.value = await loadUiProjectOptions(getUiProjects)
+    projectsLoadError.value = false
   } catch (error) {
-    projects.value = []
+    projectsLoadError.value = true
     ElMessage.error(t('uiAutomation.pageObject.messages.loadProjectsFailed'))
     console.error('获取项目列表失败:', error)
   }

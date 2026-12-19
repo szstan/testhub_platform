@@ -24,7 +24,9 @@
         <el-button type="primary" @click="resetAndLoad">{{ t('common.search') }}</el-button>
       </el-form>
     </el-card>
-    <el-alert v-if="error" type="error" :title="error" show-icon :closable="false" class="state-alert" />
+    <el-alert v-if="projectOptionsError" type="warning" :title="projectOptionsError" show-icon :closable="false" class="state-alert">
+      <el-button link @click="load">{{ t('testcase.retry') }}</el-button>
+    </el-alert>
     <el-card shadow="never">
       <el-table :data="clusters" v-loading="loading" row-key="id">
         <el-table-column prop="source_type" :label="t('qualityIntelligence.table.source')" width="110" />
@@ -102,6 +104,7 @@ const { t } = useI18n()
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
+const projectOptionsError = ref('')
 const clusters = ref([])
 const projects = ref([])
 const total = ref(0)
@@ -142,15 +145,25 @@ const load = async () => {
   const request = ++listRequest
   loading.value = true
   error.value = ''
+  projectOptionsError.value = ''
   try {
-    const [response, projectResponse] = await Promise.all([
+    const [clusterResult, projectResult] = await Promise.allSettled([
       getQualityFailureClusters({ page: page.value, page_size: pageSize.value, ...filters }),
       api.get('/projects/all/'),
     ])
     if (disposed || request !== listRequest) return
-    clusters.value = rowsFrom(response.data)
-    projects.value = rowsFrom(projectResponse.data)
-    total.value = Number(response.data?.count ?? clusters.value.length)
+    if (clusterResult.status === 'fulfilled') {
+      clusters.value = rowsFrom(clusterResult.value.data)
+      total.value = Number(clusterResult.value.data?.count ?? clusters.value.length)
+    } else {
+      error.value = clusterResult.reason?.response?.data?.detail || t('qualityIntelligence.errors.loadFailures')
+    }
+    if (projectResult.status === 'fulfilled') {
+      projects.value = rowsFrom(projectResult.value.data)
+      projectOptionsError.value = ''
+    } else {
+      projectOptionsError.value = t('qualityIntelligence.clusters.optionsFailed')
+    }
   } catch (requestError) {
     if (!disposed && request === listRequest) error.value = requestError?.response?.data?.detail || t('qualityIntelligence.errors.loadFailures')
   } finally {

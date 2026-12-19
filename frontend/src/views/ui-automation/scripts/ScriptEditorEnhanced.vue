@@ -9,6 +9,10 @@
       </div>
     </div>
 
+    <el-alert v-if="projectsLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.scriptEditor.messages.loadProjectsFailed')">
+      <el-button link type="primary" @click="loadProjects">{{ $t('testcase.retry') }}</el-button>
+    </el-alert>
+
     <el-alert
       class="script-capability"
       type="info"
@@ -206,6 +210,7 @@ const { t } = useI18n()
 
 // 响应式数据
 const projects = ref([])
+const projectsLoadError = ref(false)
 const projectId = ref('')
 const scriptContent = ref('')
 const scriptLanguage = ref('python')
@@ -229,8 +234,9 @@ const codeEditor = ref(null)
 const loadProjects = async () => {
   try {
     projects.value = await loadUiProjectOptions(getUiProjects)
+    projectsLoadError.value = false
   } catch (error) {
-    projects.value = []
+    projectsLoadError.value = true
     ElMessage.error(t('uiAutomation.scriptEditor.messages.loadProjectsFailed'))
     console.error('Failed to load projects:', error)
   }

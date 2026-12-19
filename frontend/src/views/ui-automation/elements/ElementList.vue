@@ -10,6 +10,9 @@
         {{ $t('uiAutomation.element.newElement') }}
       </el-button>
     </div>
+    <el-alert v-if="projectsLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.project.messages.loadFailed')">
+      <el-button link type="primary" @click="loadProjects">{{ $t('testcase.retry') }}</el-button>
+    </el-alert>
     
     <div class="card-container">
       <div class="filter-bar">
@@ -234,6 +237,7 @@ const { t } = useI18n()
 
 // 项目和元素数据
 const projects = ref([])
+const projectsLoadError = ref(false)
 const projectId = ref('')
 const elements = ref([])
 
@@ -317,8 +321,9 @@ const formatDate = (row, column, cellValue) => {
 const loadProjects = async () => {
   try {
     projects.value = await loadUiProjectOptions(getUiProjects)
+    projectsLoadError.value = false
   } catch (error) {
-    projects.value = []
+    projectsLoadError.value = true
     ElMessage.error(t('uiAutomation.project.messages.loadFailed'))
     console.error('获取项目列表失败:', error)
   }
