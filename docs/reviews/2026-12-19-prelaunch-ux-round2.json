@@ -1,10 +1,10 @@
 {
   "schema": "testhub-prelaunch-ux-round2/1",
-  "created_at": "2026-12-19T07:24:08.640856+00:00",
-  "baseline_commit": "3bc144f29832be196e38871d30481d3498c13770",
-  "baseline_tree": "133e6c8770fdf880c7a17188a5bb5665ab483b0f",
+  "created_at": "2026-12-19T10:45:07.796006+00:00",
+  "baseline_commit": "4b97432d00dc67b3decf7b2a34619b438d11f5a3",
+  "baseline_tree": "8d8339572bbba2355ea55426b70788763b2b4b14",
   "prior_report": "docs/reviews/2026-12-08-prelaunch-journeys.json",
-  "source_fingerprint": "24b3d1dde9a67b53bf12c3169161e88457698e01d037dab036b89334c5cb5d6e",
+  "source_fingerprint": "d158c80a0b503c97bfd344327bef9e1ccf0b8d97efaa98a897cc987dc9e78053",
   "source_files": 1335,
   "reviewer_constraint": {
     "max_concurrency": 2,
@@ -32,7 +32,7 @@
     "build": "passed",
     "diff_check": "passed",
     "django": {
-      "created_at": "2026-12-19T07:17:37.891630+00:00",
+      "created_at": "2026-12-19T10:39:15.338655+00:00",
       "checks": [
         {
           "command": "check",
@@ -354,7 +354,37 @@
     ],
     "note": "Fresh round2 runtime was reset after an intentional concurrent SQLite browser-harness lock; all final browser checks were rerun serially. No preexisting service was stopped."
   },
-  "evidence_members": 111,
-  "evidence_sha256": "41c91d02ce42147e32a3f26e0a713e47fe5e33ab82b24588e47ff69b5aa5c9bf",
-  "evidence_bytes": 460127
+  "final_ocr_review": {
+    "tool": "OpenCodeReview",
+    "run_id": "b83991ff-1441-4736-819b-2229bf3c17b9",
+    "reviewed_range": "bbc18535387bea39442367298ed5ad4359db085a..992e1c3a77f733bfa84cab983248d688c286f381",
+    "reviewed_files": 48,
+    "findings": 16,
+    "severity_summary": {
+      "critical": 0,
+      "high": 0,
+      "medium": 9,
+      "low": 3,
+      "test_or_other": 4
+    },
+    "review_status": "technical_comments_received_then_root_remediated",
+    "remaining_supported_findings": 0,
+    "remediation": [
+      "quality date-only inclusive upper bound",
+      "generated adoption project-load retry state",
+      "data-factory cache namespace recheck",
+      "APP optional context no longer blocks otherwise valid execution, identity-safe loading and bounded pagination",
+      "defect readonly edit state",
+      "VersionList stale ACK refresh",
+      "KnowledgeBase scoped errors, stale-row clearing and pagination cancellation",
+      "quality-cluster defect project scoping",
+      "legacy review gate compatibility fields",
+      "test mock endpoint/parameter assertions"
+    ],
+    "production_approval": false,
+    "evidence_limit": "OCR review is source/diff analysis; final gates and serial browser evidence are in the round2 report. No production services, providers, devices, or external notifications were used."
+  },
+  "evidence_members": 134,
+  "evidence_sha256": "f9f93b3fc7f1cf76b472445740c58af9f0bfe0ddebb3129fb1cbcf664b9c316d",
+  "evidence_bytes": 584436
 }
