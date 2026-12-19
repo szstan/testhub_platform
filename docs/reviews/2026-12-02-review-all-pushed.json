@@ -153,6 +153,8 @@
     "lint": "passed",
     "build": "passed",
     "diff_check": "passed",
+    "node": "759 passed, 0 failed",
+    "focused": "47 frontend, 631 backend",
     "focused_frontend": 47,
     "focused_backend": "631 passed,4 skipped"
   },

@@ -52,7 +52,7 @@
       </template>
 
       <el-alert v-if="lookupLoadError" :title="lookupLoadError" type="error" :closable="false" show-icon>
-        <el-button link @click="reloadLookups">{{ $t('testcase.retry') }}</el-button>
+        <el-button link @click="retryLookups">{{ $t('testcase.retry') }}</el-button>
       </el-alert>
       <!-- KB 概览统计 -->
       <div v-if="currentKb" class="kb-overview">
@@ -492,8 +492,8 @@ const currentKbId = ref(null)
 const currentKb = ref(null)
 const activeTab = ref('companies')
 const listErrors = reactive({ kbs: '', companies: '', periods: '', metrics: '', values: '' })
-const valuesLoadError = computed(() => listErrors.values)
-const lookupLoadError = computed(() => Object.values(listErrors).find(Boolean) || '')
+const lookupLabels = { kbs: 'KB', companies: 'companies', periods: 'periods', metrics: 'metrics', values: 'values' }
+const lookupLoadError = computed(() => Object.entries(listErrors).filter(([, error]) => error).map(([key]) => `${lookupLabels[key]}: ${listErrors[key]}`).join('；'))
 const listRequests = Object.create(null)
 let disposed = false
 const loadKbRows = async (key, requestPage, params, target) => {
@@ -502,8 +502,9 @@ const loadKbRows = async (key, requestPage, params, target) => {
   const kbId = currentKbId.value
   const isCurrent = () => !disposed && request === listRequests[key] && (key === 'kbs' || kbId === currentKbId.value)
   listErrors[key] = ''
+  if (key !== 'kbs') target.value = []
   try {
-    const rows = await fetchAllApiPages((_url, { params: pageParams }) => requestPage(pageParams), 'kb-options', params, { pageSize: 200 })
+    const rows = await fetchAllApiPages((_url, { params: pageParams }) => requestPage(pageParams), 'kb-options', params, { pageSize: 200, isActive: isCurrent })
     if (!isCurrent()) return false
     target.value = rows
     return true
@@ -852,6 +853,17 @@ const handleImport = async () => {
     await Promise.all([loadCompanies(), loadPeriods(), loadMetrics(), loadValues(), loadKBs()])
   } catch (_) { ElMessage.error(t('llmJudge.common.failure')) }
   finally { importing.value = false }
+}
+
+const retryLookups = async () => {
+  const tasks = []
+  if (listErrors.kbs) tasks.push(loadKBs())
+  if (listErrors.companies) tasks.push(loadCompanies())
+  if (listErrors.periods) tasks.push(loadPeriods())
+  if (listErrors.metrics) tasks.push(loadMetrics())
+  if (listErrors.values) tasks.push(loadValues())
+  if (!tasks.length) tasks.push(loadKBs())
+  await Promise.all(tasks)
 }
 
 const reloadLookups = async () => {

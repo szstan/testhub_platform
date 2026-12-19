@@ -66,7 +66,6 @@ def apply_quality_filters(queryset: Any, params: Any, *, date_field: str = "crea
         value = params.get(param)
         if value in (None, "") or date_field not in direct_fields:
             continue
-        parsed_datetime = parse_datetime(value)
         parsed_date = parse_date(value)
         date_only = parsed_date is not None and isinstance(value, str) and len(value) == 10
         if param == "created_before" and date_only:

@@ -370,7 +370,6 @@ const projectsLoadError = ref(false)
 const packagesLoadError = ref(false)
 const optionsLoading = computed(() => projectsLoading.value || packagesLoading.value)
 const optionsLoadError = computed(() => projectsLoadError.value || packagesLoadError.value)
-const contextOptionsBlocked = computed(() => optionsLoading.value || optionsLoadError.value)
 let projectOptionsRequest = 0
 let packageOptionsRequest = 0
 const searchQuery = ref('')
@@ -422,22 +421,23 @@ const loadContextPages = requestPage => fetchAllApiPages(async (_url, { params }
   const data = response?.data ?? response
   if (data?.success === false) throw new Error('APP option request failed')
   return { data: data?.success !== undefined ? data.data : data }
-}, 'app-context-options')
+}, 'app-context-options', {}, { pageSize: 100, maxPages: 100 })
 
 // Load every project page before publishing a complete option list.
 const loadProjectList = async () => {
   const request = ++projectOptionsRequest
   const identity = captureExecutionIdentity()
-  const isCurrent = () => !unmounted && request === projectOptionsRequest && isExecutionIdentityCurrent(identity)
+  const requestIsCurrent = () => !unmounted && request === projectOptionsRequest
+  const identityIsCurrent = () => isExecutionIdentityCurrent(identity)
   projectsLoading.value = true
   projectsLoadError.value = false
   try {
     const rows = await loadContextPages(getAppProjects)
-    if (isCurrent()) projectList.value = rows
+    if (requestIsCurrent() && identityIsCurrent()) projectList.value = rows
   } catch {
-    if (isCurrent()) { projectList.value = []; projectsLoadError.value = true }
+    if (requestIsCurrent() && identityIsCurrent()) { projectList.value = []; projectsLoadError.value = true }
   } finally {
-    if (isCurrent()) projectsLoading.value = false
+    if (requestIsCurrent()) projectsLoading.value = false
   }
 }
 
@@ -494,16 +494,17 @@ const verifyExecutionUser = identity => {
 const loadPackages = async () => {
   const request = ++packageOptionsRequest
   const identity = captureExecutionIdentity()
-  const isCurrent = () => !unmounted && request === packageOptionsRequest && isExecutionIdentityCurrent(identity)
+  const requestIsCurrent = () => !unmounted && request === packageOptionsRequest
+  const identityIsCurrent = () => isExecutionIdentityCurrent(identity)
   packagesLoading.value = true
   packagesLoadError.value = false
   try {
     const rows = await loadContextPages(getPackageList)
-    if (isCurrent()) appPackages.value = rows
+    if (requestIsCurrent() && identityIsCurrent()) appPackages.value = rows
   } catch {
-    if (isCurrent()) { appPackages.value = []; packagesLoadError.value = true }
+    if (requestIsCurrent() && identityIsCurrent()) { appPackages.value = []; packagesLoadError.value = true }
   } finally {
-    if (isCurrent()) packagesLoading.value = false
+    if (requestIsCurrent()) packagesLoading.value = false
   }
 }
 const loadContextOptions = () => Promise.all([loadProjectList(), loadPackages()])
@@ -627,7 +628,7 @@ const stopTest = async (execution) => {
 
 // Dataset execution uses the same device lease and account-switch fences as ordinary execution.
 const openDatasetDialog = async (testCase) => {
-  if (contextOptionsBlocked.value || executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
+  if (executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   const identity = captureExecutionIdentity()
   const deviceId = form.value.deviceId
   const projectId = typeof testCase.project === 'object' ? testCase.project?.id : testCase.project
@@ -665,7 +666,7 @@ const openDatasetDialog = async (testCase) => {
 
 const runDatasetCase = async () => {
   const context = datasetRunContext.value
-  if (contextOptionsBlocked.value || executionSubmitting.value || !context || !selectedDatasetId.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
+  if (executionSubmitting.value || !context || !selectedDatasetId.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   if (!isExecutionIdentityCurrent(context.identity) || String(form.value.deviceId) !== String(context.deviceId)) {
     ElMessage.error(t('appAutomation.device.messages.executionUserChanged'))
     datasetDialogOpen.value = false
@@ -707,7 +708,7 @@ const runDatasetCase = async () => {
 
 // 运行测试用例
 const runCase = async (testCase) => {
-  if (contextOptionsBlocked.value || executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
+  if (executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   const selectedDeviceId = form.value.deviceId
   const executionIdentity = captureExecutionIdentity()
   const executionUserId = executionIdentity.userId
@@ -990,7 +991,7 @@ const clearSelection = () => {
 }
 
 const batchRun = async () => {
-  if (contextOptionsBlocked.value || executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
+  if (executionSubmitting.value || devicesLoading.value || devicesLoadError.value || !availableDevices.value.length) return
   const selectedDeviceId = form.value.deviceId
   const executionIdentity = captureExecutionIdentity()
   const executionUserId = executionIdentity.userId

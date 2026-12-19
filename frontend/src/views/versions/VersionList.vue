@@ -360,7 +360,10 @@ const saveVersion = async () => {
     if (valid === false || !isCurrent() || JSON.stringify(versionForm) !== snapshot || !hasWritableProjectIds(payload.project_ids)) return false
     if (editing) await api.put(`/versions/${targetId}/`, payload)
     else await api.post('/versions/', payload)
-    if (!isCurrent() || JSON.stringify(versionForm) !== snapshot) return false
+    if (!isCurrent() || JSON.stringify(versionForm) !== snapshot) {
+      if (!disposed) void fetchVersions()
+      return false
+    }
     ElMessage.success(t(editing ? 'version.updateSuccess' : 'version.createSuccess'))
     versionDialogVisible.value = false
     await fetchVersions()

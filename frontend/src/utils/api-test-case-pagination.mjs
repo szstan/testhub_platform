@@ -4,7 +4,9 @@ export async function fetchAllApiPages(get, url, params = {}, options = {}) {
   const rows = new Map()
 
   for (let page = 1; page <= maxPages; page += 1) {
+    if (typeof options.isActive === 'function' && !options.isActive()) throw new Error('Pagination cancelled')
     const response = await get(url, { params: { ...params, page, page_size: pageSize } })
+    if (typeof options.isActive === 'function' && !options.isActive()) throw new Error('Pagination cancelled')
     const data = response?.data ?? response
     if (Array.isArray(data)) return data
     if (!data || !Array.isArray(data.results)) throw new Error('Invalid paginated response')

@@ -83,19 +83,28 @@ class DataFactoryViewSet(viewsets.ModelViewSet):
             query_params = request.query_params.copy()
             query_params.pop('_t', None)  # 移除时间戳参数
             
+            version_key = f'data_factory_history_version_{request.user.id}'
             version = cache.get_or_set(
-                f'data_factory_history_version_{request.user.id}',
+                version_key,
                 lambda: uuid.uuid4().hex,
                 timeout=None,
             )
             cache_key = f'data_factory_history_{request.user.id}_{version}_{query_params.get("page", 1)}_{query_params.get("page_size", 10)}_{query_params.get("tool_category", "")}_{query_params.get("tool_name__icontains", "")}_{query_params.get("tags__contains", "")}'
-            
+
+            # A concurrent mutation can invalidate the namespace while this read is in flight.
+            # Retry once under the new version before returning a stale response.
+            if cache.get(version_key) != version:
+                attempts = getattr(request, '_data_factory_history_attempts', 0)
+                if attempts < 1:
+                    request._data_factory_history_attempts = attempts + 1
+                    return self.list(request, *args, **kwargs)
+
             # 检查缓存，但如果有时间戳参数则不使用缓存
             if '_t' not in request.query_params:
                 cached_data = cache.get(cache_key)
                 if cached_data:
                     return Response(cached_data)
-            
+
             # 获取并过滤查询集
             queryset = self.get_queryset()
             queryset = self.filter_queryset(queryset)
@@ -110,7 +119,12 @@ class DataFactoryViewSet(viewsets.ModelViewSet):
                 # 获取分页响应
                 paginated_response = self.get_paginated_response(serializer_data)
                 
-                # 缓存结果，3分钟过期
+                # Re-check the namespace before returning or caching the serialized page.
+                if cache.get(version_key) != version:
+                    attempts = getattr(request, '_data_factory_history_attempts', 0)
+                    if attempts < 1:
+                        request._data_factory_history_attempts = attempts + 1
+                        return self.list(request, *args, **kwargs)
                 if '_t' not in request.query_params:
                     cache.set(cache_key, paginated_response.data, 180)
                 

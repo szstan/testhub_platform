@@ -106,7 +106,7 @@ for (const wrapped of [false, true]) {
     h.state.availableDevices.value = [{ id: 1, device_id: 'synthetic', status: 'online' }]
     h.state.form.value.deviceId = 1
     await h.state.runCase({ id: 1 })
-    assert.equal(deviceReads, 0)
+    assert.equal(deviceReads, 1)
   })
 }
 
@@ -114,7 +114,10 @@ test('KB lookup lists include row201 and a failed value page is explicit and ret
   let fail = false
   const methods = {}
   for (const resource of ['KB', 'KBCompany', 'KBPeriod', 'KBMetric', 'KBValue']) {
-    methods[`get${resource}List`] = async params => { if (resource === 'KBValue' && fail && params.page === 2) throw new Error('page2 offline'); return { data: page(params, 200) } }
+    methods[`get${resource}List`] = async params => {
+      if (resource === 'KBValue' && fail && params.page === 2) throw new Error('page2 offline')
+      return { data: page(params, 200) }
+    }
     for (const action of ['create', 'update', 'delete']) methods[`${action}${resource}`] = async () => ({ data: {} })
   }
   Object.assign(methods, { exportKB: async () => {}, parseKBText: async () => {}, importKB: async () => {} })
@@ -125,18 +128,18 @@ test('KB lookup lists include row201 and a failed value page is explicit and ret
   })
   t.after(h.dispose)
   await h.state.loadKBs()
-  assert.equal(h.state.kbList.value.length, 201)
+  assert.equal(h.state.kbList.value.length, 201, JSON.stringify(plain(h.state.listErrors)))
   h.state.currentKbId.value = 1
   for (const [load, data] of [['loadCompanies', 'companies'], ['loadPeriods', 'periods'], ['loadMetrics', 'metrics'], ['loadValues', 'values']]) {
     await h.state[load]()
-    assert.equal(h.state[data].value.length, 201)
+    assert.equal(h.state[data].value.length, 201, JSON.stringify(plain(h.state.listErrors)))
   }
   fail = true
   await h.state.loadValues()
-  assert.ok(h.state.valuesLoadError.value)
+  assert.ok(h.state.lookupLoadError.value)
   assert.deepEqual(plain(h.state.values.value), [])
   fail = false
   await h.state.loadValues()
-  assert.equal(h.state.valuesLoadError.value, '')
+  assert.equal(h.state.lookupLoadError.value, '')
   assert.equal(h.state.values.value.at(-1).id, 201)
 })

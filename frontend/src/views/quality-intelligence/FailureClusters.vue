@@ -165,7 +165,7 @@ const searchDefects = async (search = '') => {
   if (!projectId) { defectOptions.value = []; return true }
   const retained = defectOptions.value.find(defect => String(defect.id) === String(actionForm.defect_id))
   try {
-    const response = await api.get('/defects/defects/', { params: { project: projectId, search: search || undefined, page: 1, page_size: 20 } })
+    const response = await api.get('/defects/defects/', { params: { project_id: projectId, search: search || undefined, page: 1, page_size: 20 } })
     if (disposed || generation !== dialogGeneration || request !== defectRequest) return false
     const rows = rowsFrom(response.data)
     if (retained && !rows.some(defect => defect.id === retained.id)) rows.unshift(retained)

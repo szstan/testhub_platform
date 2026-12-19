@@ -8,6 +8,7 @@
       </el-button>
     </div>
 
+    <el-alert v-if="isEdit && openedDefect && !canSave" title="当前缺陷所属项目不可写，已切换为只读查看。" type="info" :closable="false" show-icon />
     <el-alert v-if="detailLoadFailed" class="detail-error" title="加载缺陷详情失败" type="error" :closable="false" show-icon>
       <el-button type="primary" link @click="loadDefect">重试</el-button>
     </el-alert>
@@ -220,7 +221,9 @@ const selectedAssignee = ref(null)
 const isEdit = computed(() => Boolean(route.params.id))
 const openedDefect = ref(null)
 const detailLoadFailed = ref(false)
-const canSave = computed(() => !isEdit.value || openedDefect.value?.id === route.params.id)
+const canSave = computed(() => !isEdit.value || (
+  openedDefect.value?.id === route.params.id && openedDefect.value?.capabilities?.can_edit !== false
+))
 let detailRequest = 0
 let disposed = false
 let submitGeneration = 0
@@ -408,7 +411,11 @@ const loadDefect = async () => {
     users.value = data.assignee ? [data.assignee] : []
     form.due_at = data.due_at || ''
     existingAttachments.value = data.attachments || []
-    openedDefect.value = { id: defectId, values: buildPayload() }
+    openedDefect.value = { id: defectId, values: buildPayload(), capabilities: data.capabilities || {} }
+    const currentProject = data.project
+    if (currentProject && !projects.value.some(project => String(project.id) === String(currentProject.id))) {
+      projects.value = [{ ...currentProject, can_write: data.capabilities?.can_edit === true }, ...projects.value]
+    }
     await Promise.all([fetchVersions(), fetchUsers()])
   } catch {
     if (request === detailRequest && defectId === route.params.id) detailLoadFailed.value = true

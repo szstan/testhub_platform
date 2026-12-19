@@ -115,8 +115,13 @@ test('manual case creation blocks readonly choices and retains its draft across 
 for (const component of ['testcases/TestCaseForm', 'testcases/TestCaseEdit', 'requirement-analysis/TaskDetail', 'requirement-analysis/GeneratedTestCaseList']) {
   test(`${component} offers only complete writable project choices`, async t => {
     const choices = [...Array.from({ length: 25 }, (_, index) => ({ id: index + 1, name: `Project ${index + 1}`, can_write: true })), { id: 101, name: 'Viewer only', can_write: false }]
+    const calls = []
     const h = await loadSfcSetup(`src/views/${component}.vue`, {
-      '@/utils/api': { default: { get: async path => ({ data: path === '/projects/list/' ? { results: choices } : choices }) } },
+      '@/utils/api': { default: { get: async (path, options = {}) => {
+        calls.push({ path, options })
+        if (path !== '/projects/all/') throw new Error(`Unexpected project endpoint: ${path}`)
+        return { data: choices }
+      } } },
       '@/stores/user': { useUserStore: () => ({ user: { id: 1 }, getSessionGeneration: () => 1 }) },
       'vue-router': { useRoute: () => ({ params: {}, query: {} }), useRouter: () => ({ push() {}, back() {} }) },
       '@element-plus/icons-vue': icons,
@@ -134,6 +139,7 @@ for (const component of ['testcases/TestCaseForm', 'testcases/TestCaseEdit', 're
       if (component.endsWith('TaskDetail')) await vm.beginAdoption(['TC-001'])
       else await vm.fetchProjects()
       const options = component.endsWith('GeneratedTestCaseList') ? vm.writableProjects : vm.projects
+      assert.equal(calls[0].path, '/projects/all/')
       assert.deepEqual(plain(options).map(row => row.id), choices.slice(0, 25).map(row => row.id))
     }
   })
@@ -182,8 +188,15 @@ test('suite membership retry converges after the first committed response is los
 
 test('review selector clears stale rows on a failed page and retries the requested page', async t => {
   let failed = true
+  const calls = []
   const h = await loadSfcSetup('src/views/reviews/ReviewForm.vue', {
-    '@/utils/api': { default: { get: async () => { if (failed) throw new Error('page2 offline'); return { data: { results: [{ id: 21, title: 'Page 2' }], count: 21 } } } } },
+    '@/utils/api': { default: { get: async (url, options = {}) => {
+      calls.push({ url, params: options.params })
+      assert.equal(url, '/testcases/')
+      assert.equal(options.params.page, 2)
+      if (failed) throw new Error('page2 offline')
+      return { data: { results: [{ id: 21, title: 'Page 2' }], count: 21 } }
+    } } },
     'vue-router': { useRoute: () => ({ params: {}, query: {} }), useRouter: () => ({ push() {}, back() {} }) },
     '@element-plus/icons-vue': icons, 'lodash-es': { debounce: fn => fn }
   })

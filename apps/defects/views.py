@@ -272,6 +272,7 @@ class DefectViewSet(viewsets.ModelViewSet):
         params = self.request.query_params
         exact_filters = {
             'project': 'project_id',
+            'project_id': 'project_id',
             'version': 'version_id',
             'status': 'status',
             'severity': 'severity',
