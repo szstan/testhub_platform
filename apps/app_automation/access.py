@@ -42,7 +42,8 @@ def scope_test_cases(queryset, user):
     if user is None or not getattr(user, 'is_authenticated', False):
         return queryset.none()
     return queryset.filter(
-        Q(project__owner=user) | Q(project__members=user) | Q(created_by=user)
+        Q(project__owner=user) | Q(project__members=user)
+        | Q(project__isnull=True, created_by=user)
     ).distinct()
 
 

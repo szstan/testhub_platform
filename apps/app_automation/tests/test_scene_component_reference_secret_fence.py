@@ -203,8 +203,10 @@ def test_case_api_rejects_versioned_refs_when_creator_lacks_project_access(scene
         'ui_flow': [_reference(declared_secret='{{local.password}}')],
     })
 
-    assert response.status_code == 400
-    assert '项目组件配置无效或无权访问' in str(response.data)
+    # A project-bound creator without membership cannot reach component validation.
+    # The resource itself is hidden before its private component schema is read.
+    assert response.status_code == 404
+    assert '项目组件配置' not in str(response.data)
     case.refresh_from_db()
     assert case.ui_flow == [{'type': 'wait'}]
 

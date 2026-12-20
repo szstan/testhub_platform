@@ -24,6 +24,9 @@
         <el-button type="primary" @click="resetAndLoad">{{ t('common.search') }}</el-button>
       </el-form>
     </el-card>
+    <el-alert v-if="error" type="error" :title="error" show-icon :closable="false" class="state-alert">
+      <el-button link :loading="loading" @click="load">{{ t('testcase.retry') }}</el-button>
+    </el-alert>
     <el-alert v-if="projectOptionsError" type="warning" :title="projectOptionsError" show-icon :closable="false" class="state-alert">
       <el-button link @click="load">{{ t('testcase.retry') }}</el-button>
     </el-alert>
@@ -51,7 +54,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-empty v-if="!loading && !clusters.length" :description="t('qualityIntelligence.clusters.empty')" />
+      <el-empty v-if="!loading && !error && !clusters.length" :description="t('qualityIntelligence.clusters.empty')" />
       <div class="pagination-row"><el-pagination v-model:current-page="page" v-model:page-size="pageSize" layout="total, prev, pager, next" :total="total" @current-change="load" /></div>
     </el-card>
     <el-dialog v-model="dialogVisible" :title="t('qualityIntelligence.clusters.manage')" width="620px" destroy-on-close>

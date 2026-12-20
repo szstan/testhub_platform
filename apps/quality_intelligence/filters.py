@@ -13,13 +13,18 @@ from apps.quality_intelligence.services.redaction import bound_text, redact_text
 
 
 def _date_value(value: str, field: str) -> datetime:
-    parsed = parse_datetime(value)
-    if parsed is not None:
+    try:
+        parsed = parse_datetime(value)
+        if parsed is None:
+            date_value = parse_date(value)
+            if date_value is None:
+                raise ValueError('invalid date format')
+            parsed = datetime.combine(date_value, datetime.min.time())
+        if timezone.is_naive(parsed):
+            parsed = timezone.make_aware(parsed, timezone.get_current_timezone())
         return parsed
-    date_value = parse_date(value)
-    if date_value is not None:
-        return datetime.combine(date_value, datetime.min.time())
-    raise ValidationError({field: f"invalid ISO date/datetime: {value}"})
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValidationError({field: f"invalid ISO date/datetime: {value}"}) from exc
 
 
 def apply_quality_filters(queryset: Any, params: Any, *, date_field: str = "created_at"):
@@ -66,22 +71,21 @@ def apply_quality_filters(queryset: Any, params: Any, *, date_field: str = "crea
         value = params.get(param)
         if value in (None, "") or date_field not in direct_fields:
             continue
-        parsed_date = parse_date(value)
-        date_only = parsed_date is not None and isinstance(value, str) and len(value) == 10
+        bound = _date_value(value, param)
+        date_only = isinstance(value, str) and len(value) == 10 and value[4] == '-' and value[7] == '-'
         if param == "created_before" and date_only:
             # Date pickers send an inclusive calendar day; use the next midnight
             # as an exclusive bound so records later on that day remain visible.
-            end_of_day = timezone.make_aware(
-                datetime.combine(parsed_date + timedelta(days=1), datetime.min.time()),
-                timezone.get_current_timezone(),
-            )
-            queryset = queryset.filter(**{
-                f"{date_field}__lt": end_of_day
-            })
+            try:
+                end_of_day = timezone.make_aware(
+                    datetime.combine(bound.date() + timedelta(days=1), datetime.min.time()),
+                    timezone.get_current_timezone(),
+                )
+            except (ValueError, OverflowError) as exc:
+                raise ValidationError({param: 'date upper bound exceeds the supported range'}) from exc
+            queryset = queryset.filter(**{f"{date_field}__lt": end_of_day})
             continue
-        queryset = queryset.filter(**{
-            f"{date_field}__{lookup}": _date_value(value, param)
-        })
+        queryset = queryset.filter(**{f"{date_field}__{lookup}": bound})
     return queryset
 
 

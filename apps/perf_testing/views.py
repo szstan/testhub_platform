@@ -636,9 +636,12 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
     def execution_history(self, request, pk=None):
         """场景的历史执行趋势（供趋势图使用）。"""
         scenario = self.get_object()
-        limit = min(int(request.query_params.get('limit') or 20), 100)
+        raw_limit = str(request.query_params.get('limit') or '20')
+        if not raw_limit.isascii() or not raw_limit.isdecimal() or len(raw_limit) > 19 or int(raw_limit) < 1:
+            raise ValidationError({'limit': 'limit 必须为正整数，最多返回 100 条记录。'})
+        limit = min(int(raw_limit), 100)
         executions = PerfExecution.objects.filter(
-            scenario=scenario, status='COMPLETED').order_by('-created_at')[:limit]
+            scenario=scenario, status='COMPLETED').order_by('-created_at', '-pk')[:limit]
         points = [{
             'id': e.id,
             'execution_no': e.execution_no,

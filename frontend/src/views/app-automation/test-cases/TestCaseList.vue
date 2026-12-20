@@ -30,7 +30,7 @@
                 style="width: 100%"
                 :loading="projectsLoading"
                 :disabled="projectsLoading || projectsLoadError"
-                @change="loadTestCases"
+                @change="handleCaseFilterChange"
               >
                 <el-option
                   v-for="proj in projectList"
@@ -87,14 +87,14 @@
                 v-model="searchQuery"
                 :placeholder="$t('appAutomation.testCase.searchCasePlaceholder')"
                 clearable
-                @clear="loadTestCases"
-                @keyup.enter="loadTestCases"
+                @clear="handleCaseFilterChange"
+                @keyup.enter="handleCaseFilterChange"
               >
                 <template #prefix>
                   <el-icon><Search /></el-icon>
                 </template>
                 <template #append>
-                  <el-button :icon="Search" @click="loadTestCases">{{ $t('appAutomation.common.search') }}</el-button>
+                  <el-button :icon="Search" @click="handleCaseFilterChange">{{ $t('appAutomation.common.search') }}</el-button>
                 </template>
               </el-input>
             </el-form-item>
@@ -139,7 +139,7 @@
     <!-- 批量操作栏 -->
     <div v-if="selectedCases.length > 0" class="batch-bar">
       <span>{{ $t('appAutomation.testCase.selectedCasesCount', { count: selectedCases.length }) }}</span>
-      <el-button type="success" size="small" :disabled="contextOptionsBlocked || executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="batchRun">
+      <el-button type="success" size="small" :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="batchRun">
         {{ $t('appAutomation.testCase.batchRun') }}
       </el-button>
       <el-button size="small" :disabled="executionSubmitting" @click="clearSelection">
@@ -148,6 +148,9 @@
     </div>
 
     <!-- 测试用例列表 -->
+    <el-alert v-if="caseListError" :title="caseListError" type="error" :closable="false" show-icon>
+      <el-button link :loading="loading" @click="loadTestCases">{{ $t('testcase.retry') }}</el-button>
+    </el-alert>
     <el-table
       ref="tableRef"
       v-loading="loading"
@@ -170,10 +173,10 @@
       </el-table-column>
       <el-table-column :label="$t('appAutomation.common.operation')" width="200">
         <template #default="{ row }">
-          <el-button link type="success" size="small" :disabled="contextOptionsBlocked || executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runCase(row)">
+          <el-button link type="success" size="small" :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runCase(row)">
             {{ $t('appAutomation.common.run') }}
           </el-button>
-          <el-button link type="primary" size="small" :disabled="contextOptionsBlocked || executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="openDatasetDialog(row)">
+          <el-button link type="primary" size="small" :disabled="executionSubmitting || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="openDatasetDialog(row)">
             {{ $t('appAutomation.sceneData.runWithData') }}
           </el-button>
           <el-button link type="primary" size="small" @click="editCase(row)">
@@ -308,7 +311,7 @@
       </el-form>
       <template #footer>
         <el-button :disabled="executionSubmitting" @click="datasetDialogOpen = false">{{ $t('appAutomation.common.cancel') }}</el-button>
-        <el-button type="primary" :loading="executionSubmitting" :disabled="contextOptionsBlocked || !selectedDatasetId || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runDatasetCase">
+        <el-button type="primary" :loading="executionSubmitting" :disabled="!selectedDatasetId || devicesLoading || devicesLoadError || availableDevices.length === 0" @click="runDatasetCase">
           {{ $t('appAutomation.common.run') }}
         </el-button>
       </template>
@@ -398,6 +401,9 @@ const testCases = ref([])
 const caseCurrentPage = ref(1)
 const casePageSize = ref(20)
 const caseTotal = ref(0)
+const caseListError = ref('')
+let caseListRequest = 0
+let lastCaseListQuery = ''
 
 // 批量选择
 const tableRef = ref(null)
@@ -509,9 +515,26 @@ const loadPackages = async () => {
 }
 const loadContextOptions = () => Promise.all([loadProjectList(), loadPackages()])
 
-// 加载测试用例列表
+const captureCaseListQuery = () => JSON.stringify([
+  form.value.projectId, searchQuery.value, caseCurrentPage.value, casePageSize.value,
+  captureExecutionIdentity(),
+])
+
+// Only the latest request for the current actor and exact filter may publish rows.
 const loadTestCases = async () => {
+  if (unmounted) return
+  const request = ++caseListRequest
+  const query = captureCaseListQuery()
+  const isCurrent = () => !unmounted && request === caseListRequest && query === captureCaseListQuery()
+  if (query !== lastCaseListQuery) {
+    testCases.value = []
+    caseTotal.value = 0
+    selectedCases.value = []
+    tableRef.value?.clearSelection()
+  }
+  lastCaseListQuery = query
   loading.value = true
+  caseListError.value = ''
   try {
     const params = {
       page: caseCurrentPage.value,
@@ -520,22 +543,29 @@ const loadTestCases = async () => {
     }
     if (form.value.projectId) params.project = form.value.projectId
     const res = await getTestCaseList(params)
-    const data = res.data
-    
-    if (data.success !== undefined) {
-      testCases.value = data.data?.results || data.data || []
-      caseTotal.value = data.data?.count || 0
-    } else {
-      testCases.value = data.results || data || []
-      caseTotal.value = data.count || 0
-    }
+    if (!isCurrent()) return
+    const raw = res.data
+    if (raw?.success === false) throw new Error('APP testcase list request failed')
+    const data = raw?.success !== undefined ? raw.data : raw
+    const rows = Array.isArray(data) ? data : data?.results
+    if (!Array.isArray(rows)) throw new Error('Invalid APP testcase list response')
+    testCases.value = rows
+    caseTotal.value = Number(data?.count ?? rows.length)
+    const visibleIds = new Set(rows.map(row => String(row.id)))
+    selectedCases.value = selectedCases.value.filter(row => visibleIds.has(String(row.id)))
   } catch (error) {
-    console.error('加载测试用例失败')
+    if (!isCurrent()) return
     testCases.value = []
     caseTotal.value = 0
+    selectedCases.value = []
+    caseListError.value = t('appAutomation.testCase.caseListFailed')
   } finally {
-    loading.value = false
+    if (!unmounted && request === caseListRequest) loading.value = false
   }
+}
+const handleCaseFilterChange = () => {
+  caseCurrentPage.value = 1
+  return loadTestCases()
 }
 
 // 加载执行记录
@@ -982,7 +1012,12 @@ const closeAllWebSockets = () => {
 
 // 批量选择与执行
 const handleSelectionChange = (selection) => {
-  selectedCases.value = selection
+  if (lastCaseListQuery !== captureCaseListQuery()) {
+    selectedCases.value = []
+    return
+  }
+  const visibleIds = new Set(testCases.value.map(row => String(row.id)))
+  selectedCases.value = selection.filter(row => visibleIds.has(String(row.id)))
 }
 
 const clearSelection = () => {
@@ -1131,6 +1166,7 @@ onMounted(async () => {
 // 组件卸载
 onBeforeUnmount(() => {
   unmounted = true
+  caseListRequest += 1
   datasetLoadGeneration.value += 1
   if (refreshTimer) {
     clearInterval(refreshTimer)

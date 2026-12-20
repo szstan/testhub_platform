@@ -200,6 +200,16 @@ class KBMetricValueSerializer(serializers.ModelSerializer):
         model = KBMetricValue
         fields = '__all__'
 
+    def validate(self, attrs):
+        references = [
+            attrs.get(field, getattr(self.instance, field, None))
+            for field in ('company', 'period', 'metric')
+        ]
+        kb_ids = {reference.kb_id for reference in references if reference is not None}
+        if len(kb_ids) > 1:
+            raise serializers.ValidationError('主体、报告期和指标必须属于同一知识库。')
+        return attrs
+
 
 class KBCompanySerializer(serializers.ModelSerializer):
     metric_count = serializers.IntegerField(read_only=True, default=0)

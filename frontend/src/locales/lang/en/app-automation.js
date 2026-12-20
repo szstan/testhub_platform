@@ -586,6 +586,7 @@ export default {
     stopFailed: 'Stop failed',
     pleaseSelectDevice: 'Please select a device first',
     deviceLoadFailed: 'Could not load the device list. Retry before starting execution.',
+    caseListFailed: 'Test cases could not be loaded. Retry the current filter.',
     contextOptionsFailed: 'Project or app choices could not be loaded completely. Retry before starting execution.',
     noDevicesAvailable: 'No execution devices are currently available.',
     retryDeviceLoad: 'Retry loading devices',

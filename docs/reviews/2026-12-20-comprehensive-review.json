@@ -1,0 +1,800 @@
+{
+  "schema": "testhub-comprehensive-review/1",
+  "created_at": "2026-12-20T17:04:12.663537+00:00",
+  "baseline_commit": "0da50ad77c701dc98af93afdbec60b0ae35820e5",
+  "baseline_tree": "f157bc4ed03a2b199ca471d08856746e61d47bf9",
+  "head_before_local_commit": "0da50ad77c701dc98af93afdbec60b0ae35820e5",
+  "verified_source_state": "workspace fixes and regressions fingerprinted before one combined local commit; locate the containing fix commit in Git",
+  "branch": "fix/windows-pytest-stdio",
+  "source_files_fingerprinted": 1342,
+  "source_fingerprint": "94bfea82f27ccd157ad9a76f5a30a3a7afee63f0c12283fbb2013d4190382c4a",
+  "scope": "20 major audit units; backend/frontend representative current-source paths, not merely the preceding diff and not an exhaustive line-by-line product verification",
+  "reviewers": {
+    "schema": "testhub-comprehensive-reviewers/1",
+    "constraints": {
+      "max_live_agents": 2,
+      "actual_distinct_agents": 2,
+      "nested_agents": 0,
+      "external_llm_fanout": false
+    },
+    "broad_backend": {
+      "resource": "agent://8cb74ed6-6ecc-4317-b4bd-2b0c325c9209",
+      "verdict": "concerns",
+      "new_findings": 4
+    },
+    "broad_frontend": {
+      "resource": "agent://27bf46e7-bca7-4998-ab4a-547509947281",
+      "verdict": "concerns",
+      "new_findings": 1
+    },
+    "closure_backend": {
+      "resource": "agent://10dfcaae-31ed-4628-b042-b861e9409b57",
+      "verdict": "approved",
+      "remaining_findings": 0,
+      "scope": "five changed backend implementations and five new regression files, source only"
+    },
+    "closure_frontend": {
+      "resource": "agent://6a9825bf-41f3-4916-8aaa-73b8a06b4017",
+      "verdict": "approved",
+      "remaining_findings": 0,
+      "scope": "APP list and cluster views, two new frontend regressions and case-list locale entries, source only"
+    },
+    "reviewer_tests_executed": false,
+    "sampled_units": 20,
+    "coverage_denominator": "20 audit units, NOT every source file/line/endpoint",
+    "coverage": [
+      {
+        "unit": "users",
+        "label": "认证、用户和资料",
+        "backend_paths": [
+          "apps/users/views.py",
+          "apps/users/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/profile/UserProfile.vue",
+          "frontend/src/stores/user.js",
+          "frontend/src/router/index.js"
+        ],
+        "scope": "登录/刷新/资料/密码和用户可见范围",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "projects",
+        "label": "项目和成员",
+        "backend_paths": [
+          "apps/projects/views.py",
+          "apps/projects/project_list_views.py",
+          "apps/projects/access.py",
+          "apps/projects/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/projects/ProjectList.vue"
+        ],
+        "scope": "项目CRUD、成员撤销、环境与可写能力",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "versions",
+        "label": "版本",
+        "backend_paths": [
+          "apps/versions/views.py",
+          "apps/versions/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/versions/VersionList.vue"
+        ],
+        "scope": "版本关联、可写范围、保存/删除和请求代际",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "testcases",
+        "label": "手工用例",
+        "backend_paths": [
+          "apps/testcases/views.py",
+          "apps/testcases/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/testcases/TestCaseForm.vue",
+          "frontend/src/views/testcases/TestCaseEdit.vue"
+        ],
+        "scope": "创建编辑、项目选项、修订、附件和同步入口；未逐一执行所有导入导出",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "testsuites",
+        "label": "手工套件",
+        "backend_paths": [
+          "apps/testsuites/views.py",
+          "apps/testsuites/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/testsuites/TestSuiteList.vue"
+        ],
+        "scope": "套件CRUD、成员同项目、原子替换/排序和计划交接",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "reviews",
+        "label": "评审",
+        "backend_paths": [
+          "apps/reviews/views.py",
+          "apps/reviews/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/reviews/ReviewForm.vue",
+          "frontend/src/views/reviews/ReviewList.vue"
+        ],
+        "scope": "评审项目/人员选择、分页恢复、评论和决策",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "defects",
+        "label": "缺陷",
+        "backend_paths": [
+          "apps/defects/views.py",
+          "apps/defects/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/defects/DefectForm.vue",
+          "frontend/src/views/defects/DefectList.vue"
+        ],
+        "scope": "权限、目标范围、状态流转、附件和列表",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "executions",
+        "label": "计划和统一执行",
+        "backend_paths": [
+          "apps/executions/views.py",
+          "apps/executions/models.py",
+          "apps/executions/serializers.py",
+          "apps/executions/tasks.py",
+          "apps/executions/dispatch.py",
+          "apps/executions/state_machine.py",
+          "apps/executions/result_events.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/executions/TaskCenter.vue",
+          "frontend/src/views/executions/SourceBindings.vue",
+          "frontend/src/views/executions/ExecutionDetailView.vue",
+          "frontend/src/views/executions/ExecutionList.vue"
+        ],
+        "scope": "计划同步与历史保留、统一执行准入/状态/结果/重试代表路径；不把旧开发中组件当作全部活动计划页",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "reports_quality",
+        "label": "报告和质量智能",
+        "backend_paths": [
+          "apps/reports/views.py",
+          "apps/reports/serializers.py",
+          "apps/quality_intelligence/views.py",
+          "apps/quality_intelligence/permissions.py",
+          "apps/quality_intelligence/serializers.py",
+          "apps/quality_intelligence/filters.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/reports/AiTestReport.vue",
+          "frontend/src/views/quality-intelligence/QualityDashboard.vue",
+          "frontend/src/views/quality-intelligence/FailureClusters.vue"
+        ],
+        "scope": "时间窗口、摄取、治理、簇交接、错误/空态及参数校验",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "api_testing",
+        "label": "API测试",
+        "backend_paths": [
+          "apps/api_testing/views.py",
+          "apps/api_testing/case_views.py",
+          "apps/api_testing/contracts_views.py",
+          "apps/api_testing/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/api-testing/ApiTestCaseEditor.vue",
+          "frontend/src/views/api-testing/ReportView.vue"
+        ],
+        "scope": "请求/用例/合同/套件执行、幂等、历史和计划任务",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "ui_automation",
+        "label": "UI自动化",
+        "backend_paths": [
+          "apps/ui_automation/views.py",
+          "apps/ui_automation/access.py",
+          "apps/ui_automation/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/ui-automation/test-cases/TestCaseManager.vue",
+          "frontend/src/views/ui-automation/suites/SuiteList.vue",
+          "frontend/src/views/ui-automation/scripts/ScriptEditorEnhanced.vue",
+          "frontend/src/views/ui-automation/scripts/ScriptList.vue",
+          "frontend/src/utils/ui-project-context.mjs"
+        ],
+        "scope": "工作台提交/重放/中止、项目范围、编辑和结果交接；未运行真实引擎",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "app_automation",
+        "label": "APP自动化",
+        "backend_paths": [
+          "apps/app_automation/access.py",
+          "apps/app_automation/views/test_case_views.py",
+          "apps/app_automation/views/suite_views.py",
+          "apps/app_automation/execution_admission.py",
+          "apps/app_automation/tasks.py",
+          "apps/app_automation/serializers.py",
+          "apps/app_automation/appium_sessions.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/app-automation/test-cases/TestCaseList.vue",
+          "frontend/src/views/app-automation/reports/ReportList.vue",
+          "frontend/src/utils/app-automation-device-execution.mjs"
+        ],
+        "scope": "列表竞态、成员撤销、设备/数据集/批次准入与历史；仅合成元数据，无实体设备动作",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "perf_testing",
+        "label": "性能测试",
+        "backend_paths": [
+          "apps/perf_testing/views.py",
+          "apps/perf_testing/serializers.py",
+          "apps/perf_testing/tasks.py",
+          "apps/perf_testing/models.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/performance-testing/ScenarioEditor.vue"
+        ],
+        "scope": "场景配置、预检、派发/停止及历史参数；未发起负载",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "requirement_analysis",
+        "label": "需求分析和生成采纳",
+        "backend_paths": [
+          "apps/requirement_analysis/views.py",
+          "apps/requirement_analysis/permissions.py",
+          "apps/requirement_analysis/serializers.py",
+          "apps/requirement_analysis/adoption.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/requirement-analysis/GeneratedTestCaseList.vue",
+          "frontend/src/views/requirement-analysis/TaskDetail.vue"
+        ],
+        "scope": "文档/项目权限、生成任务和采纳消费者；真实模型外部阻塞",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "assistant",
+        "label": "智能助手",
+        "backend_paths": [
+          "apps/assistant/views.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/assistant/AssistantView.vue"
+        ],
+        "scope": "会话、消息所有权、投递和历史入口",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "llm_judge",
+        "label": "Judge、标准和知识库",
+        "backend_paths": [
+          "apps/llm_judge/views.py",
+          "apps/llm_judge/serializers.py",
+          "apps/llm_judge/models.py",
+          "apps/llm_judge/tasks.py",
+          "apps/llm_judge/kb_service.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/llm-judge/SingleJudge.vue",
+          "frontend/src/views/llm-judge/KnowledgeBase.vue"
+        ],
+        "scope": "单条/批次/标准、知识库关联完整性、导出和lookup恢复",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "monitor_notifications",
+        "label": "监控和通知",
+        "backend_paths": [
+          "apps/monitor/views.py",
+          "apps/monitor/access.py",
+          "apps/monitor/serializers.py",
+          "apps/monitor/models.py",
+          "apps/monitor/tasks.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/monitor/MonitorTargets.vue",
+          "frontend/src/views/monitor/NotificationChannels.vue"
+        ],
+        "scope": "目标/渠道配置、归属、探测/告警读取；未真实发送通知",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "data_factory",
+        "label": "数据工厂",
+        "backend_paths": [
+          "apps/data_factory/views.py",
+          "apps/data_factory/serializers.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/data-factory/DataFactory.vue"
+        ],
+        "scope": "输入、工具派发、保存和历史代表路径；非逐个工具穷举",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "configuration_docs_mcp",
+        "label": "配置、文档和MCP",
+        "backend_paths": [
+          "apps/core/views.py",
+          "apps/core/docs_views.py",
+          "apps/mcp/views.py",
+          "apps/mcp/tools.py",
+          "apps/mcp/confirm.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/configuration/ConfigurationCenter.vue",
+          "frontend/src/views/configuration/ConfigurationOverview.vue",
+          "frontend/src/views/configuration/UIEnvironmentConfig.vue",
+          "frontend/src/views/docs-center/DocsCenter.vue",
+          "frontend/src/views/mcp/McpConsole.vue",
+          "frontend/src/router/index.js"
+        ],
+        "scope": "配置权限、文档读取、MCP目录/审计/审批；配置子页非逐页穷举",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      },
+      {
+        "unit": "analytics_portal",
+        "label": "埋点和门户",
+        "backend_paths": [
+          "apps/analytics/views.py",
+          "apps/analytics/serializers.py",
+          "backend/urls.py"
+        ],
+        "frontend_paths": [
+          "frontend/src/views/Home.vue",
+          "frontend/src/router/index.js"
+        ],
+        "scope": "事件输入/限流和门户/路由样本；没有独立全量行为分析验收",
+        "review_level": "code_trace",
+        "exhaustive_file_or_endpoint_coverage": false
+      }
+    ]
+  },
+  "dimensions": [
+    "correctness",
+    "security",
+    "performance",
+    "architecture",
+    "maintainability",
+    "workflow_usability"
+  ],
+  "findings": [
+    {
+      "id": "COMPREHENSIVE-BE-001",
+      "severity": "high",
+      "title": "Plan edits could cascade-delete recorded case results and audit history",
+      "path": "apps/executions/views.py",
+      "line_before": 644,
+      "status": "fixed_verified",
+      "fix": "Reject an edit that removes audited/legacy-result cases or runs with reports, within the existing atomic plan transaction. Keep metadata edits and removal of unexecuted cases allowed. Creating a new plan is the explicit alternative.",
+      "evidence": [
+        "backend-issues-before.log",
+        "backend-issues-after.log",
+        "critical-api-closure.json",
+        "apps/executions/tests/test_comprehensive_plan_history.py"
+      ]
+    },
+    {
+      "id": "COMPREHENSIVE-BE-002",
+      "severity": "high",
+      "title": "Revoked APP project authors retained project case access and execution admission",
+      "path": "apps/app_automation/access.py",
+      "line_before": 45,
+      "status": "fixed_verified",
+      "fix": "Creator-only access now applies only to personal project-null cases; project-bound cases require current project membership, ownership or administration. Four execution actions are checked before device admission/queue.",
+      "evidence": [
+        "backend-issues-before.log",
+        "backend-issues-after.log",
+        "app-revocation-compatibility.log",
+        "critical-api-closure.json",
+        "apps/app_automation/tests/test_comprehensive_membership_revocation.py"
+      ]
+    },
+    {
+      "id": "COMPREHENSIVE-BE-003",
+      "severity": "medium",
+      "title": "Knowledge-base metric values accepted cross-KB relations",
+      "path": "apps/llm_judge/serializers.py",
+      "line_before": 201,
+      "status": "fixed_verified",
+      "fix": "Validate effective supplied and retained company, period and metric references on create and partial update. Permit a valid atomic move of all three references.",
+      "evidence": [
+        "backend-issues-before.log",
+        "backend-issues-after.log",
+        "critical-api-closure.json",
+        "apps/llm_judge/test_comprehensive_kb_value_scope.py"
+      ]
+    },
+    {
+      "id": "COMPREHENSIVE-BE-004",
+      "severity": "medium",
+      "title": "Malformed performance execution-history limits returned server errors",
+      "path": "apps/perf_testing/views.py",
+      "line_before": 639,
+      "status": "fixed_verified",
+      "fix": "Validate positive bounded integer input and return400 for malformed/nonpositive/overlong limits, preserving the100row cap and deterministic chronological ordering. No load engine started.",
+      "evidence": [
+        "backend-issues-before.log",
+        "backend-issues-after.log",
+        "critical-api-closure.json",
+        "apps/perf_testing/tests/test_comprehensive_history_limit.py"
+      ]
+    },
+    {
+      "id": "COMP-FE-001",
+      "severity": "high",
+      "title": "A delayed APP case list could overwrite the newly selected project's rows",
+      "path": "frontend/src/views/app-automation/test-cases/TestCaseList.vue",
+      "line_before": 522,
+      "status": "fixed_verified",
+      "fix": "Capture exact actor/project/search/page/size and request generation. Ignore obsolete success/error/finally, clear invalid selections and accept only visible current rows. Expose a current-filter error/retry.",
+      "evidence": [
+        "app-list-before.log",
+        "app-list-after.log",
+        "browser-app-list-closure.json",
+        "frontend/tests/comprehensive-app-list-scope.test.mjs"
+      ]
+    },
+    {
+      "id": "ROOT-COMP-001",
+      "severity": "medium",
+      "title": "APP rendered controls referenced a deleted contextOptionsBlocked binding",
+      "path": "frontend/src/views/app-automation/test-cases/TestCaseList.vue",
+      "line_before": 142,
+      "status": "fixed_verified",
+      "fix": "Remove obsolete template references, preserving optional project/package catalogs and required device/lease/session checks. Add actual template rendering coverage.",
+      "evidence": [
+        "template-probe-before.json",
+        "template-tests-before.log",
+        "template-tests-after.log",
+        "browser-template-closure.json",
+        "frontend/tests/comprehensive-template-recovery.test.mjs"
+      ]
+    },
+    {
+      "id": "ROOT-COMP-002",
+      "severity": "medium",
+      "title": "FailureClusters assigned history errors without displaying them, showing false empty state",
+      "path": "frontend/src/views/quality-intelligence/FailureClusters.vue",
+      "line_before": 155,
+      "status": "fixed_verified",
+      "fix": "Render an independent persistent history error/retry, distinguish failed data from genuine empty results and preserve independent project directory recovery.",
+      "evidence": [
+        "template-probe-before.json",
+        "template-tests-before.log",
+        "template-tests-after.log",
+        "browser-template-closure.json",
+        "frontend/tests/comprehensive-template-recovery.test.mjs"
+      ]
+    },
+    {
+      "id": "ROOT-COMP-003",
+      "severity": "medium",
+      "title": "Invalid calendar/timestamp/overflow quality filters returned500",
+      "path": "apps/quality_intelligence/filters.py",
+      "line_before": 69,
+      "status": "fixed_verified",
+      "fix": "Normalize invalid date parsers/overflow to field-specific400, keep same-day inclusive calendar bounds and exact timestamp semantics, and normalize naive datetimes in the current timezone.",
+      "evidence": [
+        "date-filter-probe-before.json",
+        "date-tests-before.log",
+        "date-tests-after.log",
+        "critical-api-closure.json",
+        "apps/quality_intelligence/tests/test_comprehensive_date_validation.py"
+      ]
+    }
+  ],
+  "severity_distribution": {
+    "high": 3,
+    "medium": 5
+  },
+  "open_confirmed_findings": 0,
+  "engineering_decision": "PASS_FOR_DOCUMENTED_LOCAL_SCOPE",
+  "production_decision": "NO_GO_PRODUCTION",
+  "gates": {
+    "backend": {
+      "command": "python <audit>/run_backend_tests.py apps tests scripts/tests -q --tb=short",
+      "settings": "comprehensive_test_settings (isolated SQLite/LocMem/owned Redis; no developer env repository)",
+      "exit_code": 0,
+      "receipt": "backend-final.log",
+      "passed": 3505,
+      "skipped": 12,
+      "warnings": 87
+    },
+    "frontend": {
+      "command": "node --test \"frontend/tests/*.test.mjs\"",
+      "exit_code": 0,
+      "receipt": "frontend-final.log",
+      "tests": 794,
+      "passed": 794,
+      "failed": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "lint": {
+      "command": "npm --prefix frontend run lint",
+      "exit_code": 0,
+      "receipt": "lint-final.log"
+    },
+    "build": {
+      "command": "python <audit>/runtime.py frontend-build",
+      "exit_code": 0,
+      "receipt": "runtime-build.log",
+      "scope": "Vite production-mode build with envFile=false into the owned runtime directory; not a strict release archive"
+    },
+    "django": {
+      "created_at": "2026-12-20T16:44:38.355046+00:00",
+      "checks": [
+        {
+          "command": "check",
+          "status": "passed",
+          "output": "System check identified no issues (0 silenced).\n"
+        },
+        {
+          "command": "makemigrations",
+          "status": "passed",
+          "output": "No changes detected\n"
+        },
+        {
+          "command": "migrate",
+          "status": "passed",
+          "output": "Planned operations:\n  No planned migration operations.\n"
+        }
+      ],
+      "production_mysql_accepted": false,
+      "graph": {
+        "applied": 162,
+        "conflicts": {},
+        "unapplied_leaves": []
+      }
+    },
+    "diff_check": {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  },
+  "fresh_local_acceptance": {
+    "critical-api-closure.json": {
+      "checks": 5,
+      "passed": 5,
+      "scope": "real_local"
+    },
+    "browser-template-closure.json": {
+      "checks": 2,
+      "passed": 2,
+      "scope": "controlled_contract"
+    },
+    "browser-app-list-closure.json": {
+      "checks": 1,
+      "passed": 1,
+      "scope": "controlled_contract"
+    },
+    "browser-entries-current.json": {
+      "checks": 96,
+      "passed": 96,
+      "scope": "real_local_entry"
+    }
+  },
+  "cleanup": {
+    "created_at": "2026-12-20T16:49:36.649464+00:00",
+    "ports": [
+      {
+        "service": "redis",
+        "port": 65193,
+        "closed": true
+      },
+      {
+        "service": "backend",
+        "port": 65194,
+        "closed": true
+      },
+      {
+        "service": "frontend",
+        "port": 65195,
+        "closed": true
+      }
+    ],
+    "processes": [
+      {
+        "service": "redis",
+        "pid": 7528,
+        "same_owned_wrapper_alive": false
+      },
+      {
+        "service": "backend",
+        "pid": 27116,
+        "same_owned_wrapper_alive": false
+      },
+      {
+        "service": "frontend",
+        "pid": 64868,
+        "same_owned_wrapper_alive": false
+      }
+    ],
+    "owned_ports_closed": true,
+    "owned_wrappers_stopped": true,
+    "worker_started": false,
+    "preexisting_service_touched": false
+  },
+  "external_gates": [
+    {
+      "gate": "production_mysql",
+      "status": "external_blocked",
+      "detail": "MySQL并发、行锁、JSON/collation与正式升级没有在本轮验收。SQLite162迁移/189表列检查不能替代。"
+    },
+    {
+      "gate": "linux_native_execution",
+      "status": "external_blocked",
+      "detail": "Linux进程组/pidfd停止及UI/性能原生引擎的真实执行与终止仍需目标环境。"
+    },
+    {
+      "gate": "mobile_devices",
+      "status": "external_blocked",
+      "detail": "实体或批准的仿真设备、APK/session、设备租约与动作清理未运行。"
+    },
+    {
+      "gate": "providers_and_integrations",
+      "status": "external_blocked",
+      "detail": "真实模型、Dify/Judge、SMTP/SMS/webhook、Prometheus和外部系统端到端未调用。"
+    },
+    {
+      "gate": "strict_release_delivery",
+      "status": "external_blocked",
+      "detail": "clean-checkout manifest-v2发布包、Linux wheelhouse、CI/staging/readiness/strict pilot/rollback证据仍未闭合。"
+    },
+    {
+      "gate": "tls_wss",
+      "status": "external_blocked",
+      "detail": "本地HTTP检查不替代DNS、证书、443与WSS验收。"
+    }
+  ],
+  "reviewable_diff_coverage": [
+    {
+      "path": "apps/app_automation/access.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/executions/views.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/llm_judge/serializers.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/perf_testing/views.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/quality_intelligence/filters.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "frontend/src/locales/lang/en/app-automation.js",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "frontend/src/locales/lang/zh-cn/app-automation.js",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "frontend/src/views/app-automation/test-cases/TestCaseList.vue",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "frontend/src/views/quality-intelligence/FailureClusters.vue",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "frontend/tests/comprehensive-app-list-scope.test.mjs",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "frontend/tests/comprehensive-template-recovery.test.mjs",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/app_automation/tests/test_scene_component_reference_secret_fence.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/app_automation/tests/test_comprehensive_membership_revocation.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/executions/tests/test_comprehensive_plan_history.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/llm_judge/test_comprehensive_kb_value_scope.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/perf_testing/tests/test_comprehensive_history_limit.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    },
+    {
+      "path": "apps/quality_intelligence/tests/test_comprehensive_date_validation.py",
+      "status": "reviewed",
+      "reason": "Current diff reviewed by root; bounded reviewer closures cover related changed implementations/tests. Default-excluded backend tests explicitly inspected."
+    }
+  ],
+  "prior_evidence_validation": {
+    "prior_report": "docs/reviews/2026-12-19-prelaunch-ux-round2.json",
+    "prior_bundle_sha256": "549dfa0f4c7cc2df9022aeae463db06b87494383940e4863b412dc6da75cefe5",
+    "prior_archive_members": 152,
+    "verified_prior_source_files": 1335,
+    "source_drift_at_start": 0,
+    "prior_gates_are_historical": true
+  },
+  "known_limitations": [
+    "两位代理覆盖20审查单元的代表路径；不是1335/1342个源码文件逐行或所有功能分支穷举。精确样本见reviewers.coverage。",
+    "代理复核/closure是静态证据；实际HTTP/浏览器和机械门禁由主流程运行并分别记录。",
+    "浏览器故障/延迟由主流程控制注入，UI由Chromium真实执行；此类记录标为controlled_contract，不伪装成真实外部故障。",
+    "本轮没有真实设备动作、模型provider调用、压测、真实通知、部署或推送。",
+    "57个新增后端回归及7个新增前端回归已包含在全量总数中，不重复累计。",
+    "12个跳过与87个警告保留；缺少生产数据库/设备的测试仍未通过。Vite大chunk告警也保留。"
+  ],
+  "regression_scope_notes": [
+    "Initial backend combined reproduction had27fail/4pass;3positive chronological assertions used unstabilized fixture timestamps and were corrected with explicit timestamps, not counted as additional product defects.",
+    "First full backend gate was3504pass/1fail/12skip/87warnings because a legacy secret-fence test expected400 schema-validation for an already unauthorized project creator. The corrected stricter resource boundary returns404 before private component schema validation; the case remains unchanged. This expectation was updated explicitly.",
+    "Browser fault and delay injections are controlled_contract evidence, not real provider or native execution."
+  ],
+  "unlocated_request": {
+    "action": "APP step16 click_image 确定 only when popup exists",
+    "status": "not_applied_no_identified_target"
+  },
+  "evidence_bundle": "2026-12-20-comprehensive-review-evidence.zip",
+  "evidence_sha256": "adf3574c0cb32a8058eaa35ae01f28acb46ac52ab78ada7df98a19985acfc0d8",
+  "evidence_bytes": 362016,
+  "evidence_members": 67
+}

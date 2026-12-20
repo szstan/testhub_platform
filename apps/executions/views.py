@@ -596,7 +596,29 @@ class TestPlanViewSet(viewsets.ModelViewSet):
         self._ensure_current_plan_write(current)
         current.delete()
 
+    def _ensure_plan_results_retained(self, test_plan, project_ids, testcase_ids):
+        removed_cases = TestRunCase.objects.filter(test_run__test_plan=test_plan).exclude(
+            test_run__project_id__in=project_ids, testcase_id__in=testcase_ids,
+        )
+        recorded = (
+            Q(history__isnull=False) | ~Q(status='untested')
+            | Q(executed_at__isnull=False) | Q(executed_by__isnull=False)
+            | ~Q(actual_result='') | ~Q(comments='') | ~Q(defects=[])
+            | Q(elapsed_time__isnull=False)
+        )
+        removed_runs = test_plan.test_runs.exclude(project_id__in=project_ids)
+        if removed_cases.filter(recorded).exists() or removed_runs.filter(
+            ~Q(status='untested') | Q(started_at__isnull=False)
+            | Q(completed_at__isnull=False) | Q(report__isnull=False),
+        ).exists():
+            raise ValidationError({
+                'testcases': '计划已有执行结果或历史，不能通过编辑移除这些项目或用例；请保留原计划并创建新计划。',
+            })
+
     def _sync_test_runs(self, test_plan, project_ids, testcase_ids):
+        # A plan edit is not an explicit deletion of its recorded results.
+        # Reject destructive synchronization inside the plan's transaction.
+        self._ensure_plan_results_retained(test_plan, project_ids, testcase_ids)
         if not project_ids:
             test_plan.projects.clear()
             test_plan.test_runs.all().delete()
