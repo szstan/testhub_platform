@@ -11,7 +11,7 @@ from django.db import models, transaction
 from django.db.models.deletion import ProtectedError
 from copy import copy
 from apps.core.http_transport import guarded_post, guarded_request
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from apps.core.network import UnsafeOutboundURL, validate_outbound_url
 from apps.quality_intelligence.services.redaction import redact_payload
 from django.utils import timezone
@@ -72,7 +72,7 @@ from .serializers import (
     EnvironmentSerializer, RequestHistorySerializer, TestSuiteSerializer,
     TestSuiteRequestSerializer, TestExecutionSerializer, UserSerializer,
     ScheduledTaskSerializer, ScheduledTaskSerializer,
-    AIServiceConfigSerializer
+    AIServiceConfigSerializer, AIServiceConfigCreateSerializer
 )
 
 User = get_user_model()
@@ -2460,6 +2460,9 @@ class ApiDashboardViewSet(viewsets.ViewSet):
         })
 
 
+@extend_schema_view(
+    create=extend_schema(request=AIServiceConfigCreateSerializer),
+)
 class AIServiceConfigViewSet(viewsets.ModelViewSet):
     """AI服务配置视图集"""
     queryset = AIServiceConfig.objects.all()

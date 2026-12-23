@@ -999,3 +999,8 @@ class AIServiceConfigSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         validated_data['created_by'] = self.context['request'].user
         return super().create(validated_data)
+
+
+class AIServiceConfigCreateSerializer(AIServiceConfigSerializer):
+    """创建请求的文档契约；更新仍使用允许省略密钥的基础序列化器。"""
+    api_key = serializers.CharField(write_only=True, required=True, allow_blank=False, max_length=500)

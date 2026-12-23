@@ -17,6 +17,28 @@ const config = {
   temperature: 0.7,
   is_active: true,
 }
+const editFixture = {
+  id: 73,
+  name: 'Edit snapshot sentinel',
+  service_type: 'deepseek',
+  role: 'mock_data',
+  base_url: 'https://mock-api.example.test/v7/unusual',
+  model_name: 'model-from-edit-sentinel',
+  max_tokens: 12345,
+  temperature: 1.3,
+  is_active: false,
+}
+const createDefaults = {
+  name: '',
+  service_type: '',
+  role: '',
+  api_key: '',
+  base_url: '',
+  model_name: '',
+  max_tokens: 4096,
+  temperature: 0.7,
+  is_active: true,
+}
 
 async function setup(t) {
   const calls = []
@@ -38,6 +60,7 @@ async function setup(t) {
       return true
     },
     resetFields() {},
+    clearValidate() {},
   }
   return { state, calls }
 }
@@ -50,6 +73,27 @@ function fillRequiredFields(form) {
     base_url: 'https://api.example.test/v1',
     model_name: 'synthetic-model',
   })
+}
+
+function mountElementPlusForm(state) {
+  // Element Plus FormItem captures initialValue when the edit dialog first mounts.
+  const initialValues = { ...state.form }
+  let resetFieldsCalls = 0
+  let clearValidateCalls = 0
+  state.formRef.value = {
+    validate: async () => true,
+    resetFields() {
+      resetFieldsCalls += 1
+      Object.assign(state.form, initialValues)
+    },
+    clearValidate() {
+      clearValidateCalls += 1
+    },
+  }
+  return {
+    get resetFieldsCalls() { return resetFieldsCalls },
+    get clearValidateCalls() { return clearValidateCalls },
+  }
 }
 
 test('AI service config create rejects an empty key and submits a supplied key', async t => {
@@ -104,6 +148,32 @@ test('AI service config clears unsaved keys on cancel, close, reopen, and create
   await nextTick()
   assert.equal(state.form.api_key === '', true, 'closing the dialog should clear the unsaved key')
   assert.equal(state.editingConfig.value, null)
+})
+
+test('AI service config edit-to-add transitions restore every pristine field with Element Plus reset semantics', async t => {
+  for (const transition of ['cancel', 'header close', 'successful save']) {
+    await t.test(transition, async t => {
+      const { state, calls } = await setup(t)
+      state.formRef.value = null
+      state.editConfig({ ...editFixture, api_key: '' })
+      const formRef = mountElementPlusForm(state)
+
+      if (transition === 'cancel') {
+        state.closeDialog()
+      } else if (transition === 'header close') {
+        state.showCreateDialog.value = false
+      } else {
+        await state.saveConfig()
+        assert.equal(calls.some(call => call.method === 'put'), true, 'edit save should reach the mocked update API')
+      }
+
+      assert.equal(state.editingConfig.value, null)
+      state.openCreateDialog()
+      assert.deepEqual({ ...state.form }, createDefaults)
+      assert.equal(formRef.resetFieldsCalls, 0, 'form reset must not restore the first edit mount snapshot')
+      assert.ok(formRef.clearValidateCalls > 0, 'reset should clear stale field validation state')
+    })
+  }
 })
 
 test('AI service config template gives edit users a leave-blank-to-keep explanation', async () => {

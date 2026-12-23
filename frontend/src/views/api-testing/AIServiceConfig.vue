@@ -256,7 +256,7 @@ const resetForm = () => {
     is_active: true
   })
   if (formRef.value) {
-    formRef.value.resetFields()
+    formRef.value.clearValidate()
   }
 }
 

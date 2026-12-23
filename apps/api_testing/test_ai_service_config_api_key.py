@@ -99,3 +99,45 @@ def test_ai_service_config_patch_preserves_or_rotates_key_and_rejects_empty_repl
     assert 'api_key' not in rotated.data
     config.refresh_from_db()
     assert (config.api_key == 'synthetic-patch-rotated') is True
+
+
+@pytest.mark.django_db
+def test_ai_service_config_schema_requires_api_key_for_create_only():
+    from django.urls import path
+    from drf_spectacular.generators import SchemaGenerator
+
+    from apps.api_testing.views import AIServiceConfigViewSet
+
+    schema = SchemaGenerator(patterns=[
+        path('api/api-testing/ai-service-configs/', AIServiceConfigViewSet.as_view({'post': 'create'})),
+        path('api/api-testing/ai-service-configs/<int:pk>/', AIServiceConfigViewSet.as_view({
+            'put': 'update', 'patch': 'partial_update',
+        })),
+    ]).get_schema(request=None, public=True)
+
+    def resolve(value):
+        while '$ref' in value:
+            current = schema
+            for part in value['$ref'].split('/')[1:]:
+                current = current[part]
+            value = current
+        return value
+
+    operations = {
+        method: operation
+        for item in schema['paths'].values()
+        for method, operation in item.items()
+        if method in {'post', 'put', 'patch'}
+    }
+    assert set(operations) == {'post', 'put', 'patch'}
+    for method, operation in operations.items():
+        request_schema = resolve(operation['requestBody']['content']['application/json']['schema'])
+        assert ('api_key' in request_schema.get('required', [])) is (method == 'post')
+        key_schema = request_schema['properties']['api_key']
+        assert key_schema['writeOnly'] is True
+        assert key_schema['maxLength'] == 500
+        assert key_schema.get('nullable', False) is False
+
+    create_response = resolve(operations['post']['responses']['201']['content']['application/json']['schema'])
+    update_response = resolve(operations['put']['responses']['200']['content']['application/json']['schema'])
+    assert create_response == update_response
