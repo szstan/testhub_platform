@@ -49,7 +49,7 @@ def accessible_project_ids(user: Any, source_type: Any, *, project_type: Any = N
         return set()
     source_key = str(getattr(source_type, "value", source_type) or "").upper()
     domain = str(project_type or source_key).upper()
-    if domain == "PROJECT":
+    if domain == "PROJECT" or (source_key == "CI" and domain == "CI"):
         from apps.projects.models import Project
         model = Project
     elif domain == source_key:
@@ -78,7 +78,7 @@ def can_write_quality_project(
     if not getattr(user, "is_authenticated", False):
         return False
     source_key = str(getattr(source_type, "value", source_type) or "").upper()
-    if source_key not in _SOURCE_PROJECT_MODELS and source_key != 'EXECUTION':
+    if source_key not in _SOURCE_PROJECT_MODELS and source_key not in {"EXECUTION", "CI"}:
         return False
     domain = str(project_type or "").upper()
     if domain == "PROJECT":
@@ -164,6 +164,9 @@ def source_project_id(source_type: Any, execution: Any) -> str:
         suite = getattr(execution, "test_suite", None)
         project_id = getattr(suite, "project_id", None) if suite is not None else None
         return str(project_id) if project_id not in (None, "") else ""
+    if source_key == "CI":
+        value = getattr(execution, "project_id", None)
+        return str(value) if value not in (None, "") else ""
     if source_key in {"PERF", "UI"}:
         value = getattr(execution, "project_id", None)
         return str(value) if value not in (None, "") else ""
@@ -179,6 +182,12 @@ def source_execution_queryset(source_type: Any, execution_id: Any):
     """Return one source execution using a read-only queryset, if present."""
 
     source_key = str(getattr(source_type, "value", source_type) or "").upper()
+    if source_key == "CI":
+        from apps.executions.models import ExecutionJob
+
+        return ExecutionJob.objects.select_related("project").filter(
+            pk=execution_id, source_type="ci"
+        ).first()
     if source_key == "API":
         from apps.api_testing.models import TestExecution
 

@@ -93,6 +93,13 @@ def build_snapshot(executions, reference_execution_id=None):
     # The HTTP callers defer this JSON field until its combined size is checked.
     load_snapshots = dict(PerfExecution.objects.filter(pk__in=execution_ids)
                           .values_list('pk', 'load_snapshot'))
+    load_snapshots = {
+        execution_id: {
+            key: value for key, value in snapshot.items()
+            if key != '_perf_observability'
+        } if isinstance(snapshot, dict) else snapshot
+        for execution_id, snapshot in load_snapshots.items()
+    }
 
     stats = list(PerfRequestStat.objects.filter(execution_id__in=execution_ids)
                  .only('execution', 'step_name', 'tps', 'avg_rt', 'p95_rt', 'error_rate')

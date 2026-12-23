@@ -1,3 +1,4 @@
+from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from rest_framework import serializers
 
 from apps.projects.models import Project
@@ -15,6 +16,7 @@ class ProjectSummarySerializer(serializers.ModelSerializer):
         model = Project
         fields = ('id', 'name', 'can_write')
 
+    @extend_schema_field(serializers.BooleanField)
     def get_can_write(self, obj):
         request = self.context.get('request')
         return bool(request and user_can_write_project(request.user, obj))
@@ -32,6 +34,7 @@ class TestCaseSummarySerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+@extend_schema_serializer(component_name='ManualTestSuiteCase')
 class TestSuiteCaseSerializer(serializers.ModelSerializer):
     """Serialize a suite membership together with its execution order."""
 
@@ -55,6 +58,7 @@ class TestSuiteCaseSerializer(serializers.ModelSerializer):
         return data
 
 
+@extend_schema_serializer(component_name='ManualTestSuite')
 class TestSuiteSerializer(serializers.ModelSerializer):
     project = ProjectSummarySerializer(read_only=True)
     author = UserDirectorySerializer(read_only=True)
@@ -89,6 +93,7 @@ class TestSuiteSerializer(serializers.ModelSerializer):
             'test_case_count', 'testcases', 'test_cases', 'suite_cases',
         )
 
+    @extend_schema_field(serializers.IntegerField)
     def get_test_case_count(self, obj):
         return obj.testcases.count()
 
@@ -110,11 +115,13 @@ class TestSuiteSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 
+@extend_schema_serializer(component_name='TestSuiteCreate')
 class TestSuiteCreateSerializer(TestSuiteSerializer):
     class Meta(TestSuiteSerializer.Meta):
         pass
 
 
+@extend_schema_serializer(component_name='TestSuiteUpdate')
 class TestSuiteUpdateSerializer(TestSuiteSerializer):
     class Meta(TestSuiteSerializer.Meta):
         pass

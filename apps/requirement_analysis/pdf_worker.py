@@ -162,9 +162,15 @@ def _worker_environment():
     names = (
         ('SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'PATH', 'PATHEXT')
         if os.name == 'nt'
-        else ('PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH')
+        else ('PATH', 'TZ', 'TMPDIR', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH')
     )
-    return {name: os.environ[name] for name in names if name in os.environ}
+    env = {name: os.environ[name] for name in names if name in os.environ}
+    if os.name == 'posix':
+        # glibc can map a system-wide locale archive larger than 200 MiB.
+        # It counts towards RLIMIT_AS even if none of its pages are resident.
+        # Keep the fixed address-space cap; -X utf8 handles Unicode paths.
+        env.update(LANG='C', LC_ALL='C')
+    return env
 
 
 def _positive_int(value, maximum, code='limits'):
@@ -186,7 +192,7 @@ def _bounded_limits(max_pages, max_text_chars, max_file_bytes, timeout_seconds, 
 def _worker_command(file_path, limits):
     return [
         sys.executable,
-        '-I',
+        '-I', '-X', 'utf8',
         os.path.abspath(__file__),
         '--run',
         os.fspath(file_path),
@@ -292,10 +298,14 @@ def _emit_result(result):
 
 
 def _load_pdf_reader():
+    # Prefer the maintained parser pinned in both production and test installs.
+    # Do not retry a failed parse with another parser or run outside the limits.
     try:
-        from PyPDF2 import PdfReader
-    except ImportError:
-        from PyPDF2 import PdfFileReader as PdfReader
+        from pypdf import PdfReader
+    except ModuleNotFoundError as exc:
+        if exc.name != 'pypdf':
+            raise
+        from PyPDF2 import PdfReader  # Legacy installations predating pypdf.
     return PdfReader
 
 

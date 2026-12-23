@@ -589,6 +589,11 @@
                             <div class="variable-hint">
                                 <span>{{ $t('appAutomation.sceneBuilder.config.variableHint') }}</span><span v-pre>{{local.xxx}} / {{global.xxx}} / {{outputs.last.xxx}} / {{steps.step_id.xxx}}</span>
                             </div>
+                            <el-form-item v-if="activeStep.type === 'click' && activeStep.config && (activeStep.config.skip_if_image_absent || (!activeStep.config.element_id && (activeStep.config.selector_type || 'image') === 'image'))">
+                                <el-checkbox v-model="activeStep.config.skip_if_image_absent">
+                                    {{ $t('appAutomation.sceneBuilder.config.optionalImageClick') }}
+                                </el-checkbox>
+                            </el-form-item>
                             <div v-if="activeStep && activeStep.type === 'image_exists_click'" class="variable-hint hint-danger">
                                 {{ $t('appAutomation.sceneBuilder.config.logicImageExistsClick') }}
                             </div>

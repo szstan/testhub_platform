@@ -162,6 +162,7 @@ class RequestHistory(models.Model):
 
 class TestSuite(models.Model):
     """测试套件模型（自动化测试）"""
+    __test__ = False
     project = models.ForeignKey(ApiProject, on_delete=models.CASCADE, related_name='test_suites',
                                 verbose_name='所属项目')
     name = models.CharField(max_length=200, verbose_name='套件名称')
@@ -188,6 +189,7 @@ class TestSuite(models.Model):
 
 class TestSuiteRequest(models.Model):
     """测试套件中的请求关联模型"""
+    __test__ = False
     test_suite = models.ForeignKey(TestSuite, on_delete=models.CASCADE, verbose_name='测试套件')
     request = models.ForeignKey(ApiRequest, on_delete=models.CASCADE, verbose_name='API请求')
     order = models.IntegerField(default=0, verbose_name='执行顺序')
@@ -317,6 +319,7 @@ class ApiCaseExecution(models.Model):
 
 class TestSuiteCase(models.Model):
     """An API test case attached to a mixed API test suite."""
+    __test__ = False
     test_suite = models.ForeignKey(TestSuite, on_delete=models.CASCADE, related_name='suite_cases')
     test_case = models.ForeignKey(ApiTestCase, on_delete=models.CASCADE, related_name='suite_memberships')
     order = models.IntegerField(default=0)
@@ -336,6 +339,7 @@ class TestSuiteCase(models.Model):
 class TestExecution(models.Model):
 
     """测试执行模型"""
+    __test__ = False
     EXECUTION_STATUS_CHOICES = [
         ('PENDING', '待执行'),
         ('RUNNING', '执行中'),

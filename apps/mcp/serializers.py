@@ -22,7 +22,7 @@ class McpPendingConfirmSerializer(serializers.ModelSerializer):
                   'status', 'awaiting_human', 'result', 'expires_at',
                   'created_at', 'updated_at', 'can_approve']
 
-    def get_can_approve(self, instance):
+    def get_can_approve(self, instance) -> bool:
         request = self.context.get('request')
         user = getattr(request, 'user', None)
         return bool(

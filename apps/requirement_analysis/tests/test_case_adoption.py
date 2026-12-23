@@ -3,7 +3,11 @@ from rest_framework.test import APIClient
 
 from apps.projects.models import Project, ProjectMember
 from apps.requirement_analysis.ai_contracts import parse_generated_cases
-from apps.requirement_analysis.models import TestCaseGenerationTask as GenerationTask
+from apps.requirement_analysis.models import (
+    GeneratedCaseAdoption,
+    GeneratedCaseLifecycleEvent,
+    TestCaseGenerationTask as GenerationTask,
+)
 from apps.testcases.models import TestCase as SavedTestCase
 from apps.users.models import User
 from apps.requirement_analysis.views import TestCaseGenerationTaskViewSet as GenerationTaskViewSet
@@ -112,6 +116,119 @@ def test_current_markdown_is_exposed_and_selected_adoption_uses_case_ids():
     assert saved_case.steps == 'Enter valid credentials.\nSubmit the login form.'
     assert saved_case.expected_result == 'The user is redirected to the dashboard.'
     assert saved_case.priority == 'high'
+    adoption = GeneratedCaseAdoption.objects.get(generation_task=task, generated_case_id='AI-001')
+    assert adoption.test_case_id == saved_case.pk
+    assert adoption.saved_test_case_pk == saved_case.pk
+
+
+def test_adoption_trace_records_edits_execution_defect_links_and_deletion_with_stable_ids():
+    from django.utils import timezone
+    from apps.defects.models import Defect
+    from apps.executions.models import TestCaseDefectLink, TestPlan, TestRun, TestRunCase
+
+    user = make_user('adoption-lifecycle')
+    project = Project.objects.create(name='Lifecycle project', owner=user)
+    task = make_task(user, project)
+    client = adoption_client(user)
+    adopted = client.post(adoption_url(task), {'case_ids': ['AI-001']}, format='json')
+    assert adopted.status_code == 200
+    saved_case = SavedTestCase.objects.get(project=project)
+    trace = GeneratedCaseAdoption.objects.get(generation_task=task, generated_case_id='AI-001')
+
+    saved_case.title = 'Edited after adoption'
+    saved_case.save()
+    plan = TestPlan.objects.create(name='Lifecycle plan', creator=user)
+    run = TestRun.objects.create(
+        name='Lifecycle run', test_plan=plan, project=project,
+        assignee=user, creator=user,
+    )
+    TestRunCase.objects.create(
+        test_run=run, testcase=saved_case, status='failed',
+        executed_by=user, executed_at=timezone.now(),
+    )
+    defect = Defect.objects.create(
+        project=project, title='Recorded linked defect', reporter=user, related_testcase=saved_case,
+    )
+    TestCaseDefectLink.objects.create(test_case=saved_case, defect=defect, created_by=user)
+
+    quality = client.get('/api/requirement-analysis/quality/', {'project_id': project.pk}).json()
+    metrics = quality['metrics']
+    item = quality['lifecycle']['items'][0]
+    assert metrics['modified_after_adoption']['value'] == 1
+    assert metrics['executed_cases']['value'] == 1
+    assert metrics['linked_defects']['value'] == 1
+    assert metrics['retained_adopted_cases']['value'] == 1
+    assert metrics['defects_found']['known'] is False
+    assert item['saved_test_case_id'] == saved_case.pk
+    assert item['saved_case']['title'] == 'Edited after adoption'
+    assert item['modified_after_adoption'] is True
+    assert item['executions'][0]['status'] == 'failed'
+    assert item['linked_defects'][0]['id'] == defect.pk
+    assert GeneratedCaseLifecycleEvent.objects.filter(adoption=trace, event_type='modified').count() == 1
+
+    saved_case.delete()
+    trace.refresh_from_db()
+    assert trace.test_case_id is None
+    assert trace.deleted_at is not None
+    quality_after_delete = client.get('/api/requirement-analysis/quality/', {'project_id': project.pk}).json()
+    deleted_metrics = quality_after_delete['metrics']
+    deleted_item = quality_after_delete['lifecycle']['items'][0]
+    assert deleted_metrics['deleted_adopted_cases']['value'] == 1
+    assert deleted_metrics['retained_adopted_cases']['value'] == 0
+    assert deleted_metrics['executed_cases']['value'] == 1
+    assert deleted_metrics['linked_defects']['value'] == 1
+    assert deleted_item['retention_state'] == 'deleted'
+    assert deleted_item['saved_case'] is None
+    assert deleted_item['linked_defects'][0]['id'] == defect.pk
+    assert any(event['type'] == 'deleted' for event in deleted_item['events'])
+
+
+def test_quality_hides_moved_adopted_case_details_from_the_original_project():
+    from django.utils import timezone
+    from apps.defects.models import Defect
+    from apps.executions.models import TestCaseDefectLink, TestPlan, TestRun, TestRunCase
+
+    user = make_user('adoption-moved-scope')
+    project = Project.objects.create(name='Original lifecycle project', owner=user)
+    other_project = Project.objects.create(name='Destination project', owner=user)
+    task = make_task(user, project)
+    client = adoption_client(user)
+    response = client.post(adoption_url(task), {'case_ids': ['AI-001']}, format='json')
+    assert response.status_code == 200
+    saved_case = SavedTestCase.objects.get(project=project)
+    plan = TestPlan.objects.create(name='Original project plan', creator=user)
+    run = TestRun.objects.create(
+        name='Original project run', test_plan=plan, project=project,
+        assignee=user, creator=user,
+    )
+    TestRunCase.objects.create(
+        test_run=run, testcase=saved_case, status='failed',
+        executed_by=user, executed_at=timezone.now(),
+    )
+    defect = Defect.objects.create(
+        project=project, title='Original project defect secret', reporter=user,
+    )
+    TestCaseDefectLink.objects.create(test_case=saved_case, defect=defect, created_by=user)
+    saved_case.title = 'Private destination project case title'
+    saved_case.project = other_project
+    saved_case.save()
+
+    quality_response = client.get('/api/requirement-analysis/quality/', {'project_id': project.pk})
+    payload = quality_response.json()
+    item = payload['lifecycle']['items'][0]
+
+    assert quality_response.status_code == 200
+    assert payload['metrics']['moved_adopted_cases']['value'] == 1
+    assert payload['metrics']['retained_adopted_cases']['value'] == 0
+    assert payload['metrics']['executed_cases']['known'] is False
+    assert payload['metrics']['linked_defects']['known'] is False
+    assert item['retention_state'] == 'moved'
+    assert item['saved_case'] is None
+    assert item['executions'] == []
+    assert item['linked_defects'] == []
+    body = quality_response.content.decode('utf-8')
+    assert 'Private destination project case title' not in body
+    assert 'Original project defect secret' not in body
 
 
 def test_legacy_table_and_text_outputs_are_normalized_with_stable_ids():
@@ -343,6 +460,7 @@ def test_legacy_saved_flag_reconciles_only_existing_cases_before_retrying_adopti
     assert SavedTestCase.objects.filter(project=project).count() == 201
     task.refresh_from_db()
     assert len(task.adopted_case_ids) == 201
+    assert list(GeneratedCaseAdoption.objects.filter(generation_task=task).values_list('generated_case_id', flat=True)) == ['AI-201']
 
 
 def test_save_to_records_uses_case_ids_and_adopts_only_remaining_cases():

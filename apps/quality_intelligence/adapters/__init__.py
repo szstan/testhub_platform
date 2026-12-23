@@ -8,6 +8,7 @@ from .app import APPAdapter, AppAdapter, AppSourceAdapter
 from .api import APIAdapter, ApiAdapter, ApiSourceAdapter
 from .base import *  # noqa: F401,F403 - protocol is public package API
 from .base import AdapterError
+from .ci import CIResultSourceAdapter, CiResultSourceAdapter
 from .perf import PERFAdapter, PerfAdapter, PerfSourceAdapter, PerformanceSourceAdapter
 from .ui import (
     UIAdapter,
@@ -24,6 +25,7 @@ ADAPTER_REGISTRY = {
     "UI": UiSourceAdapter,
     "APP": AppSourceAdapter,
     "PERF": PerfSourceAdapter,
+    "CI": CiResultSourceAdapter,
 }
 SOURCE_ADAPTERS = ADAPTER_REGISTRY
 ADAPTERS = ADAPTER_REGISTRY
@@ -72,4 +74,6 @@ __all__ = [
     "PerformanceSourceAdapter",
     "PERFAdapter",
     "PerfAdapter",
+    "CiResultSourceAdapter",
+    "CIResultSourceAdapter",
 ]

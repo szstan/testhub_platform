@@ -9,6 +9,7 @@ class QualitySourceType(models.TextChoices):
     UI = 'UI', 'UI'
     APP = 'APP', 'APP'
     PERF = 'PERF', 'Performance'
+    CI = 'CI', 'CI job'
 
 
 class QualitySourceScope(models.TextChoices):

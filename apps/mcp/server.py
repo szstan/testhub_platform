@@ -94,8 +94,13 @@ def get_mcp():
     global _mcp_instance
     if _mcp_instance is None:
         from mcp.server.fastmcp import FastMCP
+        from mcp.server.fastmcp.server import Settings as FastMCPSettings
         from .registry import get_tool_meta
         from .tools import ALL_TOOLS
+
+        # Settings.lifespan references FastMCP, defined later in the SDK module.
+        # Resolve forward references before pydantic-settings reads the fields.
+        FastMCPSettings.model_rebuild()
 
         # stateless_http：每请求独立 transport，无需跨进程会话粘滞，
         # 对 Daphne 多 worker 与反向代理部署最稳；JSON-RPC 语义不变。

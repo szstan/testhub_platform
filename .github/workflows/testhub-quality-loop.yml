@@ -12,7 +12,7 @@ on:
         required: false
         type: string
       max_unmatched:
-        description: Maximum unmatched imported tests for this pilot; set to 0 after TestHub cases are materialized
+        description: Maximum unmatched imported tests; use 0 for a blocking pilot gate
         required: false
         default: '0'
         type: string
@@ -30,13 +30,40 @@ permissions:
   contents: read
 
 jobs:
+  trusted-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require a protected ref and valid pilot inputs
+        env:
+          REF_PROTECTED: ${{ github.ref_protected }}
+          PROJECT_ID: ${{ inputs.project_id }}
+          MAX_UNMATCHED: ${{ inputs.max_unmatched }}
+        shell: bash
+        run: |
+          if [[ "$REF_PROTECTED" != "true" ]]; then
+            echo 'Quality loop pilot requires a protected branch or tag.' >&2
+            exit 1
+          fi
+          if [[ ! "$PROJECT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'project_id must be a positive integer.' >&2
+            exit 1
+          fi
+          if [[ ! "$MAX_UNMATCHED" =~ ^[0-9]+$ ]]; then
+            echo 'max_unmatched must be a non-negative integer.' >&2
+            exit 1
+          fi
+
   quality-loop:
+    needs: trusted-dispatch
     runs-on: [self-hosted, linux, x64, testhub-staging]
     timeout-minutes: 45
     env:
       TESTHUB_BASE_URL: ${{ vars.TESTHUB_BASE_URL }}
       TESTHUB_PROJECT_ID: ${{ inputs.project_id }}
       TESTHUB_MAX_UNMATCHED: ${{ inputs.max_unmatched }}
+      TESTHUB_TEST_SUITE: ${{ inputs.test_suite }}
+      RESULTS_KEY: ${{ github.repository }}/${{ github.run_id }}/attempt-${{ github.run_attempt }}/${{ inputs.test_suite }}/shard-0
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
@@ -62,80 +89,113 @@ jobs:
           python scripts/testhub_ci.py --help >/dev/null
           python scripts/testhub_ci.py --base-url "$TESTHUB_BASE_URL" import-results --help >/dev/null
           python scripts/testhub_ci.py --base-url "$TESTHUB_BASE_URL" release-gate --help >/dev/null
+          python scripts/ci_quality_loop.py --help >/dev/null
 
-      - name: Run project tests
+      - name: Run allowlisted tests and validate fresh JUnit
+        id: run
         shell: bash
         run: |
-          case "${{ inputs.test_suite }}" in
-            backend)
-              python -m pytest -q \
-                --ignore=apps/app_automation/tests/test_app_flow.py \
-                --ignore=apps/app_automation/tests/test_executor.py \
-                --junitxml=test-results.xml
-              ;;
-            ci-token)
-              python -m pytest -q apps/users/tests/test_ci_token.py --junitxml=test-results.xml
-              ;;
-            full)
-              python -m pytest -q --junitxml=test-results.xml
-              ;;
-            *)
-              echo 'Unknown test suite' >&2
-              exit 2
-              ;;
-          esac
+          python scripts/ci_quality_loop.py run-suite \
+            --suite "$TESTHUB_TEST_SUITE" \
+            --repository "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --attempt "$GITHUB_RUN_ATTEMPT" \
+            --shard 0 \
+            --build-reference "$GITHUB_SHA" \
+            --results-dir "$RUNNER_TEMP/testhub-quality-loop/$RESULTS_KEY" \
+            --timeout-seconds 2100
 
-      - name: Import JUnit results
+      - name: Import valid JUnit report
         id: import
+        if: always() && steps.run.outputs.report_valid == 'true'
         shell: bash
         env:
           TESTHUB_TOKEN: ${{ secrets.TESTHUB_TOKEN }}
+          REPORT_PATH: ${{ steps.run.outputs.report_path }}
+          EXTERNAL_RUN_ID: ${{ steps.run.outputs.external_run_id }}
+          BUILD_REFERENCE: ${{ steps.run.outputs.build_reference }}
+          STATE_PATH: ${{ steps.run.outputs.results_dir }}/run-state.json
+          RESULTS_DIR: ${{ steps.run.outputs.results_dir }}
         run: |
-          test -n "$TESTHUB_TOKEN"
-          case "$TESTHUB_TOKEN" in
-            th_ci_*) ;;
-            *) echo 'TESTHUB_TOKEN must be a long-lived th_ci service token' >&2; exit 1 ;;
-          esac
-          test -s test-results.xml
+          set +e
           python scripts/testhub_ci.py \
             --base-url "$TESTHUB_BASE_URL" \
             import-results \
             --project-id "$TESTHUB_PROJECT_ID" \
             --format junit \
-            --external-run-id "github-${{ github.run_id }}" \
-            --build-reference "${{ github.sha }}" \
-            --file test-results.xml > testhub-import.json
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          with open('testhub-import.json', encoding='utf-8') as handle:
-              print(f"job_id={json.load(handle)['job_id']}")
-          PY
+            --external-run-id "$EXTERNAL_RUN_ID" \
+            --build-reference "$BUILD_REFERENCE" \
+            --file "$REPORT_PATH" \
+            > "$RESULTS_DIR/import-response.json" \
+            2> "$RESULTS_DIR/import-stderr.log"
+          import_exit_code=$?
+          set -e
+          python scripts/ci_quality_loop.py record-import \
+            --state "$STATE_PATH" \
+            --response "$RESULTS_DIR/import-response.json" \
+            --exit-code "$import_exit_code"
 
       - name: Evaluate TestHub release gate
+        id: gate
+        if: always() && steps.import.outputs.import_status == 'passed'
         shell: bash
         env:
           BASELINE_JOB_ID: ${{ inputs.baseline_job_id }}
           TESTHUB_TOKEN: ${{ secrets.TESTHUB_TOKEN }}
+          IMPORT_JOB_ID: ${{ steps.import.outputs.import_job_id }}
+          STATE_PATH: ${{ steps.run.outputs.results_dir }}/run-state.json
+          RESULTS_DIR: ${{ steps.run.outputs.results_dir }}
         run: |
           args=(
-            --job-id "${{ steps.import.outputs.job_id }}"
+            --job-id "$IMPORT_JOB_ID"
             --max-failed 0
             --max-unmatched "$TESTHUB_MAX_UNMATCHED"
           )
           if test -n "$BASELINE_JOB_ID"; then
             args+=(--baseline-job-id "$BASELINE_JOB_ID")
           fi
+          set +e
           python scripts/testhub_ci.py \
             --base-url "$TESTHUB_BASE_URL" \
             release-gate \
-            "${args[@]}"
+            "${args[@]}" \
+            > "$RESULTS_DIR/gate-response.json" \
+            2> "$RESULTS_DIR/gate-stderr.log"
+          gate_exit_code=$?
+          set -e
+          python scripts/ci_quality_loop.py record-gate \
+            --state "$STATE_PATH" \
+            --stdout "$RESULTS_DIR/gate-response.json" \
+            --stderr "$RESULTS_DIR/gate-stderr.log" \
+            --exit-code "$gate_exit_code"
 
-      - name: Upload JUnit artifact
+      - name: Write sanitized run summary
+        id: finalize
+        if: always()
+        shell: bash
+        env:
+          STATE_PATH: ${{ runner.temp }}/testhub-quality-loop/${{ github.repository }}/${{ github.run_id }}/attempt-${{ github.run_attempt }}/${{ inputs.test_suite }}/shard-0/run-state.json
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python scripts/ci_quality_loop.py finalize \
+            --state "$STATE_PATH" \
+            --summary-file "$GITHUB_STEP_SUMMARY" \
+            --run-url "$RUN_URL"
+
+      - name: Upload report and state evidence
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: testhub-quality-loop-${{ github.run_id }}
+          name: testhub-quality-loop-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.test_suite }}-shard-0
           path: |
-            test-results.xml
-            testhub-import.json
-          if-no-files-found: ignore
+            ${{ runner.temp }}/testhub-quality-loop/${{ github.repository }}/${{ github.run_id }}/attempt-${{ github.run_attempt }}/${{ inputs.test_suite }}/shard-0/junit.xml
+            ${{ runner.temp }}/testhub-quality-loop/${{ github.repository }}/${{ github.run_id }}/attempt-${{ github.run_attempt }}/${{ inputs.test_suite }}/shard-0/run-state.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail the pilot unless tests, import, and gate all passed
+        if: always()
+        shell: bash
+        env:
+          FINAL_STATUS: ${{ steps.finalize.outputs.final_status }}
+        run: test "$FINAL_STATUS" = passed

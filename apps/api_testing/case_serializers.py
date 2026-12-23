@@ -160,7 +160,7 @@ class ApiTestCaseSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'execution_fingerprint', 'created_by', 'created_at', 'updated_at']
 
-    def get_execution_fingerprint(self, obj):
+    def get_execution_fingerprint(self, obj) -> str:
         from .case_execution_snapshot import api_case_execution_fingerprint
 
         steps = getattr(obj, '_prefetched_objects_cache', {}).get('steps')

@@ -57,6 +57,8 @@ _DEFAULT_PROVIDER_HOSTS = {
 
 
 class TestCaseSyncError(ValueError):
+    __test__ = False
+
     pass
 
 

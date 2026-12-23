@@ -2,8 +2,19 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
+import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import { resolve } from 'path'
 import { releaseReceipt } from './build/release-receipt.mjs'
+
+const elementPlusIconNames = new Set(Object.keys(ElementPlusIconsVue))
+const elementPlusIconResolver = {
+  type: 'component',
+  resolve(name) {
+    return elementPlusIconNames.has(name)
+      ? { name, from: '@element-plus/icons-vue' }
+      : undefined
+  },
+}
 
 const curlconverterBrowserParser = {
   name: 'curlconverter-browser-parser',
@@ -23,11 +34,15 @@ const curlconverterBrowserParser = {
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8000'
 const wsProxyTarget = apiProxyTarget.replace(/^http/, 'ws')
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   envDir: resolve(__dirname, '..'),
   plugins: [
     vue(),
-    Components({ resolvers: [ElementPlusResolver()] }),
+    Components({
+      // A production build must not rewrite tracked inputs during receipt generation.
+      dts: command === 'serve',
+      resolvers: [ElementPlusResolver(), elementPlusIconResolver],
+    }),
     curlconverterBrowserParser,
     releaseReceipt(),
   ],
@@ -59,9 +74,6 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           const normalizedId = id.replaceAll('\\', '/')
-          if (normalizedId.includes('/src/locales/')) {
-            return 'locales'
-          }
           if (normalizedId.includes('/node_modules/zrender/')) {
             return 'vendor-echarts-renderers'
           }
@@ -72,9 +84,6 @@ export default defineConfig({
               normalizedId.includes('/node_modules/vue-router/') ||
               normalizedId.includes('/node_modules/pinia/')) {
             return 'vendor-vue'
-          }
-          if (normalizedId.includes('/node_modules/@element-plus/icons-vue/')) {
-            return 'vendor-element'
           }
           if (normalizedId.includes('/node_modules/monaco-editor/')) {
             return 'vendor-monaco'
@@ -139,4 +148,4 @@ export default defineConfig({
     },
   },
   assetsInclude: ['**/*.wasm'],
-})
+}))

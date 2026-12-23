@@ -17,6 +17,8 @@ from django.db.models import Avg, Count, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import filters as drf_filters, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
@@ -29,6 +31,18 @@ from .models import JudgeBatch, JudgeRecord, Rubric
 from .serializers import (
     JudgeBatchRequestSerializer, JudgeBatchSerializer, JudgeRecordSerializer,
     JudgeSingleRequestSerializer, RubricCreateSerializer, RubricSerializer,
+)
+from .openapi import (
+    BatchFileParseResponseSerializer,
+    BatchFileUploadErrorResponseSerializer,
+    BatchFileUploadRequestSerializer,
+    ErrorResponseSerializer,
+    JudgeDashboardStatsResponseSerializer,
+    JudgeFieldValidationErrorSerializer,
+    JudgeServiceConfigResponseSerializer,
+    JudgeServiceConnectionResponseSerializer,
+    JudgeServiceFailureResponseSerializer,
+    JudgeSingleResponseSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -592,6 +606,14 @@ class JudgeSingleView(APIView):
     """Score one request using a rubric visible to the current user."""
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=JudgeSingleRequestSerializer,
+        responses={
+            200: JudgeSingleResponseSerializer,
+            400: JudgeFieldValidationErrorSerializer,
+            503: JudgeServiceFailureResponseSerializer,
+        },
+    )
     def post(self, request):
         serializer = JudgeSingleRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -617,6 +639,18 @@ class DashboardStatsView(APIView):
     """Dashboard 聚合统计。"""
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter('days', OpenApiTypes.INT, OpenApiParameter.QUERY,
+                             required=False, description='统计天数；无效值返回 400，范围收敛为 1–365。'),
+            OpenApiParameter('rubric', OpenApiTypes.INT, OpenApiParameter.QUERY,
+                             required=False, description='按评分标准 ID 过滤。'),
+        ],
+        responses={
+            200: JudgeDashboardStatsResponseSerializer,
+            400: ErrorResponseSerializer,
+        },
+    )
     def get(self, request):
         try:
             days = int(request.query_params.get('days', 7))
@@ -678,6 +712,10 @@ class JudgeServiceConfigView(APIView):
     """评分服务配置：连通性测试。"""
     permission_classes = [IsAdminUser]
 
+    @extend_schema(
+        request=None,
+        responses={200: JudgeServiceConfigResponseSerializer},
+    )
     def get(self, request):
         return Response({
             'judge_model': getattr(settings, 'JUDGE_MODEL', 'deepseek-chat'),
@@ -688,6 +726,13 @@ class JudgeServiceConfigView(APIView):
             'has_api_key': bool(getattr(settings, 'OPENAI_API_KEY', '')),
         })
 
+    @extend_schema(
+        request=None,
+        responses={
+            200: JudgeServiceConnectionResponseSerializer,
+            503: JudgeServiceConnectionResponseSerializer,
+        },
+    )
     def post(self, request):
         """测试 LLM 连通性。"""
         try:
@@ -883,6 +928,13 @@ class BatchFileUploadView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
 
+    @extend_schema(
+        request=BatchFileUploadRequestSerializer,
+        responses={
+            200: BatchFileParseResponseSerializer,
+            400: BatchFileUploadErrorResponseSerializer,
+        },
+    )
     def post(self, request):
         file = request.FILES.get('file')
         if not file:
@@ -913,6 +965,31 @@ class BatchTemplateDownloadView(APIView):
     """下载批量用例模板文件（CSV/XLSX/TXT）。模板不含用户数据，允许匿名下载。"""
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter('tpl', OpenApiTypes.STR, OpenApiParameter.QUERY,
+                             required=False, enum=['csv', 'xlsx', 'txt'],
+                             description='模板格式；优先于 format，其他值回落到 CSV。'),
+            OpenApiParameter('format', OpenApiTypes.STR, OpenApiParameter.QUERY,
+                             required=False, enum=['csv', 'xlsx', 'txt'],
+                             description='兼容参数；tpl 未提供时使用。'),
+        ],
+        responses={
+            (200, 'text/csv'): OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description='UTF-8 CSV 模板文件；以附件方式返回，Content-Disposition 含下载文件名。',
+            ),
+            (200, 'text/plain'): OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description='UTF-8 TXT 模板文件；以附件方式返回，Content-Disposition 含下载文件名。',
+            ),
+            (200, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'):
+                OpenApiResponse(
+                    response=OpenApiTypes.BINARY,
+                    description='XLSX 模板文件；以附件方式返回，Content-Disposition 含下载文件名。',
+                ),
+        },
+    )
     def get(self, request):
         kind = (request.query_params.get('tpl') or request.query_params.get('format') or 'csv').lower()
         if kind not in {'csv', 'xlsx', 'txt'}:

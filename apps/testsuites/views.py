@@ -4,6 +4,7 @@ from rest_framework import filters, generics, permissions, status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from drf_spectacular.utils import extend_schema
 
 from apps.projects.models import Project
 from apps.projects.access import user_can_write_project, writable_projects
@@ -15,6 +16,15 @@ from .serializers import (
     TestSuiteCreateSerializer,
     TestSuiteSerializer,
     TestSuiteUpdateSerializer,
+)
+from .openapi import (
+    TestSuiteAddCasesRequestSerializer,
+    TestSuiteAddCasesResponseSerializer,
+    TestSuiteCaseMutationRequestSerializer,
+    TestSuiteCaseMutationResponseSerializer,
+    TestSuiteCaseResponseSerializer,
+    TestSuiteReorderRequestSerializer,
+    TestSuiteReorderResponseSerializer,
 )
 
 
@@ -126,6 +136,7 @@ def _serialize_suite_cases(suite):
 
 
 class TestSuiteListCreateView(generics.ListCreateAPIView):
+    queryset = TestSuite.objects.none()
     permission_classes = [permissions.IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['project']
@@ -288,10 +299,16 @@ class SuiteCasesMixin:
 class TestSuiteCaseListView(SuiteCasesMixin, APIView):
     """Read suite members, and accept a single-case POST as a convenience."""
 
+    @extend_schema(request=None, responses={200: TestSuiteCaseResponseSerializer(many=True)})
     def get(self, request, pk):
         suite = self.get_suite(pk)
         return Response(_serialize_suite_cases(suite))
 
+    @extend_schema(
+        request=TestSuiteCaseMutationRequestSerializer,
+        responses={201: TestSuiteCaseResponseSerializer},
+        description='请求提供 test_case_id 或 testcase_id；order 可省略，省略时追加到末尾。',
+    )
     def post(self, request, pk):
         suite = self.get_suite(pk)
         association = self._add_case(request, suite)
@@ -302,6 +319,11 @@ class TestSuiteCaseListView(SuiteCasesMixin, APIView):
 
 
 class TestSuiteAddCaseView(SuiteCasesMixin, APIView):
+    @extend_schema(
+        request=TestSuiteCaseMutationRequestSerializer,
+        responses={201: TestSuiteCaseResponseSerializer},
+        description='请求提供 test_case_id 或 testcase_id；order 可省略，省略时追加到末尾。',
+    )
     def post(self, request, pk):
         suite = self.get_suite(pk)
         association = self._add_case(request, suite)
@@ -312,6 +334,11 @@ class TestSuiteAddCaseView(SuiteCasesMixin, APIView):
 
 
 class TestSuiteAddCasesView(SuiteCasesMixin, APIView):
+    @extend_schema(
+        request=TestSuiteAddCasesRequestSerializer,
+        responses={201: TestSuiteAddCasesResponseSerializer},
+        description='请求提供 test_case_ids、testcase_ids 或 testcases 中的一项。',
+    )
     def post(self, request, pk):
         suite = self.get_suite(pk)
         self._require_write(suite)
@@ -355,14 +382,28 @@ class TestSuiteRemoveCaseView(SuiteCasesMixin, APIView):
         association.delete()
         return Response({'success': True, 'deleted': True, 'test_case_id': testcase_id})
 
+    @extend_schema(
+        request=TestSuiteCaseMutationRequestSerializer,
+        responses={200: TestSuiteCaseMutationResponseSerializer},
+    )
     def post(self, request, pk):
         return self._remove(request, pk)
 
+    @extend_schema(
+        request=TestSuiteCaseMutationRequestSerializer,
+        responses={200: TestSuiteCaseMutationResponseSerializer},
+        description='请求 JSON body 可提供 test_case_id 或 testcase_id；也可使用 /testcases/{testcase_id}/ DELETE 路径。',
+    )
     def delete(self, request, pk, testcase_id=None):
         return self._remove(request, pk, testcase_id)
 
 
 class TestSuiteReorderCasesView(SuiteCasesMixin, APIView):
+    @extend_schema(
+        request=TestSuiteReorderRequestSerializer,
+        responses={200: TestSuiteReorderResponseSerializer},
+        description='请求提供 test_case_orders 或 testcase_orders 中的一项。',
+    )
     def post(self, request, pk):
         suite = self.get_suite(pk)
         self._require_write(suite)
@@ -416,6 +457,10 @@ class TestSuiteReorderCasesView(SuiteCasesMixin, APIView):
 class TestSuiteCaseDetailView(SuiteCasesMixin, APIView):
     """REST-friendly alias for deleting one membership by URL."""
 
+    @extend_schema(
+        request=None,
+        responses={200: TestSuiteCaseMutationResponseSerializer},
+    )
     def delete(self, request, pk, testcase_id):
         suite = self.get_suite(pk)
         self._require_write(suite)

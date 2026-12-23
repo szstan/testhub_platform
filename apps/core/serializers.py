@@ -2,6 +2,7 @@ from copy import deepcopy
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import URLValidator
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from .models import UnifiedNotificationConfig
 
@@ -95,6 +96,7 @@ class UnifiedNotificationConfigSerializer(serializers.ModelSerializer):
         attrs['webhook_bots'] = merged
         return attrs
 
+    @extend_schema_field(serializers.ListField(child=serializers.DictField(child=serializers.JSONField())))
     def get_webhook_bots_display(self, obj):
         """Return configured metadata without exposing credential values."""
         configs = obj.webhook_bots if isinstance(obj.webhook_bots, dict) else {}

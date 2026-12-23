@@ -15,7 +15,7 @@
       <el-form :inline="true" :model="filters" @submit.prevent>
         <el-form-item :label="t('qualityIntelligence.filters.source')">
           <el-select v-model="filters.source_type" clearable :placeholder="t('qualityIntelligence.filters.allSources')" @change="loadDashboard">
-            <el-option v-for="source in sourceOptions" :key="source" :label="source" :value="source" />
+            <el-option v-for="source in sourceOptions" :key="source" :label="sourceLabel(source)" :value="source" />
           </el-select>
         </el-form-item>
         <el-form-item :label="t('qualityIntelligence.filters.dateRange')">
@@ -62,10 +62,10 @@
           <el-card shadow="never" class="section-card">
             <template #header>{{ t('qualityIntelligence.dashboard.sourcesTitle') }}</template>
             <div v-if="sourceBreakdown.length" class="source-list">
-              <div v-for="source in sourceBreakdown" :key="source.name" class="source-row">
+              <div v-for="source in sourceBreakdown" :key="source.key" class="source-row">
                 <div class="source-name">
-                  <span class="source-dot" :class="`source-${source.name.toLowerCase()}`" />
-                  <span>{{ source.name }}</span>
+                  <span class="source-dot" :class="`source-${source.key.toLowerCase()}`" />
+                  <span>{{ source.label }}</span>
                 </div>
                 <strong>{{ source.count }}</strong>
               </div>
@@ -142,9 +142,10 @@ const filters = ref({ source_type: '' })
 const trendChartRef = ref(null)
 let trendChart = null
 
-const sourceOptions = ['API', 'UI', 'APP', 'PERF']
+const sourceOptions = ['API', 'UI', 'APP', 'PERF', 'CI']
 const rowsFrom = (payload) => payload?.results || payload?.items || (Array.isArray(payload) ? payload : [])
 const numberOf = value => Number(value || 0)
+const sourceLabel = source => t(`qualityIntelligence.source.${source}`, source)
 
 const requestParams = computed(() => {
   const params = {}
@@ -161,7 +162,7 @@ const metrics = computed(() => [
   { key: 'partial', label: t('qualityIntelligence.dashboard.partial'), value: numberOf(summary.value.runs_by_quality_status?.PARTIAL), tone: 'amber' }
 ])
 
-const sourceBreakdown = computed(() => Object.entries(summary.value.runs_by_source || {}).map(([name, count]) => ({ name, count })))
+const sourceBreakdown = computed(() => Object.entries(summary.value.runs_by_source || {}).map(([key, count]) => ({ key, label: sourceLabel(key), count })))
 const flakyProfiles = computed(() => flakyTotal.value)
 const activeQuarantines = computed(() => activeQuarantineTotal.value)
 const qualityStatuses = computed(() => {
@@ -271,7 +272,7 @@ onBeforeUnmount(() => {
 .source-row:last-child { border-bottom: 0; }
 .source-name { display: flex; align-items: center; gap: 8px; }
 .source-dot { width: 9px; height: 9px; border-radius: 50%; background: #98a2b3; }
-.source-api { background: #2f6bff; } .source-ui { background: #12b3a8; } .source-app { background: #7a5af8; } .source-perf { background: #f79009; }
+.source-api { background: #2f6bff; } .source-ui { background: #12b3a8; } .source-app { background: #7a5af8; } .source-perf { background: #f79009; } .source-ci { background: #475467; }
 .status-row { grid-template-columns: 112px 1fr 32px; }
 .status-row strong, .source-row strong { font-variant-numeric: tabular-nums; text-align: right; }
 .governance-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 16px; min-height: 112px; }

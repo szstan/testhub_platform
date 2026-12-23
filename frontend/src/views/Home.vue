@@ -65,6 +65,7 @@
 
       <h1 class="main-title">{{ $t('home.title') }}</h1>
       <p class="subtitle">{{ $t('home.subtitle') }}</p>
+      <WorkInbox v-if="userStore.user?.id" :key="userStore.user.id" :quality-enabled="qualityIntelligenceEnabled" />
 
       <div class="cards-container">
         <!-- AI用例生成 -->
@@ -231,6 +232,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '@/stores/user'
 import { useAppStore } from '@/stores/app'
+import WorkInbox from './WorkInbox.vue'
 import { track } from '@/utils/tracker'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { MagicStick, Link, Monitor, DataLine, Cpu, Setting, ChatDotRound, UserFilled, ArrowDown, Cellphone, Tickets, Select, Odometer, Connection, Document } from '@element-plus/icons-vue'

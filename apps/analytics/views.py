@@ -6,9 +6,11 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
+from drf_spectacular.utils import extend_schema
 
 from .models import AnalyticsEvent
 from .serializers import AnalyticsEventCreateSerializer
+from .openapi import ANALYTICS_EVENT_REQUEST_SCHEMA, AnalyticsEventCreatedSchemaSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,11 @@ class AnalyticsEventIngestView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [AnalyticsEventThrottle]
 
+    @extend_schema(
+        request=ANALYTICS_EVENT_REQUEST_SCHEMA,
+        responses={201: AnalyticsEventCreatedSchemaSerializer},
+        auth=[],
+    )
     def post(self, request):
         payload = request.data
         if isinstance(payload, dict) and isinstance(payload.get('events'), list):

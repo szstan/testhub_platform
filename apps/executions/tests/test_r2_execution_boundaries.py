@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from apps.api_testing.models import ApiCollection, ApiProject, ApiRequest
 from apps.executions.adapters import ApiExecutorAdapter
+from apps.executions.failure_intelligence import analyze_job_failures
 from apps.executions.models import (
     ExecutionAttempt,
     ExecutionEvent,
@@ -15,6 +16,7 @@ from apps.executions.models import (
     ExecutionQualityGateEvaluation,
     ExecutionSourceBinding,
 )
+from apps.executions.result_import import import_results
 from apps.executions.source_contract import (
     SourceBindingError,
     parse_source_id,
@@ -186,6 +188,17 @@ def test_viewer_cannot_write_failure_review_release_gate_or_events(settings):
     owner = User.objects.create_user(username='r2-action-owner')
     viewer = User.objects.create_user(username='r2-action-viewer')
     project = Project.objects.create(name='R2 job action project', owner=owner)
+    imported = import_results(
+        project=project,
+        payload=b'<testsuite><testcase name="checkout.login"><failure message="expected 200 actual 500"/></testcase></testsuite>',
+        result_format='junit',
+        external_run_id='r2-failure-review',
+        requested_by=owner,
+    )
+    review_job = imported.job
+    failure_cluster = analyze_job_failures(review_job)['clusters'][0]
+    case_key = failure_cluster['cases'][0]
+    signature = failure_cluster['signature']
     ProjectMember.objects.create(project=project, user=viewer, role='viewer')
     job = ExecutionJob.objects.create(project=project, source_type='api', requested_by=owner)
     baseline = ExecutionJob.objects.create(project=project, source_type='api', requested_by=owner)
@@ -200,8 +213,13 @@ def test_viewer_cannot_write_failure_review_release_gate_or_events(settings):
     initial_gate_result = job.quality_gate_result
 
     review_response = client.post(
-        f'/api/executions/jobs/{job.pk}/failure-review/',
-        {'case_key': 'checkout.login', 'signature': 'failure-signature', 'category': 'PRODUCT', 'note': 'viewer'},
+        f'/api/executions/jobs/{review_job.pk}/failure-review/',
+        {'case_key': case_key, 'signature': signature, 'category': 'PRODUCT', 'note': 'viewer'},
+        format='json',
+    )
+    suggestion_response = client.post(
+        f'/api/executions/jobs/{review_job.pk}/failure-suggestions/',
+        {'signature': signature},
         format='json',
     )
     gate_response = client.post(
@@ -218,10 +236,11 @@ def test_viewer_cannot_write_failure_review_release_gate_or_events(settings):
     job.refresh_from_db()
     observed = {
         'failure_review_status': review_response.status_code,
+        'failure_suggestion_status': suggestion_response.status_code,
         'release_gate_status': gate_response.status_code,
         'event_status': event_response.status_code,
         'compare_status': compare_response.status_code,
-        'failure_reviews': ExecutionFailureReview.objects.filter(job=job).count(),
+        'failure_reviews': ExecutionFailureReview.objects.filter(job=review_job).count(),
         'release_evaluations': ExecutionQualityGateEvaluation.objects.filter(job=job, stage='release').count(),
         'notification_events': ExecutionNotificationEvent.objects.filter(project=project, event_type='gate_failed').count(),
         'result_events': ExecutionEvent.objects.filter(job=job).count(),
@@ -231,6 +250,7 @@ def test_viewer_cannot_write_failure_review_release_gate_or_events(settings):
     }
     assert observed == {
         'failure_review_status': 403,
+        'failure_suggestion_status': 403,
         'release_gate_status': 403,
         'event_status': 403,
         'compare_status': 200,
@@ -244,23 +264,23 @@ def test_viewer_cannot_write_failure_review_release_gate_or_events(settings):
     }
 
     owner_review = owner_client.post(
-        f'/api/executions/jobs/{job.pk}/failure-review/',
-        {'case_key': 'checkout.login', 'signature': 'failure-signature', 'category': 'PRODUCT', 'note': 'owner'},
+        f'/api/executions/jobs/{review_job.pk}/failure-review/',
+        {'case_key': case_key, 'signature': signature, 'category': 'PRODUCT', 'note': 'owner'},
         format='json',
     )
     assert owner_review.status_code == 201
     viewer_review_update = client.post(
-        f'/api/executions/jobs/{job.pk}/failure-review/',
-        {'case_key': 'checkout.login', 'signature': 'failure-signature', 'category': 'TEST', 'note': 'viewer overwrite'},
+        f'/api/executions/jobs/{review_job.pk}/failure-review/',
+        {'case_key': case_key, 'signature': signature, 'category': 'TEST', 'note': 'viewer overwrite'},
         format='json',
     )
     assert viewer_review_update.status_code == 403
-    stored_review = ExecutionFailureReview.objects.get(job=job)
+    stored_review = ExecutionFailureReview.objects.get(job=review_job)
     assert stored_review.category == 'PRODUCT'
     assert stored_review.note == 'owner'
     owner_review_update = owner_client.post(
-        f'/api/executions/jobs/{job.pk}/failure-review/',
-        {'case_key': 'checkout.login', 'signature': 'failure-signature', 'category': 'TEST', 'note': 'owner update'},
+        f'/api/executions/jobs/{review_job.pk}/failure-review/',
+        {'case_key': case_key, 'signature': signature, 'category': 'TEST', 'note': 'owner update'},
         format='json',
     )
     assert owner_review_update.status_code == 200

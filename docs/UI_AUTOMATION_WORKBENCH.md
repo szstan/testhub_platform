@@ -52,7 +52,24 @@ broker 派发失败会记录到原执行的 dispatch 终态，不会被当作业
 
 目标 URL 默认采用项目基础 URL。UI 自动化沿用自身的网络限制，没有性能测试私网豁免。接口返回的目标上下文会移除凭据、查询串和片段。
 
-## API 兼容性
+## 页面对象、定位器影响和脚本修订
+
+页面对象管理页提供项目内的公共组件闭环：创建或编辑页面对象、关联同项目元素、调整方法名与顺序，并显式生成/复制代码。页面对象与元素的写入会校验项目一致；更改对象定义不会自动改写测试用例、套件、脚本或元素资产。
+
+元素列表的“关联影响范围”读取当前项目内保存的关系：`PageObjectElement.element`、`ScriptStep.target_element`、`ScriptStep.page_object` 经页面对象元素关系、`ScriptElementUsage.element`、`TestCaseStep.element`、`TestSuiteScript` 和 `TestSuiteTestCase`。页面、脚本、用例和套件均按同一个项目 ID 过滤。它不扫描脚本源码；内联定位器、外部导入代码、自由 JSON 参数、没有 `ScriptElementUsage` 行的代码使用、未保存改动和已删除关系均属于静态盲区。`ScriptElementUsage` 展示的是已保存记录，不保证覆盖手写代码。
+
+脚本通过创建 API 创建时记录初始快照；每次通过脚本更新 API 实际改变字段时，后端在同一事务内递增 `revision` 并记录前后快照及操作者；显式回滚也会创建新的修订，历史不会被覆盖。修订历史接口仅返回版本号、操作者、时间、变更字段和动作，不返回快照或脚本内容。回滚由界面先显示目标版本并要求确认；请求必须带所选历史行的 `history_id`、该行的 `previous_revision` 作为 `target_revision` 和打开历史时的 `expected_revision`。后端锁定当前脚本，核对历史行、脚本、项目及版本。缺少历史行 ID 或目标不一致返回 400，跨脚本历史行返回 404，当前版本已变化返回 409。旧客户端需同步升级。快照仅由服务端按项目权限使用，脚本代码不执行，回滚不触发测试，也不自动改写页面对象或其他资产。
+
+| 用途 | 路径 | 关键字段 |
+| --- | --- | --- |
+| 查询定位器引用 | `GET elements/{id}/impact/` | 当前项目内的页面对象、脚本、用例、套件及静态盲区 |
+| 查询脚本修订 | `GET test-scripts/{id}/revisions/` | `id`、`script_id`、版本、前一版本、动作、操作者、时间、变更字段；不含快照 |
+| 确认回滚 | `POST test-scripts/{id}/rollback/` | `history_id`、`target_revision`、`expected_revision`；成功后新增一版 |
+
+切换项目、页面对象或修订历史时只接纳当前请求结果。页面对象及其可选元素按项目逐页读取；读取失败时显示重试，不把未读完的列表冒充全部选项。
+
+历史快照保存在数据库中以支持真实恢复，但不通过 API 或界面返回其中的脚本文本。具有数据库直接读取能力的运维人员仍能访问表内容；该表不额外加密。
+
 
 | 用途 | 路径或约定 |
 | --- | --- |
@@ -69,7 +86,7 @@ broker 派发失败会记录到原执行的 dispatch 终态，不会被当作业
 
 ## 部署要求
 
-本次代码没有自动部署或应用生产迁移。上线时先安装更新后的后端依赖，再执行迁移并更新 Web 与 worker 进程。复审修复仅调整执行/读取/缓存逻辑，不增加 0007 之后的新迁移：
+本次代码没有自动部署或应用生产迁移。上线时先安装更新后的后端依赖，再执行迁移并更新 Web 与 worker 进程：
 
 ```bash
 python -m pip install -r requirements-prod.txt
@@ -77,13 +94,28 @@ python manage.py migrate ui_automation
 celery -A backend worker -l info -Q celery
 ```
 
-Windows 本地调试可给 worker 加 `--pool=solo`。两个新任务 `apps.ui_automation.tasks.execute_workbench_case` 和 `apps.ui_automation.tasks.execute_workbench_suite` 使用默认 `celery` 队列，需有可用 broker 和消费该队列的 worker。迁移 `0007_workbench_async_execution` 依赖 `0006_restore_case_failure_steps`，增加提交身份、快照、claim、取消与来源字段，并使用 MySQL 支持的普通复合唯一约束。
+Windows 本地调试可给 worker 加 `--pool=solo`。两个新任务 `apps.ui_automation.tasks.execute_workbench_case` 和 `apps.ui_automation.tasks.execute_workbench_suite` 使用默认 `celery` 队列，需有可用 broker 和消费该队列的 worker。迁移 `0007_workbench_async_execution` 依赖 `0006_restore_case_failure_steps`，增加提交身份、快照、claim、取消与来源字段，并使用 MySQL 支持的普通复合唯一约束。迁移 `0010_script_revision_history` 为脚本增加单调修订号及项目/脚本关联的前后快照历史表，历史快照不序列化到 API 响应。
 
 CSS 格式校验新增直接依赖 `cssselect2==0.8.0`；XPath 使用现有 `lxml`。缺少浏览器二进制时，准备检查和实时校验会报告不可用，不伪造成功。
+
+### Selenium 离线部署
+
+在实际执行任务的主机安装 `requirements-ui-optional.txt` 对应的 UI 依赖。Chrome 和 ChromeDriver 可由部署管理员提供匹配版本的本地二进制，Web 和 worker 需分别配置其所在机器上的绝对路径：
+
+```ini
+UI_CHROME_BINARY=/opt/testhub-browser/chrome-linux64/chrome
+UI_CHROMEDRIVER_PATH=/opt/testhub-browser/chromedriver-linux64/chromedriver
+```
+
+以上为示例，不会自动下载或安装。两项都未设置时沿用原有系统浏览器和驱动缓存；设置任意一项后必须同时提供两个有效可执行文件，否则拒绝启动，不回退到在线下载。只使用部署人员控制、运行账号不可改写的路径，不能通过项目、数据集或任务参数指定二进制。使用完整 Chrome 的无头模式；`chrome-headless-shell` 作为独立浏览器类型不会通过现有网络保护检查。
+
+这两个设置不授权运行 Selenium。项目权限、`UI_SELENIUM_COMPATIBILITY` 及原有管理员例外仍生效，统一 worker 在合并数据集参数后再次检查。私网测试仍须精确配置 `UI_ALLOWED_PRIVATE_CIDRS` 并启用相应私网选项；不得放开回环、链路本地或云元数据地址。
 
 ## 回归验证
 
 ```bash
+python .workflow/scratch/p1-quality/run_backend_tests.py apps/ui_automation/tests/test_reuse_impact_and_script_revisions.py apps/ui_automation/tests/test_authorization_boundaries.py apps/ui_automation/tests/test_locator_consistency.py --basetemp=.workflow/scratch/p1-quality/tmp-ui -q --tb=short
+node --test --test-concurrency=1 frontend/tests/ui-automation-components-revisions.test.mjs
 npm --prefix frontend run test:ui-workbench
 npm --prefix frontend run lint
 npm --prefix frontend run build

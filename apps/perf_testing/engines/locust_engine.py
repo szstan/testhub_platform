@@ -20,16 +20,31 @@ from .base import BaseEngine, EngineError
 from .workspace import make_run_dir
 
 LOCUSTFILE_TEMPLATE = '''"""由 TestHub 性能测试模块自动生成，请勿手工修改。"""
+import csv
 import json
+import os
 import random
 
-from locust import HttpUser, TaskSet, between, constant, task
+from locust import HttpUser, TaskSet, between, constant, events, task
+from locust.stats import PERCENTILES_TO_REPORT, StatsCSV
 
-SCENARIO = json.loads(r\'\'\'{scenario_json}\'\'\')
+SCENARIO = json.loads({scenario_json!r})
 STEPS = [s for s in SCENARIO["steps"] if s.get("enabled", True)]
 SETUP_STEPS = [s for s in STEPS if s.get("is_setup")]
 MAIN_STEPS = [s for s in STEPS if not s.get("is_setup")]
 VARIABLES = SCENARIO.get("variables") or []
+
+
+@events.init.add_listener
+def _capture_final_counts(environment, **kwargs):
+    # Locust writes --csv periodically. The last interval may never reach disk.
+    # quit fires after runner.quit(), unlike quitting which precedes it.
+    @environment.events.quit.add_listener
+    def _write_final_stats(**kwargs):
+        path = os.path.join(os.path.dirname(__file__), 'locust_final.csv')
+        with open(path + '.tmp', 'w', encoding='utf-8', newline='') as stream:
+            StatsCSV(environment, PERCENTILES_TO_REPORT).requests_csv(csv.writer(stream))
+        os.replace(path + '.tmp', path)
 
 
 def _render(text, ctx):
@@ -193,6 +208,7 @@ class LocustEngine(BaseEngine):
         self.process = None
         self._start_ts = None
         self._stop_reason = ''
+        self._final_csv = os.path.join(self.work_dir, 'locust_final.csv')
         # 采样状态（与 JMeterEngine 对齐，在 __init__ 初始化确保 _try_emit_sample 可独立调用）
         self._sample_interval = 3.0
         self._last_emit_ts = 0.0
@@ -259,6 +275,12 @@ class LocustEngine(BaseEngine):
         env = os.environ.copy()
         env['PYTHONUTF8'] = '1'
 
+        # Never reuse the final snapshot from an earlier run in this directory.
+        for path in (self._final_csv, f'{self.csv_prefix}_stats.csv'):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
         self.process = subprocess.Popen(
             cmd, cwd=self.work_dir,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -293,6 +315,14 @@ class LocustEngine(BaseEngine):
             else:
                 self.process.wait()
             self._duration = time.time() - self._start_ts if self._start_ts else 0.0
+        # Locust uses exit code 1 for failed requests. Preserve such results,
+        # but never turn a process failure with no samples into a green run.
+        if not self._stopping:
+            code = self.process.returncode
+            if code not in (0, 1) or not any(os.path.isfile(path) for path in (
+                self._final_csv, f'{self.csv_prefix}_stats.csv',
+            )):
+                raise EngineError(f'Locust 未完成有效采样（退出码 {code}）')
 
     def _try_emit_sample(self):
         """尝试从 Locust 的 stats_history.csv 读取增量聚合行并回调 on_sample。
@@ -356,13 +386,17 @@ class LocustEngine(BaseEngine):
         self._stop_reason = '收到停止指令'
         if self.process and self.process.poll() is None:
             try:
-                self.process.send_signal(signal.SIGTERM if graceful else signal.SIGKILL)
-            except Exception:  # noqa: BLE001
+                if graceful:
+                    self.process.terminate()
+                else:
+                    # Popen.kill also works on Windows, where SIGKILL is absent.
+                    self.process.kill()
+            except ProcessLookupError:
                 pass
 
     def collect(self):
         duration = getattr(self, '_duration', None) or (time.time() - self._start_ts if self._start_ts else 0)
-        stats_file = f'{self.csv_prefix}_stats.csv'
+        stats_file = self._final_csv if os.path.isfile(self._final_csv) else f'{self.csv_prefix}_stats.csv'
         history_file = f'{self.csv_prefix}_stats_history.csv'
         summary = {}
         request_stats = []
@@ -400,6 +434,12 @@ class LocustEngine(BaseEngine):
                             })
             except (OSError, csv.Error):
                 pass
+
+        if self.process is not None and not self._stopping:
+            if not summary.get('total_requests'):
+                raise EngineError('Locust 未采集到有效请求')
+            if self.process.returncode and not summary.get('failed_requests'):
+                raise EngineError(f'Locust 进程异常退出（退出码 {self.process.returncode}）')
 
         if not summary:
             summary = {

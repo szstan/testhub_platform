@@ -13,8 +13,8 @@
       </div>
     </div>
 
-    <el-alert v-if="projectsLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.script.messages.loadProjectsFailed')">
-      <el-button link type="primary" @click="loadProjects">{{ $t('testcase.retry') }}</el-button>
+    <el-alert v-if="scriptLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.script.messages.loadScriptsFailed')">
+      <el-button link type="primary" @click="loadScripts">{{ $t('testcase.retry') }}</el-button>
     </el-alert>
 
     <el-alert
@@ -26,14 +26,17 @@
     />
 
     <div class="main-content">
-      <el-table :data="scripts" stripe style="width: 100%">
+      <el-table :data="scripts" v-loading="scriptsLoading" stripe style="width: 100%">
         <el-table-column type="index" :label="$t('uiAutomation.script.index')" width="60" />
         <el-table-column :label="$t('uiAutomation.script.projectColumn')" width="150">
           <template #default="{ row }">
             {{ row.project?.name || $t('uiAutomation.script.unknownProject') }}
           </template>
         </el-table-column>
-        <el-table-column prop="name" :label="$t('uiAutomation.script.nameColumn')" min-width="300" show-overflow-tooltip />
+        <el-table-column prop="name" :label="$t('uiAutomation.script.nameColumn')" min-width="250" show-overflow-tooltip />
+        <el-table-column :label="$t('uiAutomation.script.revision')" width="90">
+          <template #default="{ row }">v{{ row.revision || 1 }}</template>
+        </el-table-column>
         <el-table-column :label="$t('uiAutomation.script.languageColumn')" width="100">
           <template #default="{ row }">
             <el-tag size="small" :type="row.language === 'python' ? 'success' : 'primary'">
@@ -53,25 +56,28 @@
             {{ formatTime(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column :label="$t('uiAutomation.script.operationColumn')" width="340" fixed="right">
+        <el-table-column :label="$t('uiAutomation.script.operationColumn')" width="420" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" text @click="viewScript(row)">
+            <el-button size="small" text :disabled="scriptsLoading" @click="viewScript(row)">
               <el-icon><View /></el-icon>
               {{ $t('uiAutomation.script.viewDetail') }}
             </el-button>
-            <el-button size="small" text @click="exportScript(row)">
+            <el-button size="small" text :disabled="scriptsLoading" @click="openRevisionHistory(row)">
+              {{ $t('uiAutomation.script.revisionHistory') }}
+            </el-button>
+            <el-button size="small" text :disabled="scriptsLoading" @click="exportScript(row)">
               <el-icon><Download /></el-icon>
               {{ $t('uiAutomation.script.export') }}
             </el-button>
-            <el-button size="small" text @click="editScript(row)">
+            <el-button size="small" text :disabled="scriptsLoading" @click="editScript(row)">
               <el-icon><Edit /></el-icon>
               {{ $t('uiAutomation.script.edit') }}
             </el-button>
-            <el-button size="small" text @click="renameScript(row)">
+            <el-button size="small" text :disabled="scriptsLoading" @click="renameScript(row)">
               <el-icon><EditPen /></el-icon>
               {{ $t('uiAutomation.script.rename') }}
             </el-button>
-            <el-button size="small" text type="danger" @click="deleteScript(row)">
+            <el-button size="small" text type="danger" :disabled="scriptsLoading" @click="deleteScript(row)">
               <el-icon><Delete /></el-icon>
               {{ $t('uiAutomation.script.delete') }}
             </el-button>
@@ -120,6 +126,44 @@
       </template>
     </el-dialog>
 
+    <!-- 脚本修订历史 -->
+    <el-dialog v-model="showRevisionDialog" :title="$t('uiAutomation.script.revisionHistory')" width="820px">
+      <el-alert type="info" :closable="false" show-icon :title="$t('uiAutomation.script.revisionHistoryNotice')" />
+      <el-alert v-if="revisionLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.script.messages.revisionLoadFailed')">
+        <el-button link type="primary" @click="openRevisionHistory(historyScript, revisionPage)">{{ $t('testcase.retry') }}</el-button>
+      </el-alert>
+      <el-table :data="scriptRevisions" v-loading="revisionLoading" style="width: 100%; margin-top: 16px">
+        <el-table-column :label="$t('uiAutomation.script.revision')" width="105">
+          <template #default="{ row }">v{{ row.revision }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('uiAutomation.script.revisionActionColumn')" width="110">
+          <template #default="{ row }">{{ $t(`uiAutomation.script.revisionAction.${row.action}`) }}</template>
+        </el-table-column>
+        <el-table-column prop="changed_by_name" :label="$t('uiAutomation.script.changedBy')" width="150" />
+        <el-table-column :label="$t('uiAutomation.script.changedFields')" min-width="180">
+          <template #default="{ row }">{{ row.changed_fields.join(', ') }}</template>
+        </el-table-column>
+        <el-table-column prop="created_at" :label="$t('uiAutomation.script.updateTime')" width="180">
+          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('uiAutomation.common.operation')" width="150" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="row.previous_revision" size="small" type="warning" @click="rollbackToRevision(row)">
+              {{ $t('uiAutomation.script.rollbackToRevision', { revision: row.previous_revision }) }}
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-if="revisionTotal > 100"
+        :current-page="revisionPage"
+        :page-size="100"
+        :total="revisionTotal"
+        layout="total, prev, pager, next"
+        @current-change="loadRevisionPage"
+      />
+    </el-dialog>
+
     <!-- 重命名对话框 -->
     <el-dialog v-model="showRenameDialog" :title="$t('uiAutomation.script.renameScript')" width="400px">
       <el-form :model="renameForm" label-width="80px">
@@ -164,7 +208,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, View, Edit, Delete, EditPen, Download } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
@@ -174,6 +218,8 @@ import {
   getUiProjects,
   getTestScripts,
   updateTestScript,
+  getTestScriptRevisions,
+  rollbackTestScript,
   deleteTestScript
 } from '@/api/ui_automation'
 import { loadUiProjectOptions } from '@/utils/ui-project-context.mjs'
@@ -187,19 +233,57 @@ const projects = ref([])
 const projectsLoadError = ref(false)
 const selectedProject = ref('')
 const scripts = ref([])
+const scriptsLoading = ref(false)
+const scriptLoadError = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+let scriptsRequestId = 0
+let revisionRequestId = 0
+let revisionGeneration = 0
+let editingProjectId = null
+let renameProjectId = null
 
 // 对话框控制
 const showDetailDialog = ref(false)
 const showRenameDialog = ref(false)
 const showEditDialog = ref(false)
+const showRevisionDialog = ref(false)
 
 // 当前操作的脚本
 const currentScript = ref(null)
 const editingScript = ref(null)
+const historyScript = ref(null)
+const scriptRevisions = ref([])
+const revisionLoading = ref(false)
+const revisionLoadError = ref(false)
+const revisionPage = ref(1)
+const revisionTotal = ref(0)
 const saving = ref(false)
+const isScriptInCurrentProject = script => {
+  const projectId = script?.project?.id ?? script?.project_id ?? script?.project
+  return selectedProject.value !== ''
+    && projectId != null
+    && String(projectId) === String(selectedProject.value)
+    && scripts.value.some(item => String(item.id) === String(script.id))
+}
+const invalidateRevisionHistory = () => {
+  revisionGeneration += 1
+  revisionRequestId += 1
+  revisionLoading.value = false
+}
+const isRevisionContextCurrent = context => Boolean(
+  showRevisionDialog.value
+  && revisionGeneration === context.generation
+  && String(selectedProject.value) === String(context.projectId)
+  && String(historyScript.value?.id) === String(context.scriptId)
+  && String(historyScript.value?.revision) === String(context.expectedRevision)
+  && revisionPage.value === context.page
+)
+
+watch(showRevisionDialog, visible => {
+  if (!visible) invalidateRevisionHistory()
+}, { flush: 'sync' })
 
 // 重命名表单
 const renameForm = reactive({
@@ -221,37 +305,57 @@ const loadProjects = async () => {
 
 // 加载脚本列表
 const loadScripts = async () => {
-  if (!selectedProject.value) {
-    scripts.value = []
-    total.value = 0
+  const requestId = ++scriptsRequestId
+  const projectId = selectedProject.value
+  const page = currentPage.value
+  const size = pageSize.value
+  const isCurrent = () => requestId === scriptsRequestId
+    && String(selectedProject.value) === String(projectId)
+    && currentPage.value === page
+    && pageSize.value === size
+
+  scripts.value = []
+  if (page === 1 || !projectId) total.value = 0
+  scriptLoadError.value = false
+  if (!projectId) {
+    scriptsLoading.value = false
     return
   }
 
+  scriptsLoading.value = true
   try {
-    const response = await getTestScripts({
-      project: selectedProject.value,
-      page: currentPage.value,
-      page_size: pageSize.value
-    })
+    const response = await getTestScripts({ project: projectId, page, page_size: size })
+    if (!isCurrent()) return
 
-    // 处理分页响应
-    if (response.data.results) {
-      scripts.value = response.data.results
-      total.value = response.data.count || 0
-    } else {
-      scripts.value = response.data
-      total.value = response.data.length
-    }
+    const body = response.data || {}
+    const rows = Array.isArray(body.results) ? body.results : (Array.isArray(body) ? body : [])
+    scripts.value = rows
+    total.value = Number(body.count ?? rows.length)
   } catch (error) {
+    if (!isCurrent()) return
+    if (page === 1) total.value = 0
+    scriptLoadError.value = true
     ElMessage.error(t('uiAutomation.script.messages.loadScriptsFailed'))
     console.error('获取脚本列表失败:', error)
+  } finally {
+    if (isCurrent()) scriptsLoading.value = false
   }
 }
 
 // 项目切换
 const onProjectChange = async () => {
   currentPage.value = 1
-  await loadScripts()
+  invalidateRevisionHistory()
+  showRevisionDialog.value = false
+  historyScript.value = null
+  scriptRevisions.value = []
+  currentScript.value = null
+  editingScript.value = null
+  showDetailDialog.value = false
+  showEditDialog.value = false
+  showRenameDialog.value = false
+  saving.value = false
+  return loadScripts()
 }
 
 // 页面大小改变
@@ -271,17 +375,112 @@ const goToScriptEditor = () => {
 }
 
 // 查看脚本详情
-const viewScript = (script) => {
-  currentScript.value = script
+const viewScript = script => {
+  if (!isScriptInCurrentProject(script) || scriptsLoading.value) return
+  currentScript.value = { ...script }
   showDetailDialog.value = true
 }
 
 const exportScript = script => {
-  if (script) downloadScriptFile(script)
+  if (isScriptInCurrentProject(script) && !scriptsLoading.value) downloadScriptFile(script)
 }
 
-// 编辑脚本
-const editScript = (script) => {
+const openRevisionHistory = async (script, page = 1) => {
+  if (!isScriptInCurrentProject(script)) return
+  const generation = ++revisionGeneration
+  const requestId = ++revisionRequestId
+  const history = { ...script, revision: script.revision || 1 }
+  const context = {
+    generation,
+    scriptId: script.id,
+    projectId: selectedProject.value,
+    expectedRevision: history.revision,
+    page,
+  }
+  historyScript.value = history
+  revisionPage.value = page
+  scriptRevisions.value = []
+  if (page === 1) revisionTotal.value = 0
+  revisionLoadError.value = false
+  showRevisionDialog.value = true
+  revisionLoading.value = true
+  try {
+    const response = await getTestScriptRevisions(script.id, { page, page_size: 100 })
+    if (!isRevisionContextCurrent(context) || requestId !== revisionRequestId) return
+    const body = response.data || {}
+    const rows = Array.isArray(body) ? body : (Array.isArray(body.results) ? body.results : [])
+    scriptRevisions.value = rows
+    revisionTotal.value = Array.isArray(body) ? rows.length : Number(body.count ?? rows.length)
+  } catch (error) {
+    if (!isRevisionContextCurrent(context) || requestId !== revisionRequestId) return
+    revisionLoadError.value = true
+    ElMessage.error(t('uiAutomation.script.messages.revisionLoadFailed'))
+    console.error('获取脚本修订历史失败:', error)
+  } finally {
+    if (isRevisionContextCurrent(context) && requestId === revisionRequestId) revisionLoading.value = false
+  }
+}
+
+const loadRevisionPage = page => {
+  if (historyScript.value && page !== revisionPage.value) return openRevisionHistory(historyScript.value, page)
+}
+
+const rollbackToRevision = async revision => {
+  const history = historyScript.value && { ...historyScript.value }
+  const context = history && {
+    generation: revisionGeneration,
+    scriptId: history.id,
+    projectId: selectedProject.value,
+    expectedRevision: history.revision,
+    page: revisionPage.value,
+  }
+  const displayedRow = scriptRevisions.value.find(row => String(row.id) === String(revision?.id))
+  if (!history || !isScriptInCurrentProject(history) || !displayedRow
+    || String(displayedRow.script_id) !== String(history.id)
+    || displayedRow.previous_revision !== revision.previous_revision) {
+    ElMessage.error(t('uiAutomation.script.messages.revisionMismatch'))
+    return
+  }
+  const frozenRow = { ...displayedRow }
+  const targetRevision = frozenRow.previous_revision
+  try {
+    await ElMessageBox.confirm(
+      t('uiAutomation.script.rollbackConfirm', { name: history.name, revision: targetRevision }),
+      t('uiAutomation.script.revisionHistory'),
+      { confirmButtonText: t('uiAutomation.common.confirm'), cancelButtonText: t('uiAutomation.common.cancel'), type: 'warning' }
+    )
+    const currentRow = scriptRevisions.value.find(row => String(row.id) === String(frozenRow.id))
+    if (!isRevisionContextCurrent(context) || !currentRow
+      || String(currentRow.script_id) !== String(history.id)
+      || currentRow.previous_revision !== targetRevision) return
+
+    const response = await rollbackTestScript(history.id, {
+      history_id: frozenRow.id,
+      target_revision: targetRevision,
+      expected_revision: history.revision,
+    })
+    if (!isRevisionContextCurrent(context)) return
+    const nextRevision = response.data.revision
+    ElMessage.success(t('uiAutomation.script.messages.rollbackSuccess', { revision: targetRevision }))
+    await loadScripts()
+    if (!isRevisionContextCurrent(context)) return
+    const updated = scripts.value.find(item => String(item.id) === String(history.id))
+    const nextHistory = { ...history, ...(updated || {}), revision: nextRevision }
+    historyScript.value = nextHistory
+    await openRevisionHistory(nextHistory)
+  } catch (error) {
+    if (error === 'cancel' || error === 'close' || !isRevisionContextCurrent(context)) return
+    if (error.response?.status === 409 || error.response?.data?.error === 'script_revision_conflict') {
+      ElMessage.error(t('uiAutomation.script.messages.rollbackConflict'))
+    } else {
+      ElMessage.error(t('uiAutomation.script.messages.rollbackFailed'))
+    }
+  }
+}
+
+const editScript = script => {
+  if (!isScriptInCurrentProject(script) || scriptsLoading.value) return
+  editingProjectId = selectedProject.value
   editingScript.value = { ...script }
   showDetailDialog.value = false
   showEditDialog.value = true
@@ -289,30 +488,32 @@ const editScript = (script) => {
 
 // 保存编辑的脚本
 const saveEditedScript = async () => {
-  if (!editingScript.value) return
+  const script = editingScript.value && { ...editingScript.value }
+  const projectId = editingProjectId
+  if (!script || String(projectId) !== String(selectedProject.value)) return
 
   try {
     saving.value = true
-
-    await updateTestScript(editingScript.value.id, {
-      content: editingScript.value.content
-    })
+    await updateTestScript(script.id, { content: script.content })
+    if (String(selectedProject.value) !== String(projectId) || String(editingScript.value?.id) !== String(script.id)) return
 
     ElMessage.success(t('uiAutomation.script.messages.saveSuccess'))
     showEditDialog.value = false
-
-    // 重新加载脚本列表
     await loadScripts()
   } catch (error) {
-    ElMessage.error(t('uiAutomation.script.messages.saveFailed'))
-    console.error('脚本保存失败:', error)
+    if (String(selectedProject.value) === String(projectId)) {
+      ElMessage.error(t('uiAutomation.script.messages.saveFailed'))
+      console.error('脚本保存失败:', error)
+    }
   } finally {
-    saving.value = false
+    if (String(selectedProject.value) === String(projectId)) saving.value = false
   }
 }
 
 // 重命名脚本
-const renameScript = (script) => {
+const renameScript = script => {
+  if (!isScriptInCurrentProject(script) || scriptsLoading.value) return
+  renameProjectId = selectedProject.value
   renameForm.scriptId = script.id
   renameForm.newName = script.name
   showRenameDialog.value = true
@@ -320,32 +521,36 @@ const renameScript = (script) => {
 
 // 确认重命名
 const confirmRename = async () => {
+  const scriptId = renameForm.scriptId
+  const projectId = renameProjectId
   if (!renameForm.newName.trim()) {
     ElMessage.warning(t('uiAutomation.script.messages.enterNewName'))
     return
   }
+  if (scriptId == null || String(projectId) !== String(selectedProject.value)) return
 
   try {
-    await updateTestScript(renameForm.scriptId, {
-      name: renameForm.newName
-    })
-
+    await updateTestScript(scriptId, { name: renameForm.newName })
+    if (String(selectedProject.value) !== String(projectId) || String(renameForm.scriptId) !== String(scriptId)) return
     ElMessage.success(t('uiAutomation.script.messages.renameSuccess'))
     showRenameDialog.value = false
-
-    // 重新加载脚本列表
     await loadScripts()
   } catch (error) {
-    ElMessage.error(t('uiAutomation.script.messages.renameFailed'))
-    console.error('重命名失败:', error)
+    if (String(selectedProject.value) === String(projectId)) {
+      ElMessage.error(t('uiAutomation.script.messages.renameFailed'))
+      console.error('重命名失败:', error)
+    }
   }
 }
 
 // 删除脚本
-const deleteScript = async (script) => {
+const deleteScript = async script => {
+  if (!isScriptInCurrentProject(script) || scriptsLoading.value) return
+  const frozenScript = { ...script }
+  const frozenProjectId = selectedProject.value
   try {
     await ElMessageBox.confirm(
-      t('uiAutomation.script.messages.deleteConfirm', { name: script.name }),
+      t('uiAutomation.script.messages.deleteConfirm', { name: frozenScript.name }),
       t('uiAutomation.script.messages.confirmDelete'),
       {
         confirmButtonText: t('uiAutomation.common.confirm'),
@@ -353,14 +558,14 @@ const deleteScript = async (script) => {
         type: 'warning'
       }
     )
+    if (String(selectedProject.value) !== String(frozenProjectId) || !isScriptInCurrentProject(frozenScript)) return
 
-    await deleteTestScript(script.id)
+    await deleteTestScript(frozenScript.id)
+    if (String(selectedProject.value) !== String(frozenProjectId)) return
     ElMessage.success(t('uiAutomation.script.messages.deleteSuccess'))
-
-    // 重新加载脚本列表
     await loadScripts()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close' && String(selectedProject.value) === String(frozenProjectId)) {
       ElMessage.error(t('uiAutomation.script.messages.deleteFailed'))
       console.error('删除失败:', error)
     }

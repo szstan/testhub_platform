@@ -646,7 +646,11 @@ class ComparisonBaselineTest(PerfTestBase):
     def _finished_execution(self, summary, status='COMPLETED'):
         ex = PerfExecution.objects.create(
             scenario=self.scenario, project=self.project, execution_no='C' + uuid.uuid4().hex,
-            status=status, trigger_type='MANUAL', summary=summary)
+            status=status, trigger_type='MANUAL', summary=summary,
+            load_snapshot={'_perf_observability': {
+                'environment_fingerprint': 'full-flow-test-environment',
+                'sample_interval': 1,
+            }})
         PerfMetricSample.objects.create(
             execution=ex, ts_offset=1, active_users=5, tps=summary.get('tps', 0),
             avg_rt=summary.get('avg_rt', 0), p90_rt=0, p95_rt=0, p99_rt=0,

@@ -9,6 +9,7 @@ from apps.defects.models import Defect
 
 class TestPlan(models.Model):
     """测试计划"""
+    __test__ = False
     name = models.CharField(max_length=200, verbose_name='计划名称')
     description = models.TextField(blank=True, verbose_name='计划描述')
     projects = models.ManyToManyField(Project, blank=True, related_name='test_plans', verbose_name='关联项目')
@@ -27,6 +28,7 @@ class TestPlan(models.Model):
 
 class TestRun(models.Model):
     """测试执行"""
+    __test__ = False
     STATUS_CHOICES = [
         ('untested', '未测试'),
         ('in_progress', '进行中'),
@@ -76,6 +78,7 @@ class TestRun(models.Model):
 
 class TestRunCase(models.Model):
     """测试执行用例"""
+    __test__ = False
     STATUS_CHOICES = [
         ('untested', '未测试'),
         ('passed', '通过'),
@@ -446,6 +449,9 @@ class ExecutionJob(models.Model):
         from .result_events import redact_result_payload
 
         dataset = self.dataset
+        if not self.dataset_snapshot:
+            from .datasets import ensure_dataset_available_for_new_use
+            ensure_dataset_available_for_new_use(dataset)
         variants = expand_dataset(dataset)
         snapshot = redact_result_payload({
             'dataset_id': dataset.pk,
@@ -1160,6 +1166,7 @@ class ExecutionDefectLink(models.Model):
 
 
 class TestCaseRevision(models.Model):
+    __test__ = False
     test_case = models.ForeignKey(TestCase, on_delete=models.CASCADE, related_name='revisions')
     revision = models.PositiveIntegerField()
     snapshot = models.JSONField(default=dict)
@@ -1218,9 +1225,18 @@ class ExecutionDataset(models.Model):
     matrix = models.JSONField(default=dict, blank=True)
     secret_refs = models.JSONField(default=list, blank=True)
     enabled = models.BooleanField(default=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='execution_datasets_created')
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def is_expired(self):
+        return self.expires_at is not None and self.expires_at <= timezone.now()
+
+    @property
+    def available_for_new_use(self):
+        return self.enabled and not self.is_expired
 
     class Meta:
         db_table = 'execution_datasets'
@@ -1237,6 +1253,7 @@ class ExecutionFixture(models.Model):
         ('cleaned', 'Cleaned'),
         ('skipped', 'Skipped'),
         ('failed', 'Failed'),
+        ('confirmed', 'Confirmed by operator'),
     )
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='execution_fixtures')
@@ -1249,12 +1266,41 @@ class ExecutionFixture(models.Model):
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='execution_fixtures_created')
     created_at = models.DateTimeField(default=timezone.now)
     cleaned_at = models.DateTimeField(null=True, blank=True)
+    cleanup_confirmed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'execution_fixtures'
         ordering = ['-created_at']
         constraints = [
             models.UniqueConstraint(fields=('project', 'run_id'), name='execution_fixture_project_run_uniq'),
+        ]
+
+
+class ExecutionFixtureAudit(models.Model):
+    ACTION_CHOICES = (
+        ('prepared', 'Fixture prepared'),
+        ('cleanup_confirmed', 'Cleanup confirmed by operator'),
+    )
+
+    fixture = models.ForeignKey(ExecutionFixture, on_delete=models.CASCADE, related_name='audits')
+    action = models.CharField(max_length=32, choices=ACTION_CHOICES)
+    references = models.JSONField(default=dict, blank=True)
+    note = models.TextField(blank=True, default='')
+    external_action_performed = models.BooleanField(default=False)
+    actor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='execution_fixture_audits',
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'execution_fixture_audits'
+        ordering = ['-created_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(fields=('fixture', 'action'), name='execution_fixture_audit_action_uniq'),
         ]
 
 
@@ -1544,10 +1590,45 @@ class ExecutionFailureReview(models.Model):
             models.UniqueConstraint(fields=('job', 'case_key', 'signature'), name='execution_failure_review_key_uniq'),
         ]
         indexes = [models.Index(fields=('job', 'category'), name='exec_failure_job_cat_idx')]
+class ExecutionFailureReviewAudit(models.Model):
+    """Append-only human classification history for one failure cluster member."""
+
+    review = models.ForeignKey(
+        ExecutionFailureReview,
+        on_delete=models.CASCADE,
+        related_name='audit_entries',
+    )
+    action = models.CharField(max_length=16, choices=(('created', 'Created'), ('updated', 'Updated')))
+    previous_category = models.CharField(max_length=32, blank=True, default='')
+    category = models.CharField(max_length=32, choices=ExecutionFailureReview.CATEGORY_CHOICES)
+    note = models.TextField(blank=True, default='')
+    actor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='execution_failure_review_audits',
+    )
+    ai_suggestion = models.ForeignKey(
+        'ExecutionAISuggestion',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='failure_review_audits',
+    )
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'execution_failure_review_audits'
+        ordering = ['-created_at', '-pk']
+        indexes = [
+            models.Index(fields=('review', '-created_at'), name='exec_fail_rev_audit_idx'),
+        ]
 
 
 class ExecutionAISuggestion(models.Model):
-    """Redacted, deterministic AI suggestion record requiring human review."""
+    """Redacted model advice that must be reviewed by a human."""
 
     STATUS_CHOICES = (
         ('proposed', 'Proposed'),
@@ -1677,6 +1758,7 @@ Artifact = ExecutionArtifact
 __all__ = [
     'Artifact',
     'Attempt',
+    'ExecutionFailureReviewAudit',
     'ExecutionAISuggestion',
     'ExecutionAISuggestionAudit',
     'ExecutionArtifact',
@@ -1687,6 +1769,7 @@ __all__ = [
     'ExecutionDefectLink',
     'ExecutionEvent',
     'ExecutionFixture',
+    'ExecutionFixtureAudit',
     'ExecutionJob',
     'ExecutionPluginManifest',
     'ExecutionProfile',

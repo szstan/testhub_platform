@@ -23,6 +23,9 @@ class PerfTestingConfig(AppConfig):
         # runserver 自动重载会启动两个进程，只在真正的工作进程执行
         if os.environ.get('RUN_MAIN') == 'false':
             return
+        # Generating an API specification is read-only, even on a populated DB.
+        if sys.argv[1:2] == ['spectacular']:
+            return
         # 迁移/收集静态等管理命令不做自愈
         argv = ' '.join(sys.argv)
         for skip in ('makemigrations', 'migrate', 'collectstatic', 'run_perf_execution', 'shell'):

@@ -106,6 +106,7 @@ test('failure cluster history remains visible when project options fail', async 
     '@/utils/api': { default: { get: async () => { throw new Error('project directory offline') } } },
     '@/api/quality-intelligence': {
       getQualityFailureClusters: async () => ({ data: { count: 1, results: [{ id: 1, source_type: 'API', project_type: 'PROJECT', project_id: '1', signature: 'visible cluster' }] } }),
+      getQualityFailureClusterHistory: async () => { throw new Error('Unexpected detail request') },
       assignQualityFailureCluster: async () => ({}), mapQualityFailureClusterProject: async () => ({}),
       createQualityFailureDefect: async () => ({}), linkQualityFailureDefect: async () => ({})
     }

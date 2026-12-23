@@ -12,10 +12,14 @@ from apps.users.models import User
 @pytest.fixture
 def catalogue(db):
     admin = User.objects.create_user(username='device-roster-admin', is_staff=True)
-    devices = AppDevice.objects.bulk_create([
-        AppDevice(device_id=f'synthetic-roster-{index}', status='online')
-        for index in range(101)
+    device_ids = [f'synthetic-roster-{index}' for index in range(101)]
+    AppDevice.objects.bulk_create([
+        AppDevice(device_id=device_id, status='online') for device_id in device_ids
     ])
+    devices = list(
+        AppDevice.objects.filter(device_id__in=device_ids).order_by('pk')
+    )
+    assert len(devices) == len(device_ids)
     client = APIClient()
     client.force_authenticate(user=admin)
     return admin, devices, client

@@ -80,6 +80,11 @@ export default {
     retry: 'Retry'
   },
   home: {
+    inbox: {
+      title: 'My workspace', plans: 'Active plans assigned to me', reviews: 'Awaiting my review', assigned: 'My open assignments', verify: 'My defects awaiting verification',
+      failed: 'Failed or blocked in visible projects (7d)', severe: 'Severe defects in managed projects', unassigned: 'New or reopened without an owner', queued: 'Queued jobs',
+      error: 'Cannot load workspace. Retry', refresh: 'Refresh', decisions: 'Release evidence', maintenance: 'Automation maintenance', devices: 'Devices',
+    },
     // Header
     user: 'User',
     logout: 'Logout',

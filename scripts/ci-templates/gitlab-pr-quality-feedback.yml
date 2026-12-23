@@ -1,0 +1,64 @@
+# Include only from a protected, independently reviewed ref. Deny protected
+# sources, forks, merged-result pipelines and missing protection metadata.
+testhub-pr-quality-feedback:
+  stage: test
+  image: python:3.12-bookworm
+  tags: [saas-linux-small-amd64]
+  timeout: 45m
+  inherit:
+    variables: false
+  rules:
+    - if: >-
+        $TESTHUB_PR_FEEDBACK_ENABLED == "true" &&
+        $CI_PIPELINE_SOURCE == "merge_request_event" &&
+        $CI_MERGE_REQUEST_EVENT_TYPE == "detached" &&
+        $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID &&
+        $CI_MERGE_REQUEST_PROJECT_ID == $CI_PROJECT_ID &&
+        $CI_MERGE_REQUEST_SOURCE_BRANCH_PROTECTED == "false" &&
+        $CI_MERGE_REQUEST_TARGET_BRANCH_PROTECTED == "true" &&
+        $CI_COMMIT_REF_PROTECTED == "false"
+    - when: never
+  variables:
+    GIT_DEPTH: '0'
+    GIT_STRATEGY: clone
+    GIT_SUBMODULE_STRATEGY: none
+  dependencies: []
+  cache: []
+  script:
+    - |
+      set -euo pipefail
+      umask 022
+      test "$CI_MERGE_REQUEST_SOURCE_BRANCH_PROTECTED" = false
+      test "$CI_MERGE_REQUEST_TARGET_BRANCH_PROTECTED" = true
+      test "$CI_COMMIT_REF_PROTECTED" = false
+      test "$CI_MERGE_REQUEST_SOURCE_PROJECT_ID" = "$CI_PROJECT_ID"
+      test "$CI_MERGE_REQUEST_PROJECT_ID" = "$CI_PROJECT_ID"
+      [[ "$CI_MERGE_REQUEST_DIFF_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+      git merge-base --is-ancestor "$CI_MERGE_REQUEST_DIFF_BASE_SHA" HEAD
+      git check-ref-format "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+      git merge-base --is-ancestor "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "refs/remotes/origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+      # Never use files supplied by the MR as the policy, validator or install list.
+      isolated="$(mktemp -d)"
+      mkdir "$isolated/policy" "$isolated/home"
+      git archive "$CI_MERGE_REQUEST_DIFF_BASE_SHA" | tar -xf - -C "$isolated/policy"
+      mkdir "$CI_PROJECT_DIR/.ci-quality-loop"
+      cd "$isolated/policy"
+      clean=(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$isolated/home")
+      "${clean[@]}" python -I -m pip install --isolated -r requirements-prod.txt
+      rc=0
+      "${clean[@]}" python -I scripts/ci_pr_guard.py \
+        --platform gitlab --candidate "$CI_PROJECT_DIR" --repository "$CI_PROJECT_PATH" \
+        --run-id "$CI_PIPELINE_ID" --attempt "$CI_JOB_ID" --sha "$CI_COMMIT_SHA" \
+        --results-dir "$isolated/results" --summary-file "$isolated/results/feedback-summary.md" \
+        --template "${TESTHUB_PR_FEEDBACK_TEMPLATE:-}" || rc=$?
+      cp "$isolated/results/"{junit.xml,run-state.json,feedback-summary.md} "$CI_PROJECT_DIR/.ci-quality-loop/"
+      exit "$rc"
+  artifacts:
+    when: always
+    reports:
+      junit: .ci-quality-loop/junit.xml
+    paths:
+      - .ci-quality-loop/junit.xml
+      - .ci-quality-loop/run-state.json
+      - .ci-quality-loop/feedback-summary.md
+    expire_in: 14 days

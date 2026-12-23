@@ -94,14 +94,23 @@ async function reviewPage(t, query, get, post = async () => ({ data: {} })) {
   const route = reactive({ query })
   const h = await loadSfcSetup('src/views/executions/FailureReview.vue', {
     'vue-router': { useRoute: () => route },
-    '@/utils/api': { default: { get, post } },
+    '@/utils/api': { default: { get } },
+    '@/api/executions.js': {
+      getExecutionFailureAnalysis: id => get(`/executions/jobs/${id}/failure-analysis/`),
+      getExecutionFailureCases: (id, params) => get(`/executions/jobs/${id}/failure-cases/`, { params }),
+      createExecutionFailureSuggestion: (id, signature) => post(`/executions/jobs/${id}/failure-suggestions/`, { signature }),
+      saveExecutionFailureReview: (id, data) => post(`/executions/jobs/${id}/failure-review/`, data),
+    },
   })
   t.after(h.dispose)
   return { ...h, route }
 }
-const reviewResponse = path => path.endsWith('/failure-analysis/')
-  ? { data: { clusters: [{ signature: 'fixture', category: 'PRODUCT', cases: ['case-1'] }] } }
-  : { data: { id: Number(path.split('/').filter(Boolean).at(-1)), can_write: true } }
+const reviewResponse = path => {
+  const id = Number(path.match(/jobs\/(\d+)/)?.[1])
+  return path.endsWith('/failure-analysis/')
+    ? { data: { job_id: id, ai_available: false, ai_unavailable_reason: 'disabled', clusters: [{ signature: 'fixture', category: 'PRODUCT', case_count: 1, cases: ['case-1'], human_review: { reviewed_case_count: 0, case_count: 1, complete: false, category: '' }, ai_suggestion: null }] } }
+    : { data: { id, can_write: true } }
+}
 
 test('failure review consumes a job query and preserves read-only feedback access', async t => {
   const requested = []

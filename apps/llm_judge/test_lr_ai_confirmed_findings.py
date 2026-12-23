@@ -310,5 +310,11 @@ def test_ai_migrations_follow_the_current_app_graph():
     assert loader.disk_migrations[judge_node].dependencies == [
         ('llm_judge', '0004_judgebatch_worker_heartbeat_at_and_more'),
     ]
-    assert loader.graph.leaf_nodes('assistant') == [assistant_node]
+    assistant_latest = ('assistant', '0005_assistantsession_unique_key')
+    assert loader.graph.leaf_nodes('assistant') == [assistant_latest]
+    assert loader.disk_migrations[('assistant', '0004_assistantsession_delivery_claim')].dependencies == [assistant_node]
+    assert loader.disk_migrations[assistant_latest].dependencies == [
+        ('assistant', '0004_assistantsession_delivery_claim'),
+    ]
+    assert assistant_node in loader.graph.forwards_plan(assistant_latest)
     assert loader.graph.leaf_nodes('llm_judge') == [judge_node]

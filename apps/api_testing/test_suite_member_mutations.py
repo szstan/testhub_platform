@@ -120,6 +120,34 @@ def test_direct_request_member_creation_is_not_a_supported_route(graph):
     assert result.status_code == 405
 
 
+def test_legacy_client_migration_rejects_cross_project_batch_and_preserves_member_edits(graph):
+    suite = Suite.objects.create(project=graph.project, name='Migration', created_by=graph.owner)
+    old = '/api/api-testing/test-suite-requests/'
+    new = f'/api/api-testing/test-suites/{suite.pk}/add-requests/'
+    legacy_body = {'test_suite': suite.pk, 'request': graph.definition.pk, 'order': 0}
+    assert graph.client.post(old, legacy_body, format='json').status_code == 405
+    other = ApiProject.objects.create(name='Other', owner=graph.owner, project_type='HTTP')
+    foreign = ApiRequest.objects.create(
+        name='Other request', collection=ApiCollection.objects.create(project=other, name='Other'),
+        method='GET', url='https://example.test/other', created_by=graph.owner,
+    )
+    mixed = {'request_ids': [graph.definition.pk, foreign.pk]}
+    assert graph.client.post(new, mixed, format='json').status_code == 400
+    assert not Member.objects.filter(test_suite=suite).exists()
+    valid = {'request_ids': [graph.definition.pk]}
+    assert graph.client.post(new, valid, format='json').status_code == 200
+    member = Member.objects.get(test_suite=suite)
+    detail = f'{old}{member.pk}/'
+    assert graph.client.patch(detail, {'enabled': False}, format='json').status_code == 200
+    assert graph.client.post(new, valid, format='json').status_code == 200
+    retained = Member.objects.get(test_suite=suite)
+    assert (retained.pk, retained.request_id, retained.order, retained.enabled) == (
+        member.pk, graph.definition.pk, 0, False,
+    )
+    assert graph.client.delete(detail).status_code == 204
+    assert not Member.objects.filter(test_suite=suite).exists()
+
+
 def test_duplicate_suite_copies_mixed_membership_state_and_environment(graph):
     environment = Environment.objects.create(
         name='QA environment', scope='LOCAL', variables={'base_url': 'https://qa.example.test'},

@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from apps.projects.access import user_can_write_project, writable_projects
 from apps.projects.models import Project
 from .models import TestCase, TestCaseStep, TestCaseAttachment, TestCaseComment, TestCaseImportRecord, TestCaseSyncProfile
@@ -38,14 +39,21 @@ class TestCaseCommentCreateSerializer(serializers.ModelSerializer):
         fields = ('content',)
 
 
+@extend_schema_serializer(component_name='TestCaseProjectSummary')
 class ProjectSimpleSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
     can_write = serializers.SerializerMethodField()
 
+    @extend_schema_field(serializers.BooleanField)
     def get_can_write(self, obj):
         request = self.context.get('request')
         return bool(request and user_can_write_project(request.user, obj))
+
+class TestCaseListUserSummarySerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    username = serializers.CharField()
+
 
 class TestCaseSerializer(serializers.ModelSerializer):
     author = UserDirectorySerializer(read_only=True)
@@ -61,6 +69,7 @@ class TestCaseSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['id', 'created_at', 'updated_at']
 
+    @extend_schema_field(VersionSimpleSerializer(many=True))
     def get_versions(self, obj):
         versions = obj.versions.filter(projects__id=obj.project_id).distinct()
         return VersionSimpleSerializer(versions, many=True, context=self.context).data
@@ -103,12 +112,15 @@ class TestCaseListSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
         list_serializer_class = TestCaseListBatchSerializer
 
-    def get_author(self, obj):
+    @extend_schema_field(TestCaseListUserSummarySerializer(allow_null=True))
+    def get_author(self, obj) -> dict[str, int | str] | None:
         return {'id': obj.author.id, 'username': obj.author.username} if obj.author else None
     
-    def get_assignee(self, obj):
+    @extend_schema_field(TestCaseListUserSummarySerializer(allow_null=True))
+    def get_assignee(self, obj) -> dict[str, int | str] | None:
         return {'id': obj.assignee.id, 'username': obj.assignee.username} if obj.assignee else None
     
+    @extend_schema_field(ProjectSimpleSerializer(allow_null=True))
     def get_project(self, obj):
         request = self.context.get('request')
         writable_ids = self.context.get(TestCaseListBatchSerializer.permission_context_key)
@@ -123,6 +135,7 @@ class TestCaseListSerializer(serializers.ModelSerializer):
             'can_write': can_write,
         } if obj.project else None
     
+    @extend_schema_field(VersionSimpleSerializer(many=True))
     def get_versions(self, obj):
         return [
             {'id': version.id, 'name': version.name, 'is_baseline': version.is_baseline}
@@ -222,7 +235,7 @@ class TestCaseImportRecordDetailSerializer(TestCaseImportRecordListSerializer):
             'failure_details', 'failure_report_file', 'failure_report_url'
         ]
 
-    def get_failure_report_url(self, obj):
+    def get_failure_report_url(self, obj) -> str | None:
         if obj.failure_report_file:
             return obj.failure_report_file.url
         return None
@@ -271,7 +284,7 @@ class TestCaseSyncProfileSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'token_env_ref': str(exc)}) from exc
         return super().validate(attrs)
 
-    def get_secret_configured(self, obj):
+    def get_secret_configured(self, obj) -> bool:
         import os
         if not obj.token_env_ref:
             return False

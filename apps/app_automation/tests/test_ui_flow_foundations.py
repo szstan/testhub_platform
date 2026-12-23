@@ -520,6 +520,25 @@ def test_sensitive_input_failure_does_not_capture_automatic_screenshot(tmp_path)
     assert 'private-fixture-value' not in str(attach.call_args)
 
 
+def test_legacy_later_step_cannot_capture_sensitive_screen(tmp_path):
+    runner = make_runner(tmp_path)
+    runner.appium_driver = None
+    with (
+        patch.object(flow_module, 'ALLURE_AVAILABLE', True),
+        patch.object(flow_module.allure, 'attach') as attach,
+        patch.object(flow_module, 'snapshot') as snapshot,
+        patch.object(runner, '_visual_mutate'),
+    ):
+        runner.run([{'type': 'text', 'config': {'sensitive': True, 'text': 'synthetic'}}],
+                   runtime={'retry_times': 0, 'stop_on_error': True})
+        assert runner._appium_screen_sensitive
+        runner._attach_allure('later-error', {'type': 'click'})
+        runner._action_screenshot({'name': 'explicit'})
+        assert runner._capture_screenshot('direct') is None
+    snapshot.assert_not_called()
+    attach.file.assert_not_called()
+
+
 def test_regex_timeout_is_bounded_and_sanitized():
     with patch.object(flow_module.bounded_regex, 'search', side_effect=TimeoutError('private text')):
         with pytest.raises(ValueError, match='time limit') as error:

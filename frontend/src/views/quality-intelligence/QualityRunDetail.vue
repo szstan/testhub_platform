@@ -6,7 +6,7 @@
         <div>
           <p class="eyebrow">{{ t('qualityIntelligence.runDetail.eyebrow') }}</p>
           <h1>{{ t('qualityIntelligence.runDetail.title') }} #{{ run?.id || route.params.id }}</h1>
-          <p class="subtitle">{{ run?.source_type || '-' }} · {{ run?.source_execution_id || '-' }}</p>
+          <p class="subtitle">{{ sourceLabel(run?.source_type) }} · {{ run?.source_execution_id || '-' }}</p>
         </div>
       </div>
       <div class="header-actions">
@@ -27,7 +27,7 @@
           <el-card shadow="never" class="section-card overview-card">
             <template #header>{{ t('qualityIntelligence.runDetail.overview') }}</template>
             <div class="metadata-grid">
-              <div><span>{{ t('qualityIntelligence.table.source') }}</span><strong>{{ run.source_type }} / {{ run.source_scope }}</strong></div>
+              <div><span>{{ t('qualityIntelligence.table.source') }}</span><strong>{{ sourceLabel(run.source_type) }} / {{ run.source_scope }}</strong></div>
               <div><span>{{ t('qualityIntelligence.table.project') }}</span><strong>{{ run.project_type }} / {{ run.project_id || '-' }}</strong></div>
               <div><span>{{ t('qualityIntelligence.runDetail.sourceAsset') }}</span><strong>{{ run.source_asset_name || run.source_asset_id || '-' }}</strong></div>
               <div><span>{{ t('qualityIntelligence.runDetail.environment') }}</span><strong>{{ run.environment_fingerprint || '-' }}</strong></div>
@@ -146,6 +146,7 @@ let detailGeneration = 0
 const recomputing = ref(false)
 const error = ref('')
 const rowsFrom = payload => payload?.results || payload?.items || (Array.isArray(payload) ? payload : [])
+const sourceLabel = source => source ? t(`qualityIntelligence.source.${source}`, source) : '-'
 const statusLabel = status => t(`qualityIntelligence.status.${status}`, status)
 const statusType = status => ({ INGESTED: 'success', PARTIAL: 'warning', FAILED: 'danger', SOURCE_MISSING: 'info' }[status] || 'info')
 const outcomeLabel = outcome => t(`qualityIntelligence.outcome.${outcome}`, outcome)

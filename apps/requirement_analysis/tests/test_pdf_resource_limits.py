@@ -2,6 +2,7 @@ from io import BytesIO
 from pathlib import Path
 import subprocess
 import sys
+import time
 import zlib
 
 import pytest
@@ -58,6 +59,19 @@ def test_valid_pdf_is_extracted_in_child_process(tmp_path):
     text = DocumentProcessor.extract_text_from_pdf(str(path))
 
     assert 'Login requires valid credentials.' in text
+
+
+def test_pdf_worker_does_not_inherit_large_locale_maps(tmp_path, monkeypatch):
+    monkeypatch.setenv('LC_ALL', 'zh_CN.UTF-8')
+    monkeypatch.setenv('LC_CTYPE', 'zh_CN.UTF-8')
+    monkeypatch.setenv('LANG', 'zh_CN.UTF-8')
+    env = pdf_worker._worker_environment()
+    if pdf_worker.os.name == 'posix':
+        assert env['LANG'] == env['LC_ALL'] == 'C'
+        assert 'LC_CTYPE' not in env
+    path = tmp_path / '需求说明-验收.pdf'
+    path.write_bytes(make_pdf('Unicode path'))
+    assert 'Unicode path' in DocumentProcessor.extract_text_from_pdf(str(path))
 
 
 def test_pdf_page_and_text_caps_are_enforced(settings, tmp_path):
@@ -156,8 +170,14 @@ def test_small_compressed_pdf_expansion_is_bounded_by_worker_timeout(tmp_path, s
     settings.REQUIREMENT_PDF_MAX_TEXT_CHARS = 128
     settings.REQUIREMENT_PDF_TIMEOUT_SECONDS = 1
 
-    from PyPDF2 import PdfWriter
-    from PyPDF2.generic import DictionaryObject, EncodedStreamObject, NameObject
+    try:
+        from pypdf import PdfWriter
+        from pypdf.generic import DictionaryObject, EncodedStreamObject, NameObject
+    except ModuleNotFoundError as exc:
+        if exc.name != 'pypdf':
+            raise
+        from PyPDF2 import PdfWriter
+        from PyPDF2.generic import DictionaryObject, EncodedStreamObject, NameObject
 
     writer = PdfWriter()
     writer.add_blank_page(width=72, height=72)
@@ -183,8 +203,17 @@ def test_small_compressed_pdf_expansion_is_bounded_by_worker_timeout(tmp_path, s
         writer.write(output)
 
     assert path.stat().st_size < 100_000
-    with pytest.raises(DocumentExtractionError, match='超时|资源限制'):
+    limits = pdf_processing_limits()
+    assert limits['timeout_seconds'] == 1 and limits['max_text_chars'] == 128
+    # A faster parser may finish decoding before the wall-clock limit. It must
+    # still reject the expanded text, never return it or a truncated preview.
+    started = time.monotonic()
+    with pytest.raises(DocumentExtractionError) as rejected:
         DocumentProcessor.extract_text_from_pdf(str(path))
+    elapsed = time.monotonic() - started
+    assert str(rejected.value) in {'PDF文本提取超时', 'PDF解析资源限制已触发', '提取文本长度超过限制'}
+    # Include bounded process startup and teardown overhead on slow CI hosts.
+    assert elapsed < limits['timeout_seconds'] + 5
 
 
 @pytest.mark.django_db

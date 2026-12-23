@@ -138,10 +138,10 @@ class MonitorCheckLogSerializer(serializers.ModelSerializer):
         data['error_message'] = redact_probe_message(data.get('error_message') or '')
         return data
 
-    def get_target_name(self, obj):
+    def get_target_name(self, obj) -> str:
         return obj.target.name if obj.target else ''
 
-    def get_type(self, obj):
+    def get_type(self, obj) -> str:
         return obj.target.type if obj.target else ''
 
 
@@ -173,8 +173,8 @@ class AlertEventSerializer(serializers.ModelSerializer):
         data['send_detail'] = redact_probe_detail(data.get('send_detail') or [])
         return data
 
-    def get_target_name(self, obj):
+    def get_target_name(self, obj) -> str:
         return obj.target.name if obj.target else ''
 
-    def get_acknowledged_by_username(self, obj):
+    def get_acknowledged_by_username(self, obj) -> str:
         return obj.acknowledged_by.username if obj.acknowledged_by else ''

@@ -29,6 +29,15 @@ from rest_framework.views import APIView
 from rest_framework.generics import ListAPIView
 from drf_spectacular.utils import extend_schema_view, extend_schema
 
+from .openapi import (
+    McpActionErrorResponseSerializer,
+    McpApproveResponseSerializer,
+    McpConfigResponseSerializer,
+    McpRejectResponseSerializer,
+    McpToolCatalogResponseSerializer,
+    McpToolDetailResponseSerializer,
+)
+
 from .confirm import ConfirmError, approve_pending, reject_pending
 from .models import McpCallLog, McpPendingConfirm
 from .registry import CATEGORY_ORDER, TOOL_REGISTRY, catalog_summary, get_tool_meta
@@ -112,6 +121,7 @@ class McpToolCatalogView(APIView):
     """工具目录：汇总（总数/分类计数/近 7 天调用量）+ 全量工具列表。"""
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(request=None, responses={200: McpToolCatalogResponseSerializer})
     def get(self, request):
         schemas = _tool_input_schemas()
         stats = _tool_stats()
@@ -128,6 +138,10 @@ class McpToolDetailView(APIView):
     """单工具详情：目录字段 + 完整描述。"""
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=None,
+        responses={200: McpToolDetailResponseSerializer, 404: McpActionErrorResponseSerializer},
+    )
     def get(self, request, name):
         meta = get_tool_meta(name)
         if meta is None:
@@ -146,6 +160,10 @@ class McpConnectionConfigView(APIView):
     """
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=None,
+        responses={200: McpConfigResponseSerializer, 403: McpActionErrorResponseSerializer},
+    )
     def get(self, request):
         if not getattr(settings, 'MCP_ENABLED', True):
             return Response({'error': 'MCP Server 已被管理员关闭（settings.MCP_ENABLED=False）'},
@@ -225,6 +243,8 @@ class McpCallLogListView(ListAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return McpCallLog.objects.none()
         qs = McpCallLog.objects.select_related('user')
         if not _is_privileged(self.request.user):
             qs = qs.filter(user=self.request.user)
@@ -255,6 +275,9 @@ class McpPendingListView(ListAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
+        # Introspecting schema metadata must never expire pending operations.
+        if getattr(self, 'swagger_fake_view', False):
+            return McpPendingConfirm.objects.none()
         McpPendingConfirm.objects.filter(
             status='pending', expires_at__lt=timezone.now(),
         ).update(status='expired')
@@ -292,6 +315,15 @@ class _PendingActionView(APIView):
 class McpPendingApproveView(_PendingActionView):
     """手动批准：服务端直接触发该危险操作执行。"""
 
+    @extend_schema(
+        request=None,
+        responses={
+            200: McpApproveResponseSerializer,
+            400: McpActionErrorResponseSerializer,
+            403: McpActionErrorResponseSerializer,
+            404: McpActionErrorResponseSerializer,
+        },
+    )
     def post(self, request, pk):
         pending, err = self._get_pending(request, pk, independent_approval=True)
         if err:
@@ -307,6 +339,15 @@ class McpPendingApproveView(_PendingActionView):
 class McpPendingRejectView(_PendingActionView):
     """手动拒绝：confirm 令牌作废。"""
 
+    @extend_schema(
+        request=None,
+        responses={
+            200: McpRejectResponseSerializer,
+            400: McpActionErrorResponseSerializer,
+            403: McpActionErrorResponseSerializer,
+            404: McpActionErrorResponseSerializer,
+        },
+    )
     def post(self, request, pk):
         pending, err = self._get_pending(request, pk)
         if err:

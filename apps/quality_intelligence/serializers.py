@@ -404,7 +404,9 @@ class QualityBaselineSerializer(PublicModelSerializer):
 
 
 class QualityBaselineWriteSerializer(serializers.Serializer):
-    source_type = serializers.ChoiceField(choices=QualitySourceType.choices)
+    source_type = serializers.ChoiceField(
+        choices=[choice for choice in QualitySourceType.choices if choice[0] != QualitySourceType.CI]
+    )
     project_type = serializers.CharField(max_length=64)
     project_id = serializers.CharField(max_length=128)
     profile_id = serializers.IntegerField(required=False, allow_null=True)

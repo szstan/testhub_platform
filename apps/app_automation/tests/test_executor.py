@@ -9,6 +9,7 @@ import pytest
 from apps.app_automation.executors.test_executor import (
     AppTestExecutor,
     AppTestWorkerError,
+    _tool_environment,
 )
 from apps.app_automation.utils.airtest_base import AirtestBase
 from apps.app_automation.utils import airtest_base as airtest_base_module
@@ -50,7 +51,10 @@ def test_airtest_base_passes_resolved_adb_path_to_airtest(init_device, tmp_path)
     )
 
 
-def test_preflight_checks_python_packages_adb_and_allure(tmp_path):
+def test_preflight_checks_python_packages_adb_and_allure(tmp_path, monkeypatch):
+    monkeypatch.setenv('SECRET_KEY', 'synthetic-test-only')
+    monkeypatch.setenv('DB_PASSWORD', 'fixture-only')
+    assert {'SECRET_KEY', 'DB_PASSWORD'}.isdisjoint(_tool_environment())
     executor = AppTestExecutor(base_path=str(tmp_path))
 
     with (
@@ -73,12 +77,14 @@ def test_preflight_checks_python_packages_adb_and_allure(tmp_path):
     assert run.call_args_list == [
         call(
             ['/usr/bin/adb', 'version'],
+            env=_tool_environment(),
             capture_output=True,
             text=True,
             timeout=5,
         ),
         call(
             [str(ALLURE_COMMAND), '--version'],
+            env=_tool_environment(),
             capture_output=True,
             text=True,
             timeout=15,

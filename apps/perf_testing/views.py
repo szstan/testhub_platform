@@ -22,7 +22,8 @@ from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, PolymorphicProxySerializer, extend_schema
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -45,12 +46,30 @@ from .serializers import (PerfBaselineSerializer, PerfDataFileSerializer,
                           PerfMetricSampleSerializer, PerfProjectSerializer,
                           PerfRequestStatSerializer, PerfScenarioListSerializer,
                           PerfScenarioSerializer, PerfScenarioStepSerializer,
-                          PerfScheduledTaskSerializer)
+                          PerfScheduledTaskSerializer, PerfStopRequestSerializer,
+                          PerfStopResponseSerializer)
 from .services import cleanup as cleanup_service
 from .services import executor, reporter
+from .services.performance_window import (
+    _finite_number,
+    build_regression_window_analysis,
+    environment_comparability,
+)
 from .services.csv_inspect import inspect_csv_stream
 from .services.url_rewrite import (collapse_redundant_slashes, normalize_base_url_token,
                                    rewrite_base_url_token)
+from .openapi import (
+    EngineStatusResponseSerializer,
+    DetailErrorResponseSerializer,
+    ErrorResponseSerializer,
+    PerfAIAnalysisResponseSerializer,
+    PerfComparisonBriefResponseSerializer,
+    PerfComparisonCreateRequestSerializer,
+    PerfComparisonDetailResponseSerializer,
+    PerfComparisonListResponseSerializer,
+    PerfComparisonValidationErrorResponseSerializer,
+    PerfRegressionWindowAnalysisResponseSerializer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -743,11 +762,14 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
         if artifact and os.path.isdir(artifact):
             shutil.rmtree(artifact, ignore_errors=True)
 
+    @extend_schema(request=PerfStopRequestSerializer,
+                   responses={200: PerfStopResponseSerializer, 400: OpenApiTypes.OBJECT})
     @action(detail=True, methods=['post'])
     def stop(self, request, pk=None):
         execution = self.get_object()
-        graceful = request.data.get('graceful', True)
-        ok, message = executor.stop_execution(execution, graceful=bool(graceful))
+        payload = PerfStopRequestSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        ok, message = executor.stop_execution(execution, graceful=payload.validated_data['graceful'])
         if ok:
             log_operation('EXECUTE', 'EXECUTION', execution.id, execution.execution_no,
                           request.user, description='手动停止压测')
@@ -801,6 +823,18 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
         data = PerfMetricSampleSerializer(points, many=True).data
         return Response({'total': total, 'returned': len(data), 'samples': data})
 
+    @extend_schema(responses={
+        200: PerfRegressionWindowAnalysisResponseSerializer,
+        404: DetailErrorResponseSerializer,
+    })
+    @action(detail=True, methods=['get'], url_path='regression-windows')
+    def regression_windows(self, request, pk=None):
+        """基线劣化阈值与本次执行本地监控采样的时间关联。"""
+        execution = self.get_object()
+        baseline = PerfBaseline.objects.filter(
+            scenario_id=execution.scenario_id).select_related('execution').first()
+        return Response(build_regression_window_analysis(execution, baseline))
+
     @action(detail=True, methods=['get'], url_path='request-stats')
     def request_stats(self, request, pk=None):
         execution = self.get_object()
@@ -840,6 +874,20 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
         with open(abs_path, 'r', encoding='utf-8') as fh:
             return HttpResponse(fh.read(), content_type='text/html; charset=utf-8')
 
+    @extend_schema(
+        responses={
+            (200, 'application/json'): PerfAIAnalysisResponseSerializer,
+            (200, 'text/event-stream'): OpenApiResponse(
+                response=OpenApiTypes.STR,
+                description=(
+                    'SSE frames use text/event-stream; data payloads are JSON events '
+                    'with {chunk: string}, {done: true}, or {error: string}.'
+                ),
+            ),
+            400: ErrorResponseSerializer,
+            404: DetailErrorResponseSerializer,
+        },
+    )
     @action(detail=True, methods=['get'], url_path='ai-analysis')
     def ai_analysis(self, request, pk=None):
         """压测 AI 失败分析（SSE 流式）。
@@ -1202,6 +1250,9 @@ class PerfBaselineViewSet(viewsets.ModelViewSet):
     def compare(self, request):
         """执行 vs 基线：判断是否劣化。"""
         execution_id = request.query_params.get('execution_id')
+        if not (execution_id and execution_id.isascii() and execution_id.isdecimal()
+                and len(execution_id) <= 19 and 0 < int(execution_id) < 2 ** 63):
+            raise ValidationError({'execution_id': '请输入有效执行 ID'})
         execution = scope_by_project(
             PerfExecution.objects.filter(id=execution_id), request.user, 'project'
         ).select_related('scenario').first()
@@ -1209,37 +1260,35 @@ class PerfBaselineViewSet(viewsets.ModelViewSet):
             return Response({'error': '执行记录不存在'}, status=status.HTTP_404_NOT_FOUND)
         baseline = PerfBaseline.objects.filter(scenario=execution.scenario).first()
         if not baseline:
-            return Response({'has_baseline': False, 'items': []})
-
-        tolerance = {**PerfBaseline.DEFAULT_TOLERANCE, **(baseline.tolerance or {})}
-        base = baseline.metrics or {}
-        cur = execution.summary or {}
-
-        items = []
-        # 响应时间类：越大越差
-        for key, label in (('avg_rt', '平均响应时间'), ('p95_rt', 'P95 响应时间'),
-                           ('p99_rt', 'P99 响应时间')):
-            b, c = base.get(key), cur.get(key)
-            if not isinstance(b, (int, float)) or not b or not isinstance(c, (int, float)):
-                continue
-            change = round((c - b) / b * 100, 2)
-            items.append({
-                'metric': key, 'label': label, 'baseline': b, 'current': c,
-                'change_pct': change, 'direction': 'lower_better',
-                'degraded': change > tolerance['rt_degrade_pct'],
-                'tolerance_pct': tolerance['rt_degrade_pct'],
+            return Response({
+                'has_baseline': False,
+                'comparable': False,
+                'environment': {'status': 'unknown', 'reason': 'baseline_missing'},
+                'items': [],
             })
-        # 吞吐类：越小越差
-        for key, label in (('tps', 'TPS'), ('peak_tps', '峰值 TPS')):
-            b, c = base.get(key), cur.get(key)
-            if not isinstance(b, (int, float)) or not b or not isinstance(c, (int, float)):
+
+        environment = environment_comparability(execution, baseline)
+        comparable = environment['status'] == 'same'
+        tolerance = {**PerfBaseline.DEFAULT_TOLERANCE, **(baseline.tolerance if isinstance(baseline.tolerance, dict) else {})}
+        base = baseline.metrics if isinstance(baseline.metrics, dict) else {}
+        cur = execution.summary if isinstance(execution.summary, dict) else {}
+        items = []
+        for key, label in (('avg_rt', '平均响应时间'), ('p95_rt', 'P95 响应时间'),
+                           ('p99_rt', 'P99 响应时间'), ('tps', 'TPS'), ('peak_tps', '峰值 TPS')):
+            lower_better = key.endswith('_rt')
+            threshold = _finite_number(tolerance['rt_degrade_pct' if lower_better else 'tps_degrade_pct'])
+            b, c = _finite_number(base.get(key)), _finite_number(cur.get(key))
+            if b is None or b <= 0 or c is None or c < 0 or threshold is None or threshold < 0:
                 continue
-            change = round((c - b) / b * 100, 2)
+            # Classify on unrounded values just as the per-sample window does.
+            change = (c - b) / b * 100
+            if not math.isfinite(change):
+                continue
             items.append({
                 'metric': key, 'label': label, 'baseline': b, 'current': c,
-                'change_pct': change, 'direction': 'higher_better',
-                'degraded': change < -tolerance['tps_degrade_pct'],
-                'tolerance_pct': tolerance['tps_degrade_pct'],
+                'change_pct': round(change, 2), 'direction': 'lower_better' if lower_better else 'higher_better',
+                'degraded': ((change if lower_better else -change) > threshold) if comparable else None,
+                'tolerance_pct': threshold,
             })
 
         return Response({
@@ -1247,7 +1296,12 @@ class PerfBaselineViewSet(viewsets.ModelViewSet):
             'baseline_execution_no': baseline.execution.execution_no
             if baseline.execution else '',
             'baseline_created_at': baseline.created_at,
-            'degraded': any(i['degraded'] for i in items),
+            'comparable': comparable,
+            'environment': environment,
+            'evaluation_status': ('evaluated' if comparable and items else
+                                  'no_baseline_metrics' if comparable else
+                                  'environment_' + environment['status']),
+            'degraded': any(i['degraded'] for i in items) if comparable and items else None,
             'items': items,
         })
 
@@ -1692,6 +1746,7 @@ class EngineStatusView(APIView):
         except Exception:  # noqa: BLE001
             return False
 
+    @extend_schema(responses={200: EngineStatusResponseSerializer})
     def get(self, request):
         websocket_ok = self._websocket_available()
 
@@ -1724,7 +1779,19 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
             'created_at': report.created_at,
         }
 
-    @extend_schema(operation_id='perf_comparison_reports_list')
+    @extend_schema(
+        operation_id='perf_comparison_reports_list',
+        parameters=[OpenApiParameter(
+            'project', OpenApiTypes.INT, OpenApiParameter.QUERY, required=False,
+            description='只返回指定压测项目中的对照报告。',
+        )],
+        responses={200: PolymorphicProxySerializer(
+            component_name='PerfComparisonListResponseContract',
+            serializers=[PerfComparisonListResponseSerializer],
+            resource_type_field_name=None,
+            many=False,
+        )},
+    )
     def list(self, request):
         qs = scope_by_project(
             PerfComparisonReport.objects.select_related('created_by'),
@@ -1736,7 +1803,13 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
         rows = qs.order_by('-created_at')[:200]
         return Response({'items': [self._brief(r) for r in rows], 'total': total})
 
-    @extend_schema(operation_id='perf_comparison_reports_retrieve')
+    @extend_schema(
+        parameters=[OpenApiParameter(
+            'id', OpenApiTypes.INT, OpenApiParameter.PATH, required=True,
+            description='对照报告 ID。',
+        )],
+        responses={200: PerfComparisonDetailResponseSerializer, 404: ErrorResponseSerializer},
+    )
     def retrieve(self, request, pk=None):
         report = scope_by_project(
             PerfComparisonReport.objects.filter(id=pk).select_related('created_by'),
@@ -1748,7 +1821,13 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
         data['ai_analysis'] = report.ai_analysis
         return Response(data)
 
-    @extend_schema(operation_id='perf_comparison_reports_destroy')
+    @extend_schema(
+        parameters=[OpenApiParameter(
+            'id', OpenApiTypes.INT, OpenApiParameter.PATH, required=True,
+            description='对照报告 ID。',
+        )],
+        responses={204: None, 404: ErrorResponseSerializer},
+    )
     def destroy(self, request, pk=None):
         report = scope_by_project(
             PerfComparisonReport.objects.filter(id=pk), request.user, 'project').first()
@@ -1757,7 +1836,15 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
         report.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    @extend_schema(operation_id='perf_comparison_reports_create')
+    @extend_schema(
+        operation_id='perf_comparison_reports_create',
+        request=PerfComparisonCreateRequestSerializer,
+        responses={
+            201: PerfComparisonBriefResponseSerializer,
+            400: PerfComparisonValidationErrorResponseSerializer,
+            404: ErrorResponseSerializer,
+        },
+    )
     def create(self, request):
         from .services.compare_report import build_snapshot, parse_comparison_ids
 

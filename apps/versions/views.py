@@ -6,6 +6,7 @@ from rest_framework import filters
 from django.db import models, transaction
 from django.db.models import Exists, OuterRef
 from rest_framework.exceptions import NotFound, PermissionDenied
+from drf_spectacular.utils import extend_schema
 from apps.projects.access import user_can_write_project, writable_projects
 from .models import Version
 from .serializers import VersionSerializer, VersionCreateSerializer, VersionUpdateSerializer
@@ -34,6 +35,7 @@ def accessible_projects(user):
 # 版本管理视图
 class VersionListCreateView(generics.ListCreateAPIView):
     """版本列表和创建视图"""
+    queryset = Version.objects.none()
     permission_classes = [permissions.IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['is_baseline']  # 移除projects，手动处理
@@ -128,6 +130,7 @@ class VersionDetailView(generics.RetrieveUpdateDestroyAPIView):
         self._require_write_scope(instance)
         instance.delete()
 
+@extend_schema(responses=VersionSerializer(many=True))
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def get_project_versions(request, project_id):

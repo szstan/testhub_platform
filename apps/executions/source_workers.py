@@ -200,11 +200,18 @@ def _ui_source(reference, binding, actor):
 
 
 def _ui_execute(source, reference, binding, actor, metadata, cancel_check=None):
+    from apps.ui_automation.access import selenium_compatibility_enabled
     from apps.ui_automation.models import TestSuite
     from apps.ui_automation.test_executor import TestExecutor
     if cancel_check:
         cancel_check()
     engine, browser = str(metadata.get('engine') or 'playwright'), str(metadata.get('browser') or 'chrome')
+    # Check the effective settings after applying any dataset variant, before
+    # creating a temporary suite, changing its state or launching a browser.
+    if engine not in {'playwright', 'selenium'}:
+        raise SourceBindingError('Unsupported UI engine')
+    if engine == 'selenium' and not selenium_compatibility_enabled(actor):
+        raise SourceBindingError('Selenium compatibility is disabled for this actor')
     suite = source
     if reference.kind == 'case':
         suite = TestSuite.objects.create(project=source.project, name=f'[unified:{source.pk}] {source.name}')

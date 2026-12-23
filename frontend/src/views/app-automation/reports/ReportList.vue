@@ -1,5 +1,10 @@
 <template>
   <div class="report-list">
+    <el-alert v-if="projectLoadError" :title="$t('appAutomation.report.messages.loadProjectsFailed')" type="error" show-icon :closable="false" class="load-error">
+      <template #default>
+        <el-button type="primary" link :loading="projectLoading" @click="loadProjects">{{ $t('appAutomation.report.messages.retryLoad') }}</el-button>
+      </template>
+    </el-alert>
     <!-- Tab 切换 -->
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
       <!-- ==================== 套件报告 ==================== -->
@@ -18,17 +23,17 @@
         <div class="filters">
           <el-row :gutter="20">
             <el-col :span="4">
-              <el-select v-model="suiteProjectFilter" :placeholder="$t('appAutomation.report.allProjects')" clearable filterable @change="loadSuiteReports">
+              <el-select v-model="suiteProjectFilter" :placeholder="$t('appAutomation.report.allProjects')" clearable filterable @change="searchSuiteReports">
                 <el-option v-for="p in projectList" :key="p.id" :label="p.name" :value="p.id" />
               </el-select>
             </el-col>
             <el-col :span="6">
-              <el-input v-model="suiteSearch" :placeholder="$t('appAutomation.report.searchSuiteName')" clearable @clear="loadSuiteReports" @keyup.enter="loadSuiteReports">
+              <el-input v-model="suiteSearch" :placeholder="$t('appAutomation.report.searchSuiteName')" clearable @clear="searchSuiteReports" @keyup.enter="searchSuiteReports">
                 <template #prefix><el-icon><Search /></el-icon></template>
               </el-input>
             </el-col>
             <el-col :span="5">
-              <el-select v-model="suiteStatusFilter" :placeholder="$t('appAutomation.report.executionStatus')" @change="loadSuiteReports">
+              <el-select v-model="suiteStatusFilter" :placeholder="$t('appAutomation.report.executionStatus')" @change="searchSuiteReports">
                 <el-option :label="$t('appAutomation.report.terminalOnly')" value="terminal" />
                 <el-option :label="$t('appAutomation.common.all')" value="all" />
                 <el-option :label="$t('appAutomation.status.completed')" value="completed" />
@@ -38,12 +43,17 @@
               </el-select>
             </el-col>
             <el-col :span="6">
-              <el-button type="primary" @click="loadSuiteReports"><el-icon><Search /></el-icon>{{ $t('appAutomation.common.query') }}</el-button>
-              <el-button @click="suiteSearch = ''; suiteStatusFilter = 'terminal'; suiteProjectFilter = null; loadSuiteReports()">{{ $t('appAutomation.common.reset') }}</el-button>
+              <el-button type="primary" @click="searchSuiteReports"><el-icon><Search /></el-icon>{{ $t('appAutomation.common.query') }}</el-button>
+              <el-button @click="resetSuiteFilters">{{ $t('appAutomation.common.reset') }}</el-button>
             </el-col>
           </el-row>
         </div>
 
+        <el-alert v-if="suiteLoadError" :title="$t('appAutomation.report.messages.loadSuiteFailed')" type="error" show-icon :closable="false" class="load-error">
+          <template #default>
+            <el-button type="primary" link :loading="suiteLoading" @click="loadSuiteReports">{{ $t('appAutomation.report.messages.retryLoad') }}</el-button>
+          </template>
+        </el-alert>
         <!-- 套件报告列表 -->
         <el-table :data="suiteReports" v-loading="suiteLoading" border stripe>
           <el-table-column prop="name" :label="$t('appAutomation.report.suiteName')" min-width="140" show-overflow-tooltip />
@@ -125,17 +135,17 @@
         <div class="filters">
           <el-row :gutter="20">
             <el-col :span="4">
-              <el-select v-model="caseProjectFilter" :placeholder="$t('appAutomation.report.allProjects')" clearable filterable @change="loadCaseReports">
+              <el-select v-model="caseProjectFilter" :placeholder="$t('appAutomation.report.allProjects')" clearable filterable @change="searchCaseReports">
                 <el-option v-for="p in projectList" :key="p.id" :label="p.name" :value="p.id" />
               </el-select>
             </el-col>
             <el-col :span="6">
-              <el-input v-model="caseSearch" :placeholder="$t('appAutomation.report.searchCaseDevice')" clearable @clear="loadCaseReports" @keyup.enter="loadCaseReports">
+              <el-input v-model="caseSearch" :placeholder="$t('appAutomation.report.searchCaseDevice')" clearable @clear="searchCaseReports" @keyup.enter="searchCaseReports">
                 <template #prefix><el-icon><Search /></el-icon></template>
               </el-input>
             </el-col>
             <el-col :span="4">
-              <el-select v-model="caseStatusFilter" :placeholder="$t('appAutomation.report.executionStatus')" @change="loadCaseReports">
+              <el-select v-model="caseStatusFilter" :placeholder="$t('appAutomation.report.executionStatus')" @change="searchCaseReports">
                 <el-option :label="$t('appAutomation.report.terminalOnly')" value="terminal" />
                 <el-option :label="$t('appAutomation.common.all')" value="all" />
                 <el-option :label="$t('appAutomation.status.completed')" value="completed" />
@@ -146,12 +156,17 @@
               </el-select>
             </el-col>
             <el-col :span="6">
-              <el-button type="primary" @click="loadCaseReports"><el-icon><Search /></el-icon>{{ $t('appAutomation.common.query') }}</el-button>
-              <el-button @click="caseSearch = ''; caseStatusFilter = 'terminal'; caseProjectFilter = null; loadCaseReports()">{{ $t('appAutomation.common.reset') }}</el-button>
+              <el-button type="primary" @click="searchCaseReports"><el-icon><Search /></el-icon>{{ $t('appAutomation.common.query') }}</el-button>
+              <el-button @click="resetCaseFilters">{{ $t('appAutomation.common.reset') }}</el-button>
             </el-col>
           </el-row>
         </div>
 
+        <el-alert v-if="caseLoadError" :title="$t('appAutomation.report.messages.loadCaseFailed')" type="error" show-icon :closable="false" class="load-error">
+          <template #default>
+            <el-button type="primary" link :loading="caseLoading" @click="loadCaseReports">{{ $t('appAutomation.report.messages.retryLoad') }}</el-button>
+          </template>
+        </el-alert>
         <!-- 用例报告列表 -->
         <el-table :data="caseReports" v-loading="caseLoading" border stripe>
           <el-table-column :label="$t('appAutomation.report.testCase')" min-width="140" show-overflow-tooltip>
@@ -280,6 +295,11 @@
 
     <!-- ==================== 套件执行记录弹窗 ==================== -->
     <el-dialog v-model="suiteExecVisible" :title="t('appAutomation.report.executionRecordsTitle', { name: selectedSuite?.name || '' })" width="900px">
+      <el-alert v-if="suiteExecError" :title="$t('appAutomation.report.messages.loadExecRecordsFailed')" type="error" show-icon :closable="false" class="load-error">
+        <template #default>
+          <el-button type="primary" link :loading="suiteExecLoading" @click="retrySuiteExecutions">{{ $t('appAutomation.report.messages.retryLoad') }}</el-button>
+        </template>
+      </el-alert>
       <el-table :data="suiteExecRecords" v-loading="suiteExecLoading" border stripe max-height="500">
         <el-table-column :label="$t('appAutomation.report.testCase')" min-width="180">
           <template #default="{ row }">{{ row.case_name || '-' }}</template>
@@ -386,7 +406,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, DataAnalysis } from '@element-plus/icons-vue'
@@ -397,12 +417,41 @@ import {
 } from '@/api/app-automation.js'
 import { getExecutionStatusType, getExecutionStatusText, getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers.js'
 import { openAppExecutionReport } from '@/utils/app-automation-report.mjs'
+import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
 
 const { t } = useI18n()
 
 // ==================== 公共 ====================
 const activeTab = ref('suite')
 const projectList = ref([])
+const projectLoading = ref(false)
+const projectLoadError = ref(false)
+let projectRequestVersion = 0
+let disposed = false
+
+async function loadProjects() {
+  const requestVersion = ++projectRequestVersion
+  const isCurrent = () => !disposed && requestVersion === projectRequestVersion
+  projectLoading.value = true
+  projectLoadError.value = false
+  try {
+    const projects = await fetchAllApiPages(
+      (_url, { params }) => getAppProjects(params),
+      '/app-automation/projects/',
+      {},
+      { pageSize: 100, isActive: isCurrent }
+    )
+    if (isCurrent()) projectList.value = projects
+  } catch {
+    if (isCurrent()) {
+      projectList.value = []
+      projectLoadError.value = true
+      ElMessage.error(t('appAutomation.report.messages.loadProjectsFailed'))
+    }
+  } finally {
+    if (isCurrent()) projectLoading.value = false
+  }
+}
 
 function onTabChange(tab) {
   if (tab === 'suite' && suiteReports.value.length === 0) loadSuiteReports()
@@ -410,12 +459,22 @@ function onTabChange(tab) {
 }
 
 onMounted(() => {
-  getAppProjects({ page_size: 100 }).then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
+  loadProjects()
   loadSuiteReports()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  projectRequestVersion += 1
+  suiteRequestVersion += 1
+  caseRequestVersion += 1
+  suiteExecRequestVersion += 1
 })
 
 // ==================== 套件报告 ====================
 const suiteLoading = ref(false)
+const suiteLoadError = ref(false)
+let suiteRequestVersion = 0
 const suiteReports = ref([])
 const suiteSearch = ref('')
 const suiteStatusFilter = ref('terminal')
@@ -424,6 +483,8 @@ const suitePagination = reactive({ current: 1, size: 20, total: 0 })
 const suiteDetailVisible = ref(false)
 const suiteExecVisible = ref(false)
 const suiteExecLoading = ref(false)
+const suiteExecError = ref(false)
+let suiteExecRequestVersion = 0
 const suiteExecRecords = ref([])
 const selectedSuite = ref(null)
 
@@ -445,27 +506,60 @@ const suiteStatsCards = computed(() => {
 })
 
 async function loadSuiteReports() {
+  const requestVersion = ++suiteRequestVersion
+  const isCurrent = () => !disposed && requestVersion === suiteRequestVersion
+  const query = {
+    page: suitePagination.current,
+    page_size: suitePagination.size,
+    project: suiteProjectFilter.value,
+    search: suiteSearch.value,
+    status: suiteStatusFilter.value,
+  }
   suiteLoading.value = true
+  suiteLoadError.value = false
+  suiteReports.value = []
   try {
-    const params = { page: suitePagination.current, page_size: suitePagination.size }
-    if (suiteProjectFilter.value) params.project = suiteProjectFilter.value
-    if (suiteSearch.value) params.search = suiteSearch.value
-    const outcome = suiteStatusFilter.value.startsWith('outcome:')
-      ? suiteStatusFilter.value.slice('outcome:'.length)
+    const params = { page: query.page, page_size: query.page_size }
+    if (query.project !== null && query.project !== undefined && query.project !== '') params.project = query.project
+    if (query.search) params.search = query.search
+    const outcome = query.status.startsWith('outcome:')
+      ? query.status.slice('outcome:'.length)
       : ''
     if (outcome) {
       params.execution_result = outcome
-    } else if (suiteStatusFilter.value === 'terminal' || !suiteStatusFilter.value) {
+    } else if (query.status === 'terminal' || !query.status) {
       params.execution_status__in = 'completed,error,success,failed'
-    } else if (suiteStatusFilter.value !== 'all') {
-      params.execution_status = suiteStatusFilter.value
+    } else if (query.status !== 'all') {
+      params.execution_status = query.status
     }
     const res = await getTestSuiteList(params)
+    if (!isCurrent()) return
     const list = res.data.results || res.data || []
     suiteReports.value = list
-    suitePagination.total = res.data.count || list.length
-  } catch { ElMessage.error(t('appAutomation.report.messages.loadSuiteFailed')) }
-  finally { suiteLoading.value = false }
+    suitePagination.total = res.data.count ?? list.length
+  } catch {
+    if (isCurrent()) {
+      suiteReports.value = []
+      suitePagination.total = 0
+      suiteLoadError.value = true
+      ElMessage.error(t('appAutomation.report.messages.loadSuiteFailed'))
+    }
+  } finally {
+    if (isCurrent()) suiteLoading.value = false
+  }
+}
+
+function searchSuiteReports() {
+  suitePagination.current = 1
+  return loadSuiteReports()
+}
+
+function resetSuiteFilters() {
+  suiteSearch.value = ''
+  suiteStatusFilter.value = 'terminal'
+  suiteProjectFilter.value = null
+  suitePagination.current = 1
+  return loadSuiteReports()
 }
 
 function viewSuiteDetail(suite) {
@@ -474,14 +568,30 @@ function viewSuiteDetail(suite) {
 }
 
 async function viewSuiteExecutions(suite) {
+  const requestVersion = ++suiteExecRequestVersion
+  const isCurrent = () => !disposed && requestVersion === suiteExecRequestVersion
   selectedSuite.value = suite
   suiteExecVisible.value = true
   suiteExecLoading.value = true
+  suiteExecError.value = false
+  suiteExecRecords.value = []
   try {
     const res = await getTestSuiteExecutions(suite.id)
+    if (!isCurrent()) return
     suiteExecRecords.value = res.data.data || res.data.results || res.data || []
-  } catch { ElMessage.error(t('appAutomation.report.messages.loadExecRecordsFailed')) }
-  finally { suiteExecLoading.value = false }
+  } catch {
+    if (isCurrent()) {
+      suiteExecRecords.value = []
+      suiteExecError.value = true
+      ElMessage.error(t('appAutomation.report.messages.loadExecRecordsFailed'))
+    }
+  } finally {
+    if (isCurrent()) suiteExecLoading.value = false
+  }
+}
+
+function retrySuiteExecutions() {
+  if (selectedSuite.value) return viewSuiteExecutions(selectedSuite.value)
 }
 
 function notifyReportFailure(result) {
@@ -534,6 +644,8 @@ function getSuiteDisplayStatus(row) {
 
 // ==================== 用例报告 ====================
 const caseLoading = ref(false)
+const caseLoadError = ref(false)
+let caseRequestVersion = 0
 const caseReports = ref([])
 const caseSearch = ref('')
 const caseStatusFilter = ref('terminal')
@@ -559,32 +671,66 @@ const caseStatsCards = computed(() => {
 })
 
 async function loadCaseReports() {
+  const requestVersion = ++caseRequestVersion
+  const isCurrent = () => !disposed && requestVersion === caseRequestVersion
+  const query = {
+    page: casePagination.current,
+    page_size: casePagination.size,
+    project: caseProjectFilter.value,
+    search: caseSearch.value,
+    status: caseStatusFilter.value,
+  }
   caseLoading.value = true
+  caseLoadError.value = false
+  caseReports.value = []
   try {
     const params = {
-      page: casePagination.current,
-      page_size: casePagination.size,
+      page: query.page,
+      page_size: query.page_size,
       ordering: '-created_at',
       'test_suite__isnull': true,  // 只查询单独执行的用例，排除套件执行记录
     }
-    if (caseProjectFilter.value) params.project = caseProjectFilter.value
-    const outcome = caseStatusFilter.value.startsWith('outcome:')
-      ? caseStatusFilter.value.slice('outcome:'.length)
+    if (query.project !== null && query.project !== undefined && query.project !== '') params.project = query.project
+    const outcome = query.status.startsWith('outcome:')
+      ? query.status.slice('outcome:'.length)
       : ''
     if (outcome) {
       params.result = outcome
-    } else if (caseStatusFilter.value === 'terminal' || !caseStatusFilter.value) {
+    } else if (query.status === 'terminal' || !query.status) {
       params.status__in = 'completed,error,stopped,success,failed'
-    } else if (caseStatusFilter.value !== 'all') {
-      params.status = caseStatusFilter.value
+    } else if (query.status !== 'all') {
+      params.status = query.status
     }
-    if (caseSearch.value) params.search = caseSearch.value
+    if (query.search) params.search = query.search
 
     const res = await getExecutionList(params)
-    caseReports.value = res.data.results || []
-    casePagination.total = res.data.count || 0
-  } catch { ElMessage.error(t('appAutomation.report.messages.loadCaseFailed')) }
-  finally { caseLoading.value = false }
+    if (!isCurrent()) return
+    const list = res.data.results || []
+    caseReports.value = list
+    casePagination.total = res.data.count ?? list.length
+  } catch {
+    if (isCurrent()) {
+      caseReports.value = []
+      casePagination.total = 0
+      caseLoadError.value = true
+      ElMessage.error(t('appAutomation.report.messages.loadCaseFailed'))
+    }
+  } finally {
+    if (isCurrent()) caseLoading.value = false
+  }
+}
+
+function searchCaseReports() {
+  casePagination.current = 1
+  return loadCaseReports()
+}
+
+function resetCaseFilters() {
+  caseSearch.value = ''
+  caseStatusFilter.value = 'terminal'
+  caseProjectFilter.value = null
+  casePagination.current = 1
+  return loadCaseReports()
 }
 
 function viewCaseDetail(row) {
@@ -630,6 +776,7 @@ function formatDuration(seconds) {
 .stat-number { font-size: 28px; font-weight: bold; line-height: 1.6; }
 .stat-label { font-size: 13px; color: #909399; }
 .filters { margin-bottom: 20px; padding: 20px; background: #f8f9fa; border-radius: 8px; }
+.load-error { margin: 0 0 16px; }
 .pagination { margin-top: 20px; display: flex; justify-content: flex-end; }
 .step-stats { display: flex; align-items: center; font-size: 13px; }
 .detail-section { margin-top: 24px; }

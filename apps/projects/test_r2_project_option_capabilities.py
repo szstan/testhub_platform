@@ -51,9 +51,9 @@ def test_raw_project_options_expose_current_writer_viewer_owner_and_staff_capabi
 def test_raw_project_options_keep_201_rows_complete_with_bounded_acl_queries():
     owner = User.objects.create_user(username='r2-options-many-owner')
     actor = User.objects.create_user(username='r2-options-many-member')
-    projects = Project.objects.bulk_create([
-        Project(name=f'R2 option project {index}', owner=owner) for index in range(201)
-    ])
+    project_names = [f'R2 option project {index:03d}' for index in range(201)]
+    Project.objects.bulk_create([Project(name=name, owner=owner) for name in project_names])
+    projects = list(Project.objects.filter(owner=owner, name__in=project_names).order_by('name'))
     ProjectMember.objects.bulk_create([
         ProjectMember(project=project, user=actor, role='developer' if index % 2 else 'viewer')
         for index, project in enumerate(projects)

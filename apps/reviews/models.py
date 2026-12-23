@@ -7,6 +7,7 @@ from apps.testcases.models import TestCase
 
 class TestCaseReview(models.Model):
     """测试用例评审"""
+    __test__ = False
     STATUS_CHOICES = [
         ('pending', '待评审'),
         ('in_progress', '评审中'),
@@ -73,6 +74,7 @@ class ReviewAssignment(models.Model):
 
 class TestCaseReviewComment(models.Model):
     """用例评审意见"""
+    __test__ = False
     COMMENT_TYPE_CHOICES = [
         ('general', '整体意见'),
         ('testcase', '用例意见'),

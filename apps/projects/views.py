@@ -6,9 +6,16 @@ from rest_framework import filters
 from django.db import models, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import PermissionDenied
+from drf_spectacular.utils import extend_schema
 from apps.projects.access import user_can_write_project, writable_projects
 from .models import Project, ProjectMember, ProjectEnvironment
 from .serializers import ProjectSerializer, ProjectCreateSerializer, ProjectMemberSerializer, ProjectEnvironmentSerializer
+from .openapi import (
+    ProjectMemberAddRequestSchemaSerializer,
+    ProjectMemberMutationResponseSchemaSerializer,
+    ProjectMemberSummarySchemaSerializer,
+    ProjectOptionSchemaSerializer,
+)
 
 
 def _can_manage_project(user, project):
@@ -39,6 +46,7 @@ class ProjectListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         return accessible_projects(self.request.user)
 
+@extend_schema(responses=ProjectOptionSchemaSerializer(many=True))
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def get_all_projects(request):
@@ -74,6 +82,10 @@ class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
         self._require_manage_permission(instance)
         instance.delete()
 
+@extend_schema(
+    request=ProjectMemberAddRequestSchemaSerializer,
+    responses={201: ProjectMemberSerializer},
+)
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
 @transaction.atomic
@@ -88,6 +100,7 @@ def add_project_member(request, project_id):
     serializer.save(project=project)
     return Response(serializer.data, status=status.HTTP_201_CREATED)
 
+@extend_schema(responses=ProjectMemberSummarySchemaSerializer(many=True))
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def get_project_members(request, project_id):
@@ -129,6 +142,7 @@ def get_project_members(request, project_id):
     except Project.DoesNotExist:
         return Response({'error': '项目不存在'}, status=status.HTTP_404_NOT_FOUND)
 
+@extend_schema(responses={200: ProjectMemberMutationResponseSchemaSerializer})
 @api_view(['DELETE'])
 @permission_classes([permissions.IsAuthenticated])
 @transaction.atomic
@@ -141,12 +155,13 @@ def remove_project_member(request, project_id, member_id):
     return Response({'message': '成员删除成功'})
 
 class ProjectEnvironmentListCreateView(generics.ListCreateAPIView):
+    queryset = ProjectEnvironment.objects.none()
     serializer_class = ProjectEnvironmentSerializer
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
         project = get_object_or_404(accessible_projects(self.request.user), pk=self.kwargs['project_id'])
-        return ProjectEnvironment.objects.filter(project=project)
+        return ProjectEnvironment.objects.filter(project=project).order_by('pk')
     
     @transaction.atomic
     def perform_create(self, serializer):

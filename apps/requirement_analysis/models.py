@@ -440,6 +440,102 @@ class TestCaseGenerationTask(models.Model):
         return f"{self.title} - {self.get_status_display()}"
 
 
+class RequirementImpactDraft(models.Model):
+    STATUS_CHOICES = (
+        ('pending', '待审批'),
+        ('approved', '已批准'),
+        ('rejected', '已驳回'),
+    )
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='requirement_impact_drafts')
+    before_document = models.ForeignKey(
+        RequirementDocument, on_delete=models.SET_NULL, null=True, blank=True, related_name='impact_drafts_before',
+    )
+    after_document = models.ForeignKey(
+        RequirementDocument, on_delete=models.SET_NULL, null=True, blank=True, related_name='impact_drafts_after',
+    )
+    before_document_id_snapshot = models.PositiveBigIntegerField()
+    after_document_id_snapshot = models.PositiveBigIntegerField()
+    before_document_title = models.CharField(max_length=200)
+    after_document_title = models.CharField(max_length=200)
+    before_text_sha256 = models.CharField(max_length=64)
+    after_text_sha256 = models.CharField(max_length=64)
+    evidence = models.JSONField(default=dict)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='requirement_impact_drafts_created',
+    )
+    created_by_name = models.CharField(max_length=150, blank=True, default='')
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='pending')
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='requirement_impact_drafts_decided',
+    )
+    decided_by_name = models.CharField(max_length=150, blank=True, default='')
+    decision_reason = models.TextField(blank=True, default='')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'requirement_impact_drafts'
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['project', 'status', '-created_at'], name='req_impact_proj_status_idx'),
+        ]
+
+    def __str__(self):
+        return f'Impact draft {self.pk} · {self.status}'
+
+
+class GeneratedCaseAdoption(models.Model):
+    """Stable link from one generated case ID to the TestCase created on adoption."""
+
+    generation_task = models.ForeignKey(
+        TestCaseGenerationTask, on_delete=models.CASCADE, related_name='adoption_traces',
+    )
+    generated_case_id = models.CharField(max_length=100)
+    test_case = models.OneToOneField(
+        'testcases.TestCase', on_delete=models.SET_NULL, null=True, blank=True, related_name='generation_adoption_trace',
+    )
+    saved_test_case_pk = models.PositiveBigIntegerField()
+    last_project_id = models.PositiveBigIntegerField(null=True, blank=True)
+    adopted_at = models.DateTimeField(default=timezone.now)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'requirement_generated_case_adoptions'
+        ordering = ['generation_task_id', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['generation_task', 'generated_case_id'], name='req_gen_adopt_case_uniq',
+            ),
+        ]
+        indexes = [models.Index(fields=['generation_task', 'adopted_at'], name='req_gen_adopt_task_idx')]
+
+    def __str__(self):
+        return f'{self.generation_task_id}:{self.generated_case_id} -> {self.saved_test_case_pk}'
+
+
+class GeneratedCaseLifecycleEvent(models.Model):
+    EVENT_CHOICES = (
+        ('modified', '用例已修改'),
+        ('deleted', '用例已删除'),
+        ('defect_linked', '关联缺陷'),
+        ('defect_unlinked', '解除缺陷关联'),
+    )
+
+    adoption = models.ForeignKey(GeneratedCaseAdoption, on_delete=models.CASCADE, related_name='events')
+    event_type = models.CharField(max_length=24, choices=EVENT_CHOICES)
+    occurred_at = models.DateTimeField(default=timezone.now)
+    changed_fields = models.JSONField(default=list, blank=True)
+    evidence = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = 'requirement_generated_case_lifecycle_events'
+        ordering = ['occurred_at', 'id']
+        indexes = [models.Index(fields=['adoption', 'occurred_at'], name='req_gen_event_adopt_idx')]
+
+
 class AIModelService:
     """AI模型服务类"""
 

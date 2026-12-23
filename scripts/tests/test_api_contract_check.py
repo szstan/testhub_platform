@@ -281,3 +281,180 @@ def test_openapi_contract_allows_widened_constraints():
     }
 
     assert find_breaking_changes(previous, current) == []
+
+
+def test_request_response_direction_ignores_inapplicable_read_write_only_fields():
+    previous = {
+        'paths': {'/items/': {'post': {
+            'requestBody': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {
+                    'server_time': {'type': 'string', 'readOnly': True},
+                    'name': {'type': 'string'},
+                },
+            }}}},
+            'responses': {'200': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {
+                    'secret': {'type': 'string', 'writeOnly': True},
+                    'name': {'type': 'string'},
+                },
+            }}}}},
+        }}},
+    }
+    current = {
+        'paths': {'/items/': {'post': {
+            'requestBody': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'name': {'type': 'string'}},
+            }}}},
+            'responses': {'200': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'name': {'type': 'string'}},
+            }}}}},
+        }}},
+    }
+
+    assert find_breaking_changes(previous, current) == []
+
+
+def test_request_response_direction_keeps_removal_of_wire_visible_fields():
+    previous = {
+        'paths': {'/items/': {'post': {
+            'requestBody': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'accepted': {'type': 'string'}},
+            }}}},
+            'responses': {'200': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'returned': {'type': 'string'}},
+            }}}}},
+        }}},
+    }
+    current = {
+        'paths': {'/items/': {'post': {
+            'requestBody': {'content': {'application/json': {'schema': {'type': 'object'}}}},
+            'responses': {'200': {'content': {'application/json': {'schema': {'type': 'object'}}}}},
+        }}},
+    }
+
+    changes = find_breaking_changes(previous, current)
+
+    assert 'property removed: POST /items/ request body application/json.accepted' in changes
+    assert 'property removed: POST /items/ response 200 application/json.returned' in changes
+
+
+def test_enum_differences_are_compared_in_request_and_response_directions():
+    previous = {
+        'paths': {'/items/': {'post': {
+            'requestBody': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'state': {'type': 'string', 'enum': ['old', 'kept']}},
+            }}}},
+            'responses': {'200': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'state': {'type': 'string', 'enum': ['kept']}},
+            }}}}},
+        }}},
+    }
+    current = {
+        'paths': {'/items/': {'post': {
+            'requestBody': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'state': {'type': 'string', 'enum': ['kept', 'new']}},
+            }}}},
+            'responses': {'200': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'state': {'type': 'string', 'enum': ['kept', 'new']}},
+            }}}}},
+        }}},
+    }
+
+    changes = find_breaking_changes(previous, current)
+
+    assert 'enum value removed: POST /items/ request body application/json.state=old' in changes
+    assert 'enum value added: POST /items/ response 200 application/json.state=new' in changes
+    assert not any('request body application/json.state=new' in item for item in changes)
+    assert not any('response 200 application/json.state=old' in item for item in changes)
+
+
+def test_removing_request_enum_constraint_is_safe_but_response_is_unbounded():
+    previous = {
+        'paths': {'/items/': {'post': {
+            'parameters': [{'in': 'query', 'name': 'state', 'schema': {'type': 'string', 'enum': ['ready']}}],
+            'responses': {'200': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'state': {'type': 'string', 'enum': ['ready']}},
+            }}}}},
+        }}},
+    }
+    current = {
+        'paths': {'/items/': {'post': {
+            'parameters': [{'in': 'query', 'name': 'state', 'schema': {'type': 'string'}}],
+            'responses': {'200': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'state': {'type': 'string'}},
+            }}}}},
+        }}},
+    }
+
+    changes = find_breaking_changes(previous, current)
+
+    assert changes == ['enum constraint removed: POST /items/ response 200 application/json.state']
+
+
+def test_integer_to_number_is_safe_for_requests_and_number_to_integer_for_responses():
+    previous = {
+        'paths': {'/items/': {'get': {
+            'parameters': [{'in': 'query', 'name': 'id', 'schema': {'type': 'integer'}}],
+            'responses': {'200': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'value': {'type': 'number'}},
+            }}}}},
+        }}},
+    }
+    current = {
+        'paths': {'/items/': {'get': {
+            'parameters': [{'in': 'query', 'name': 'id', 'schema': {'type': 'number'}}],
+            'responses': {'200': {'content': {'application/json': {'schema': {
+                'type': 'object', 'properties': {'value': {'type': 'integer'}},
+            }}}}},
+        }}},
+    }
+
+    assert find_breaking_changes(previous, current) == []
+
+
+def test_new_required_response_property_is_additive():
+    previous = {
+        'paths': {'/items/': {'get': {'responses': {'200': {'content': {'application/json': {'schema': {
+            'type': 'object', 'properties': {'id': {'type': 'integer'}}, 'required': ['id'],
+        }}}}}}}},
+    }
+    current = {
+        'paths': {'/items/': {'get': {'responses': {'200': {'content': {'application/json': {'schema': {
+            'type': 'object', 'properties': {
+                'id': {'type': 'integer'}, 'status': {'type': 'string'},
+            }, 'required': ['id', 'status'],
+        }}}}}}}},
+    }
+
+    assert find_breaking_changes(previous, current) == []
+
+
+def test_removed_optional_parameter_is_reported():
+    previous = {'paths': {'/items/': {'get': {
+        'parameters': [{'in': 'query', 'name': 'filter', 'schema': {'type': 'string'}}],
+        'responses': {'200': {}},
+    }}}}
+    current = {'paths': {'/items/': {'get': {'responses': {'200': {}}}}}}
+
+    assert find_breaking_changes(previous, current) == [
+        'parameter removed: GET /items/ query:filter',
+    ]
+
+
+def test_additional_properties_restriction_only_breaks_request_schema():
+    previous = {'paths': {'/items/': {'post': {
+        'requestBody': {'content': {'application/json': {'schema': {'type': 'object'}}}},
+        'responses': {'200': {'content': {'application/json': {'schema': {'type': 'object'}}}}},
+    }}}}
+    current = {'paths': {'/items/': {'post': {
+        'requestBody': {'content': {'application/json': {'schema': {
+            'type': 'object', 'additionalProperties': False,
+        }}}},
+        'responses': {'200': {'content': {'application/json': {'schema': {
+            'type': 'object', 'additionalProperties': False,
+        }}}}},
+    }}}}
+
+    assert find_breaking_changes(previous, current) == [
+        'additional properties disallowed: POST /items/ request body application/json',
+    ]

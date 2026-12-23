@@ -13,6 +13,10 @@ export function getQualityTrend(params) {
   return request({ url: `${baseUrl}/trend/`, method: 'get', params })
 }
 
+export function getQualityMaintenanceQueue(params) {
+  return request({ url: `${baseUrl}/maintenance/`, method: 'get', params })
+}
+
 export function getQualityRuns(params) {
   return list('runs', params)
 }
@@ -55,6 +59,10 @@ export function reviewQualityFailure(id, data) {
 
 export function getQualityFailureClusters(params) {
   return list('failure-clusters', params)
+}
+
+export function getQualityFailureClusterHistory(id, params) {
+  return request({ url: `${baseUrl}/failure-clusters/${id}/history/`, method: 'get', params })
 }
 
 export function mapQualityFailureClusterProject(id, data) {

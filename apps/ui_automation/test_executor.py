@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 class TestExecutor:
     """测试执行器基类"""
+    __test__ = False
 
     def __init__(self, test_suite, engine='playwright', browser='chrome', headless=False, executed_by=None,
                  cancel_check=None, execution=None, case_snapshots=None, base_url=None):
@@ -1807,10 +1808,7 @@ class TestExecutor:
         from selenium.webdriver.chrome.service import Service as ChromeService
         from selenium.webdriver.firefox.service import Service as FirefoxService
         from selenium.webdriver.edge.service import Service as EdgeService
-        from webdriver_manager.chrome import ChromeDriverManager
-        from webdriver_manager.firefox import GeckoDriverManager
-        from webdriver_manager.microsoft import EdgeChromiumDriverManager
-        from apps.ui_automation.selenium_engine import SeleniumTestEngine
+        from apps.ui_automation.selenium_engine import SeleniumTestEngine, chrome_driver_path
         import os
 
         # 配置webdriver_manager使用本地缓存，避免每次下载
@@ -1892,7 +1890,7 @@ class TestExecutor:
             options.add_argument('--disable-device-discovery-notifications')
 
             # 使用缓存优先策略
-            service = ChromeService(ChromeDriverManager().install())
+            service = ChromeService(chrome_driver_path(options))
             driver = create_guarded_selenium_driver(
                 webdriver.Chrome, options, browser_type='chrome', allow_private=allow_private, service=service
             )
@@ -1919,6 +1917,7 @@ class TestExecutor:
             options.set_preference('extensions.update.autoUpdateDefault', False)
 
             # 使用缓存优先策略
+            from webdriver_manager.firefox import GeckoDriverManager
             service = FirefoxService(GeckoDriverManager().install())
             driver = create_guarded_selenium_driver(
                 webdriver.Firefox, options, browser_type='firefox', allow_private=allow_private, service=service
@@ -1954,6 +1953,7 @@ class TestExecutor:
             options.add_argument('--window-size=1920,1080')
 
             # 使用缓存优先策略
+            from webdriver_manager.microsoft import EdgeChromiumDriverManager
             service = EdgeService(EdgeChromiumDriverManager().install())
             driver = create_guarded_selenium_driver(
                 webdriver.Edge, options, browser_type='edge', allow_private=allow_private, service=service
@@ -1990,7 +1990,7 @@ class TestExecutor:
             options.add_argument('--disable-infobars')  # 禁用信息栏
 
             # 使用缓存优先策略
-            service = ChromeService(ChromeDriverManager().install())
+            service = ChromeService(chrome_driver_path(options))
             driver = create_guarded_selenium_driver(
                 webdriver.Chrome, options, browser_type='chrome', allow_private=allow_private, service=service
             )

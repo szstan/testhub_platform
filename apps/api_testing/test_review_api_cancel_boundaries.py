@@ -215,10 +215,11 @@ def test_mysql_suite_terminal_commit_blocks_claim_replacement_until_both_records
     def replace_claim():
         close_old_connections()
         try:
-            results['prior_claim'] = ScheduledTask.objects.filter(pk=task.pk).values(
-                'scheduler_lease_token', 'scheduler_lease_expires_at',
-            ).get()
-            ScheduledTask.objects.filter(pk=task.pk).update(scheduler_lease_token='successor')
+            with transaction.atomic():
+                results['prior_claim'] = ScheduledTask.objects.select_for_update().filter(pk=task.pk).values(
+                    'scheduler_lease_token', 'scheduler_lease_expires_at',
+                ).get()
+                ScheduledTask.objects.filter(pk=task.pk).update(scheduler_lease_token='successor')
         except Exception as exc:
             errors.append(exc)
         finally:

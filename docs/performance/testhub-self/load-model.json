@@ -1,0 +1,273 @@
+{
+  "project": "TestHub",
+  "model_source": "user-authorized bounded safety budget, not traffic baseline",
+  "max_http_requests": 300,
+  "planned": 234,
+  "cpu_max_cores": 1,
+  "memory_max_mib": 1800,
+  "scenario_catalog": [
+    {
+      "id": "B-01",
+      "category": "baseline",
+      "business_path": "用例查询基准",
+      "decision": "ready_for_script",
+      "reason": "已有契约与项目归属断言",
+      "interface_ids": [
+        "GET /api/testcases/"
+      ],
+      "gates": [],
+      "load": {
+        "model": "open_arrival",
+        "arrival_unit": "http_request",
+        "rate_steps_per_sec": [
+          0.5,
+          1,
+          2
+        ],
+        "max_concurrency": 2,
+        "stage_seconds": 30
+      },
+      "assertions": [
+        "expected HTTP status",
+        "project isolation and business readback",
+        "no omitted errors or drops"
+      ],
+      "success_metrics": [
+        "planned",
+        "actual_started",
+        "completed",
+        "errors",
+        "dropped",
+        "scheduling_delay_ms"
+      ]
+    },
+    {
+      "id": "M-01",
+      "category": "mixed",
+      "business_path": "查询混合",
+      "decision": "ready_for_script",
+      "reason": "只有本轮合成项目，按请求轮转",
+      "interface_ids": [
+        "GET /api/testcases/",
+        "GET /api/projects/",
+        "GET /api/testsuites/",
+        "GET /api/reports/reports/dashboard/"
+      ],
+      "gates": [],
+      "load": {
+        "model": "open_arrival",
+        "arrival_unit": "http_request",
+        "rate_steps_per_sec": [
+          0.5,
+          1,
+          2
+        ],
+        "max_concurrency": 2,
+        "stage_seconds": 30
+      },
+      "assertions": [
+        "expected HTTP status",
+        "project isolation and business readback",
+        "no omitted errors or drops"
+      ],
+      "success_metrics": [
+        "planned",
+        "actual_started",
+        "completed",
+        "errors",
+        "dropped",
+        "scheduling_delay_ms"
+      ]
+    },
+    {
+      "id": "W-01",
+      "category": "transaction",
+      "business_path": "独立用例生命周期",
+      "decision": "ready_for_script",
+      "reason": "仅本轮新建对象，5条链共20请求",
+      "interface_ids": [
+        "POST /api/testcases/",
+        "GET /api/testcases/{id}/",
+        "PATCH /api/testcases/{id}/",
+        "DELETE /api/testcases/{id}/"
+      ],
+      "gates": [],
+      "load": {
+        "model": "sequential_chain",
+        "arrival_unit": "business_chain",
+        "rate_steps_per_sec": [],
+        "max_concurrency": 2,
+        "stage_seconds": 30
+      },
+      "assertions": [
+        "expected HTTP status",
+        "project isolation and business readback",
+        "no omitted errors or drops"
+      ],
+      "success_metrics": [
+        "planned",
+        "actual_started",
+        "completed",
+        "errors",
+        "dropped",
+        "scheduling_delay_ms"
+      ]
+    },
+    {
+      "id": "M-02",
+      "category": "mixed",
+      "business_path": "并发读写",
+      "decision": "gated",
+      "reason": "需另行身份隔离和比例/负载授权",
+      "interface_ids": [],
+      "gates": [
+        "需另行身份隔离和比例/负载授权"
+      ],
+      "load": {
+        "model": "not_authorized",
+        "arrival_unit": "http_request",
+        "rate_steps_per_sec": [],
+        "max_concurrency": 2,
+        "stage_seconds": 30
+      },
+      "assertions": [
+        "expected HTTP status",
+        "project isolation and business readback",
+        "no omitted errors or drops"
+      ],
+      "success_metrics": [
+        "planned",
+        "actual_started",
+        "completed",
+        "errors",
+        "dropped",
+        "scheduling_delay_ms"
+      ]
+    },
+    {
+      "id": "S-01",
+      "category": "special",
+      "business_path": "长稳",
+      "decision": "gated",
+      "reason": "4-8小时时间和资源未授权",
+      "interface_ids": [],
+      "gates": [
+        "4-8小时时间和资源未授权"
+      ],
+      "load": {
+        "model": "not_authorized",
+        "arrival_unit": "http_request",
+        "rate_steps_per_sec": [],
+        "max_concurrency": 2,
+        "stage_seconds": 30
+      },
+      "assertions": [
+        "expected HTTP status",
+        "project isolation and business readback",
+        "no omitted errors or drops"
+      ],
+      "success_metrics": [
+        "planned",
+        "actual_started",
+        "completed",
+        "errors",
+        "dropped",
+        "scheduling_delay_ms"
+      ]
+    },
+    {
+      "id": "S-02",
+      "category": "special",
+      "business_path": "尖峰及故障注入",
+      "decision": "excluded",
+      "reason": "共享宿主安全边界",
+      "interface_ids": [],
+      "gates": [
+        "共享宿主安全边界"
+      ],
+      "load": {
+        "model": "not_authorized",
+        "arrival_unit": "http_request",
+        "rate_steps_per_sec": [],
+        "max_concurrency": 2,
+        "stage_seconds": 30
+      },
+      "assertions": [
+        "expected HTTP status",
+        "project isolation and business readback",
+        "no omitted errors or drops"
+      ],
+      "success_metrics": [
+        "planned",
+        "actual_started",
+        "completed",
+        "errors",
+        "dropped",
+        "scheduling_delay_ms"
+      ]
+    },
+    {
+      "id": "S-03",
+      "category": "special",
+      "business_path": "大批量导入导出",
+      "decision": "gated",
+      "reason": "需单独文件、数据规模与内存预算",
+      "interface_ids": [],
+      "gates": [
+        "需单独文件、数据规模与内存预算"
+      ],
+      "load": {
+        "model": "not_authorized",
+        "arrival_unit": "http_request",
+        "rate_steps_per_sec": [],
+        "max_concurrency": 2,
+        "stage_seconds": 30
+      },
+      "assertions": [
+        "expected HTTP status",
+        "project isolation and business readback",
+        "no omitted errors or drops"
+      ],
+      "success_metrics": [
+        "planned",
+        "actual_started",
+        "completed",
+        "errors",
+        "dropped",
+        "scheduling_delay_ms"
+      ]
+    },
+    {
+      "id": "M-03",
+      "category": "mixed",
+      "business_path": "异步执行吞吐",
+      "decision": "gated",
+      "reason": "需引擎/设备/队列预算",
+      "interface_ids": [],
+      "gates": [
+        "需引擎/设备/队列预算"
+      ],
+      "load": {
+        "model": "not_authorized",
+        "arrival_unit": "http_request",
+        "rate_steps_per_sec": [],
+        "max_concurrency": 2,
+        "stage_seconds": 30
+      },
+      "assertions": [
+        "expected HTTP status",
+        "project isolation and business readback",
+        "no omitted errors or drops"
+      ],
+      "success_metrics": [
+        "planned",
+        "actual_started",
+        "completed",
+        "errors",
+        "dropped",
+        "scheduling_delay_ms"
+      ]
+    }
+  ],
+  "formal_sla_confirmed": false
+}

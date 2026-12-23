@@ -102,11 +102,11 @@
             </el-table-column>
           </el-table>
           <el-pagination
-            v-if="companies.length > pageSize"
+            v-if="filteredCompanies.length > pageSize"
             class="tab-paginator"
             v-model:current-page="pCompany"
             :page-size="pageSize"
-            :total="companies.length"
+            :total="filteredCompanies.length"
             layout="prev, pager, next, total"
             background
             small
@@ -135,11 +135,11 @@
             </el-table-column>
           </el-table>
           <el-pagination
-            v-if="periods.length > pageSize"
+            v-if="filteredPeriods.length > pageSize"
             class="tab-paginator"
             v-model:current-page="pPeriod"
             :page-size="pageSize"
-            :total="periods.length"
+            :total="filteredPeriods.length"
             layout="prev, pager, next, total"
             background
             small
@@ -170,11 +170,11 @@
             </el-table-column>
           </el-table>
           <el-pagination
-            v-if="metrics.length > pageSize"
+            v-if="filteredMetrics.length > pageSize"
             class="tab-paginator"
             v-model:current-page="pMetric"
             :page-size="pageSize"
-            :total="metrics.length"
+            :total="filteredMetrics.length"
             layout="prev, pager, next, total"
             background
             small
@@ -213,11 +213,11 @@
             </el-table-column>
           </el-table>
           <el-pagination
-            v-if="values.length > pageSize"
+            v-if="filteredValues.length > pageSize"
             class="tab-paginator"
             v-model:current-page="pValue"
             :page-size="pageSize"
-            :total="values.length"
+            :total="filteredValues.length"
             layout="prev, pager, next, total"
             background
             small
@@ -469,7 +469,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Check, MagicStick, Upload, Edit, Delete } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
@@ -759,6 +759,12 @@ const filteredValues = computed(() => values.value.filter(v => {
   return true
 }))
 const pagedValues = computed(() => filteredValues.value.slice((pValue.value - 1) * pageSize, pValue.value * pageSize))
+
+watch(kwCompany, () => { pCompany.value = 1 })
+watch(kwPeriod, () => { pPeriod.value = 1 })
+watch(kwMetric, () => { pMetric.value = 1 })
+watch([fCompany, fPeriod, fMetric], () => { pValue.value = 1 })
+
 const valueDialogVisible = ref(false)
 const valueForm = reactive({ id: null, company: null, period: null, metric: null, value: 0, unit: '', tolerance: 5 })
 const loadValues = async () => {

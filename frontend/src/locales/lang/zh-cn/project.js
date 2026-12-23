@@ -80,6 +80,11 @@ export default {
     retry: '重试'
   },
   home: {
+    inbox: {
+      title: '我的工作台', plans: '指派给我的活动计划', reviews: '待我评审', assigned: '待我处理的缺陷', verify: '我提交的待回归缺陷',
+      failed: '可见项目近 7 天失败或阻塞', severe: '管理范围内严重缺陷', unassigned: '未分派的新建或重开缺陷', queued: '排队任务',
+      error: '工作台加载失败，点击重试', refresh: '刷新', decisions: '发布证据核对', maintenance: '自动化维护', devices: '设备管理',
+    },
     // Header
     user: '用户',
     logout: '退出登录',

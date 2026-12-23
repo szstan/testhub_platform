@@ -16,6 +16,10 @@
     <el-alert v-if="projectsLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.pageObject.messages.loadProjectsFailed')">
       <el-button link type="primary" @click="loadProjects">{{ $t('testcase.retry') }}</el-button>
     </el-alert>
+    <el-alert v-if="pageObjectsLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.pageObject.messages.loadPageObjectsFailed')">
+      <el-button link type="primary" @click="loadPageObjects">{{ $t('testcase.retry') }}</el-button>
+    </el-alert>
+    <el-alert type="info" :closable="false" show-icon :title="$t('uiAutomation.pageObject.publicComponentNotice')" />
 
     <div class="main-content">
       <!-- 页面对象列表 -->
@@ -35,7 +39,7 @@
           </el-input>
         </div>
 
-        <div class="page-object-list">
+        <div class="page-object-list" v-loading="pageObjectsLoading">
           <div
             v-for="pageObject in filteredPageObjects"
             :key="pageObject.id"
@@ -71,7 +75,7 @@
           <div class="detail-header">
             <h3>{{ selectedPageObject.name }}</h3>
             <div class="header-actions">
-              <el-button size="small" @click="showAddElementDialog = true">
+              <el-button size="small" @click="showAddElementDialog = true" :disabled="availableElementsLoading || availableElementsLoadError || pageObjectElementsLoading">
                 <el-icon><Plus /></el-icon>
                 {{ $t('uiAutomation.pageObject.addElement') }}
               </el-button>
@@ -100,7 +104,10 @@
                     </template>
                   </el-input>
 
-                  <div class="element-list">
+        <div class="element-list" v-loading="availableElementsLoading">
+                    <el-alert v-if="availableElementsLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.pageObject.messages.loadAvailableElementsFailed')">
+                      <el-button link type="primary" @click="loadAvailableElements">{{ $t('testcase.retry') }}</el-button>
+                    </el-alert>
                     <div
                       v-for="element in filteredElements"
                       :key="element.id"
@@ -121,12 +128,10 @@
 
                 <div class="design-canvas">
                   <h4>{{ $t('uiAutomation.pageObject.pageObjectElements') }}</h4>
-                  <div
-                    class="canvas-drop-zone"
-                    @drop="handleDrop"
-                    @dragover.prevent
-                    @dragenter.prevent
-                  >
+                  <div class="canvas-drop-zone" v-loading="pageObjectElementsLoading" @drop="handleDrop" @dragover.prevent @dragenter.prevent>
+                    <el-alert v-if="pageObjectElementsError" type="error" :closable="false" show-icon :title="$t('uiAutomation.pageObject.messages.loadPageObjectElementsFailed')">
+                      <el-button link type="primary" @click="selectedPageObject && selectPageObject(selectedPageObject)">{{ $t('testcase.retry') }}</el-button>
+                    </el-alert>
                     <div v-if="pageObjectElements.length === 0" class="empty-canvas">
                       <el-empty :description="$t('uiAutomation.pageObject.dragElementHint')" />
                     </div>
@@ -172,7 +177,7 @@
                     <el-option label="JavaScript" value="javascript" />
                     <el-option label="Python" value="python" />
                   </el-select>
-                  <el-button size="small" type="primary" @click="generateCode">
+                  <el-button size="small" type="primary" @click="generateCode" :disabled="pageObjectElementsLoading">
                     {{ $t('uiAutomation.pageObject.refreshCode') }}
                   </el-button>
                   <el-button size="small" @click="copyCode">
@@ -265,6 +270,28 @@
       </template>
     </el-dialog>
 
+    <!-- 编辑页面对象对话框 -->
+    <el-dialog v-model="showEditDialog" :title="$t('uiAutomation.pageObject.editPageObject')" width="600px" :close-on-click-modal="false">
+      <el-form ref="editFormRef" :model="editForm" :rules="formRules" label-width="120px">
+        <el-form-item :label="$t('uiAutomation.pageObject.pageObjectName')" prop="name">
+          <el-input v-model="editForm.name" :placeholder="$t('uiAutomation.pageObject.rules.nameRequired')" />
+        </el-form-item>
+        <el-form-item :label="$t('uiAutomation.pageObject.className')" prop="class_name">
+          <el-input v-model="editForm.class_name" :placeholder="$t('uiAutomation.pageObject.rules.classNameRequired')" />
+        </el-form-item>
+        <el-form-item :label="$t('uiAutomation.pageObject.urlPattern')">
+          <el-input v-model="editForm.url_pattern" :placeholder="$t('uiAutomation.pageObject.urlPatternPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="$t('uiAutomation.common.description')">
+          <el-input v-model="editForm.description" type="textarea" :rows="3" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showEditDialog = false">{{ $t('uiAutomation.common.cancel') }}</el-button>
+        <el-button type="primary" @click="handleUpdate">{{ $t('uiAutomation.common.confirm') }}</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 添加元素对话框 -->
     <el-dialog v-model="showAddElementDialog" :title="$t('uiAutomation.pageObject.addElementToPageObject')" width="600px">
       <el-form ref="addElementFormRef" :model="addElementForm" :rules="addElementRules" label-width="120px">
@@ -324,6 +351,7 @@ import {
   getElements
 } from '@/api/ui_automation'
 import { loadUiProjectOptions } from '@/utils/ui-project-context.mjs'
+import { fetchAllApiPages } from '@/utils/api-test-case-pagination.mjs'
 
 const { t } = useI18n()
 
@@ -332,10 +360,35 @@ const projects = ref([])
 const projectsLoadError = ref(false)
 const projectId = ref('')
 const pageObjects = ref([])
+const pageObjectsLoading = ref(false)
+const pageObjectsLoadError = ref(false)
 const selectedPageObject = ref(null)
 const selectedCanvasElement = ref(null)
 const pageObjectElements = ref([])
+const pageObjectElementsLoading = ref(false)
+const pageObjectElementsError = ref(false)
 const availableElements = ref([])
+const availableElementsLoading = ref(false)
+const availableElementsLoadError = ref(false)
+let projectGeneration = 0
+let pageObjectsRequestId = 0
+let availableElementsRequestId = 0
+let pageObjectElementsRequestId = 0
+let codeRequestId = 0
+let editProjectId = null
+const isPageObjectInProject = pageObject => {
+  if (!projectId.value || !pageObject) return false
+  const listed = pageObjects.value.find(item => String(item.id) === String(pageObject.id))
+  if (!listed) return false
+  const objectProject = pageObject?.project?.id ?? pageObject?.project_id ?? pageObject?.project
+  const listedProject = listed?.project?.id ?? listed?.project_id ?? listed?.project
+  return [objectProject, listedProject].every(value => value == null || String(value) === String(projectId.value))
+}
+const isSelectedPageObject = (pageObject, project = projectId.value) => Boolean(
+  pageObject && String(projectId.value) === String(project)
+  && String(selectedPageObject.value?.id) === String(pageObject.id)
+  && isPageObjectInProject(pageObject)
+)
 const searchText = ref('')
 const elementFilter = ref('')
 const generatedCode = ref('')
@@ -344,6 +397,7 @@ const activeTab = ref('design')
 
 // 对话框控制
 const showCreateDialog = ref(false)
+const showEditDialog = ref(false)
 const showAddElementDialog = ref(false)
 
 // 表单数据
@@ -364,7 +418,16 @@ const addElementForm = reactive({
 
 // 表单引用
 const createFormRef = ref(null)
+const editFormRef = ref(null)
 const addElementFormRef = ref(null)
+const editPageObjectId = ref(null)
+
+const editForm = reactive({
+  name: '',
+  class_name: '',
+  url_pattern: '',
+  description: ''
+})
 
 // 表单验证规则 - 使用computed使其响应式
 const formRules = computed(() => ({
@@ -418,54 +481,122 @@ const loadProjects = async () => {
 }
 
 const loadPageObjects = async () => {
-  if (!projectId.value) {
-    pageObjects.value = []
+  const requestId = ++pageObjectsRequestId
+  const project = projectId.value
+  const generation = projectGeneration
+  const isCurrent = () => requestId === pageObjectsRequestId
+    && generation === projectGeneration
+    && String(projectId.value) === String(project)
+  pageObjects.value = []
+  selectedPageObject.value = null
+  selectedCanvasElement.value = null
+  pageObjectElements.value = []
+  pageObjectElementsError.value = false
+  pageObjectElementsLoading.value = false
+  pageObjectElementsRequestId += 1
+  codeRequestId += 1
+  generatedCode.value = ''
+  pageObjectsLoadError.value = false
+  if (!project) {
+    pageObjectsLoading.value = false
     return
   }
 
+  pageObjectsLoading.value = true
   try {
-    const response = await getPageObjects({ project: projectId.value })
-    pageObjects.value = response.data.results || response.data
+    const rows = await fetchAllApiPages((_url, { params }) => getPageObjects(params),
+      '/ui-automation/page-objects/', { project }, { pageSize: 20, isActive: isCurrent })
+    if (isCurrent()) pageObjects.value = rows
   } catch (error) {
+    if (!isCurrent()) return
+    pageObjectsLoadError.value = true
+    pageObjects.value = []
     console.error('获取页面对象列表失败:', error)
+  } finally {
+    if (isCurrent()) pageObjectsLoading.value = false
   }
 }
 
 const loadAvailableElements = async () => {
-  if (!projectId.value) {
-    availableElements.value = []
+  const requestId = ++availableElementsRequestId
+  const project = projectId.value
+  const generation = projectGeneration
+  const pageSize = 100
+  const isCurrent = () => requestId === availableElementsRequestId
+    && generation === projectGeneration
+    && String(projectId.value) === String(project)
+  availableElements.value = []
+  availableElementsLoadError.value = false
+  if (!project) {
+    availableElementsLoading.value = false
     return
   }
 
+  availableElementsLoading.value = true
   try {
-    const response = await getElements({ project: projectId.value })
-    availableElements.value = response.data.results || response.data
+    const rows = await fetchAllApiPages((_url, { params }) => getElements(params),
+      '/ui-automation/elements/', { project }, { pageSize, isActive: isCurrent })
+    if (isCurrent()) availableElements.value = rows
   } catch (error) {
+    if (!isCurrent()) return
+    availableElementsLoadError.value = true
+    availableElements.value = []
     console.error('获取可用元素失败:', error)
+  } finally {
+    if (isCurrent()) availableElementsLoading.value = false
   }
 }
 
 const onProjectChange = () => {
+  projectGeneration += 1
+  pageObjectsRequestId += 1
+  availableElementsRequestId += 1
+  pageObjectElementsRequestId += 1
+  codeRequestId += 1
+  pageObjects.value = []
+  availableElements.value = []
+  pageObjectElements.value = []
   selectedPageObject.value = null
   selectedCanvasElement.value = null
-  pageObjectElements.value = []
-
+  generatedCode.value = ''
+  pageObjectsLoadError.value = false
+  availableElementsLoadError.value = false
+  pageObjectElementsError.value = false
+  pageObjectsLoading.value = false
+  availableElementsLoading.value = false
+  pageObjectElementsLoading.value = false
   createForm.project = projectId.value
-
-  loadPageObjects()
-  loadAvailableElements()
+  return Promise.all([loadPageObjects(), loadAvailableElements()])
 }
 
-const selectPageObject = async (pageObject) => {
-  selectedPageObject.value = pageObject
+const selectPageObject = async pageObject => {
+  if (!isPageObjectInProject(pageObject)) return
+  const requestId = ++pageObjectElementsRequestId
+  codeRequestId += 1
+  generatedCode.value = ''
+  const project = projectId.value
+  const generation = projectGeneration
+  const selected = { ...pageObject }
+  const isCurrent = () => requestId === pageObjectElementsRequestId
+    && generation === projectGeneration
+    && isSelectedPageObject(selected, project)
+  selectedPageObject.value = selected
   selectedCanvasElement.value = null
-
+  pageObjectElements.value = []
+  pageObjectElementsError.value = false
+  pageObjectElementsLoading.value = true
   try {
-    const response = await getPageObjectElements(pageObject.id)
-    pageObjectElements.value = response.data
+    const response = await getPageObjectElements(selected.id)
+    if (!isCurrent()) return
+    const body = response.data || {}
+    pageObjectElements.value = Array.isArray(body.results) ? body.results : (Array.isArray(body) ? body : [])
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取页面对象元素失败:', error)
     pageObjectElements.value = []
+    pageObjectElementsError.value = true
+  } finally {
+    if (isCurrent()) pageObjectElementsLoading.value = false
   }
 }
 
@@ -506,45 +637,68 @@ const handleDrop = (event) => {
   })
 }
 
-const addElementToPageObjectFn = async (elementData) => {
+const addElementToPageObjectFn = async elementData => {
+  const pageObject = selectedPageObject.value && { ...selectedPageObject.value }
+  const project = projectId.value
+  const generation = projectGeneration
+  const selectionRequestId = pageObjectElementsRequestId
+  const element = availableElements.value.find(item => String(item.id) === String(elementData.element_id))
+  if (!pageObject || !isSelectedPageObject(pageObject, project) || !element || pageObjectElementsError.value || pageObjectElementsLoading.value) return
   try {
-    const response = await createPageObjectElement({
-      page_object_id: selectedPageObject.value.id,
-      ...elementData
-    })
-
-    // 重新加载页面对象元素
-    await selectPageObject(selectedPageObject.value)
-    ElMessage.success(t('uiAutomation.pageObject.messages.addElementSuccess'))
+    await createPageObjectElement({ page_object_id: pageObject.id, ...elementData })
+    if (generation !== projectGeneration || selectionRequestId !== pageObjectElementsRequestId || !isSelectedPageObject(pageObject, project)) return
+    await selectPageObject(pageObject)
+    if (generation === projectGeneration && selectionRequestId + 1 === pageObjectElementsRequestId && isSelectedPageObject(pageObject, project)) {
+      ElMessage.success(t('uiAutomation.pageObject.messages.addElementSuccess'))
+    }
   } catch (error) {
-    console.error('添加元素失败:', error)
-    ElMessage.error(t('uiAutomation.pageObject.messages.addElementFailed'))
+    if (generation === projectGeneration && selectionRequestId === pageObjectElementsRequestId && isSelectedPageObject(pageObject, project)) {
+      console.error('添加元素失败:', error)
+      ElMessage.error(t('uiAutomation.pageObject.messages.addElementFailed'))
+    }
   }
 }
 
-const editCanvasElement = (poElement) => {
+const editCanvasElement = poElement => {
+  if (!selectedPageObject.value || pageObjectElementsLoading.value || pageObjectElementsError.value) return
   selectedCanvasElement.value = poElement
   activeTab.value = 'properties'
 }
 
 const updateCanvasElement = async () => {
-  if (!selectedCanvasElement.value) return
-
+  const pageObject = selectedPageObject.value && { ...selectedPageObject.value }
+  const selectedElement = selectedCanvasElement.value && { ...selectedCanvasElement.value }
+  const project = projectId.value
+  const generation = projectGeneration
+  const selectionRequestId = pageObjectElementsRequestId
+  if (!selectedElement || !isSelectedPageObject(pageObject, project) || pageObjectElementsLoading.value) return
+  const payload = {
+    method_name: selectedElement.method_name,
+    is_property: selectedElement.is_property,
+    order: selectedElement.order,
+  }
   try {
-    await updatePageObjectElement(selectedCanvasElement.value.id, {
-      method_name: selectedCanvasElement.value.method_name,
-      is_property: selectedCanvasElement.value.is_property,
-      order: selectedCanvasElement.value.order
-    })
-
-    ElMessage.success(t('uiAutomation.pageObject.messages.updateConfigSuccess'))
+    await updatePageObjectElement(selectedElement.id, payload)
+    if (generation === projectGeneration && selectionRequestId === pageObjectElementsRequestId && isSelectedPageObject(pageObject, project)
+      && String(selectedCanvasElement.value?.id) === String(selectedElement.id)) {
+      ElMessage.success(t('uiAutomation.pageObject.messages.updateConfigSuccess'))
+    }
   } catch (error) {
-    console.error('更新元素配置失败:', error)
-    ElMessage.error(t('uiAutomation.pageObject.messages.updateConfigFailed'))
+    if (generation === projectGeneration && selectionRequestId === pageObjectElementsRequestId && isSelectedPageObject(pageObject, project)
+      && String(selectedCanvasElement.value?.id) === String(selectedElement.id)) {
+      console.error('更新元素配置失败:', error)
+      ElMessage.error(t('uiAutomation.pageObject.messages.updateConfigFailed'))
+    }
   }
 }
 
-const removeCanvasElement = async (elementId) => {
+const removeCanvasElement = async elementId => {
+  const pageObject = selectedPageObject.value && { ...selectedPageObject.value }
+  const project = projectId.value
+  const generation = projectGeneration
+  const selectionRequestId = pageObjectElementsRequestId
+  const relation = pageObjectElements.value.find(item => String(item.id) === String(elementId))
+  if (!relation || !isSelectedPageObject(pageObject, project)) return
   try {
     await ElMessageBox.confirm(
       t('uiAutomation.pageObject.messages.removeElementConfirm'),
@@ -555,44 +709,51 @@ const removeCanvasElement = async (elementId) => {
         type: 'warning'
       }
     )
+    if (generation !== projectGeneration || selectionRequestId !== pageObjectElementsRequestId || !isSelectedPageObject(pageObject, project)
+      || !pageObjectElements.value.some(item => String(item.id) === String(elementId))) return
 
     await deletePageObjectElement(elementId)
-
-    // 重新加载页面对象元素
-    await selectPageObject(selectedPageObject.value)
-
-    // 如果删除的是当前选中的元素，清空选择
-    if (selectedCanvasElement.value?.id === elementId) {
-      selectedCanvasElement.value = null
+    if (generation !== projectGeneration || selectionRequestId !== pageObjectElementsRequestId || !isSelectedPageObject(pageObject, project)) return
+    if (String(selectedCanvasElement.value?.id) === String(elementId)) selectedCanvasElement.value = null
+    await selectPageObject(pageObject)
+    if (generation === projectGeneration && selectionRequestId + 1 === pageObjectElementsRequestId && isSelectedPageObject(pageObject, project)) {
+      ElMessage.success(t('uiAutomation.pageObject.messages.removeElementSuccess'))
     }
-
-    ElMessage.success(t('uiAutomation.pageObject.messages.removeElementSuccess'))
   } catch (error) {
-    if (error === 'cancel') return
-    console.error('移除元素失败:', error)
-    ElMessage.error(t('uiAutomation.pageObject.messages.removeElementFailed'))
+    if (error === 'cancel' || error === 'close') return
+    if (generation === projectGeneration && selectionRequestId === pageObjectElementsRequestId && isSelectedPageObject(pageObject, project)) {
+      console.error('移除元素失败:', error)
+      ElMessage.error(t('uiAutomation.pageObject.messages.removeElementFailed'))
+    }
   }
 }
 
 const generateCode = async () => {
-  if (!selectedPageObject.value) {
+  const pageObject = selectedPageObject.value && { ...selectedPageObject.value }
+  const project = projectId.value
+  const generation = projectGeneration
+  const selectionRequestId = pageObjectElementsRequestId
+  const requestId = ++codeRequestId
+  if (!isSelectedPageObject(pageObject, project)) {
     ElMessage.warning(t('uiAutomation.pageObject.messages.selectPageObjectFirst'))
     return
   }
-
+  const language = codeLanguage.value
   try {
-    const response = await generatePageObjectCode(selectedPageObject.value.id, {
-      language: codeLanguage.value,
+    const response = await generatePageObjectCode(pageObject.id, {
+      language,
       framework: 'playwright',
       include_comments: true
     })
-
+    if (requestId !== codeRequestId || generation !== projectGeneration || selectionRequestId !== pageObjectElementsRequestId || !isSelectedPageObject(pageObject, project)) return
     generatedCode.value = response.data.code
     activeTab.value = 'code'
     ElMessage.success(t('uiAutomation.pageObject.messages.generateCodeSuccess'))
   } catch (error) {
-    console.error('生成代码失败:', error)
-    ElMessage.error(t('uiAutomation.pageObject.messages.generateCodeFailed'))
+    if (requestId === codeRequestId && generation === projectGeneration && selectionRequestId === pageObjectElementsRequestId && isSelectedPageObject(pageObject, project)) {
+      console.error('生成代码失败:', error)
+      ElMessage.error(t('uiAutomation.pageObject.messages.generateCodeFailed'))
+    }
   }
 }
 
@@ -609,12 +770,56 @@ const copyCode = () => {
   })
 }
 
-const editPageObject = (pageObject) => {
-  // TODO: 实现页面对象编辑功能
-  ElMessage.info(t('uiAutomation.pageObject.messages.editFeatureComingSoon'))
+const editPageObject = pageObject => {
+  if (!isPageObjectInProject(pageObject) || pageObjectsLoading.value) return
+  editPageObjectId.value = pageObject.id
+  editProjectId = projectId.value
+  Object.assign(editForm, {
+    name: pageObject.name,
+    class_name: pageObject.class_name,
+    url_pattern: pageObject.url_pattern || '',
+    description: pageObject.description || ''
+  })
+  showEditDialog.value = true
 }
 
-const deletePageObject = async (id) => {
+const handleUpdate = async () => {
+  const id = editPageObjectId.value
+  const project = editProjectId
+  const generation = projectGeneration
+  if (id == null || String(projectId.value) !== String(project) || !editFormRef.value) return
+  const valid = await editFormRef.value.validate()
+  if (!valid || generation !== projectGeneration || String(projectId.value) !== String(project)
+    || String(editPageObjectId.value) !== String(id)) return
+  const payload = { ...editForm }
+
+  try {
+    await updatePageObject(id, payload)
+    if (generation !== projectGeneration || String(projectId.value) !== String(project)
+      || String(editPageObjectId.value) !== String(id)) return
+    ElMessage.success(t('uiAutomation.pageObject.messages.updatePageObjectSuccess'))
+    showEditDialog.value = false
+    const selectedPageObjectId = selectedPageObject.value?.id
+    await loadPageObjects()
+    if (generation !== projectGeneration || String(projectId.value) !== String(project)) return
+    const updatedPageObject = pageObjects.value.find(item => String(item.id) === String(id))
+    if (updatedPageObject && String(selectedPageObjectId) === String(id)) await selectPageObject(updatedPageObject)
+  } catch (error) {
+    if (generation === projectGeneration && String(projectId.value) === String(project)) {
+      console.error('更新页面对象失败:', error)
+      ElMessage.error(t('uiAutomation.pageObject.messages.updatePageObjectFailed'))
+    }
+  }
+}
+
+const deletePageObject = async pageObjectOrId => {
+  const pageObject = typeof pageObjectOrId === 'object'
+    ? { ...pageObjectOrId }
+    : pageObjects.value.find(item => String(item.id) === String(pageObjectOrId))
+  const project = projectId.value
+  const generation = projectGeneration
+  if (!pageObject || !isPageObjectInProject(pageObject) || pageObjectsLoading.value) return
+  const id = pageObject.id
   try {
     await ElMessageBox.confirm(
       t('uiAutomation.pageObject.messages.deletePageObjectConfirm'),
@@ -625,75 +830,81 @@ const deletePageObject = async (id) => {
         type: 'warning'
       }
     )
+    if (generation !== projectGeneration || String(projectId.value) !== String(project)
+      || !pageObjects.value.some(item => String(item.id) === String(id))) return
 
     await deletePageObjectAPI(id)
-
-    // 如果删除的是当前选中的页面对象，清空选择
-    if (selectedPageObject.value?.id === id) {
+    if (generation !== projectGeneration || String(projectId.value) !== String(project)) return
+    if (String(selectedPageObject.value?.id) === String(id)) {
+      pageObjectElementsRequestId += 1
       selectedPageObject.value = null
       selectedCanvasElement.value = null
       pageObjectElements.value = []
+      pageObjectElementsError.value = false
+      pageObjectElementsLoading.value = false
     }
-
     await loadPageObjects()
-    ElMessage.success(t('uiAutomation.pageObject.messages.deletePageObjectSuccess'))
+    if (generation === projectGeneration && String(projectId.value) === String(project)) {
+      ElMessage.success(t('uiAutomation.pageObject.messages.deletePageObjectSuccess'))
+    }
   } catch (error) {
-    if (error === 'cancel') return
-    console.error('删除页面对象失败:', error)
-    ElMessage.error(t('uiAutomation.pageObject.messages.deletePageObjectFailed'))
+    if (error === 'cancel' || error === 'close') return
+    if (generation === projectGeneration && String(projectId.value) === String(project)) {
+      console.error('删除页面对象失败:', error)
+      ElMessage.error(t('uiAutomation.pageObject.messages.deletePageObjectFailed'))
+    }
   }
 }
 
 const handleCreate = async () => {
+  const project = projectId.value
+  const generation = projectGeneration
+  if (!project || !createFormRef.value) return
   const validate = await createFormRef.value.validate()
-  if (!validate) return
+  if (!validate || generation !== projectGeneration || String(projectId.value) !== String(project)) return
+  const payload = { ...createForm, project }
 
   try {
-    await createPageObject(createForm)
+    await createPageObject(payload)
+    if (generation !== projectGeneration || String(projectId.value) !== String(project)) return
     ElMessage.success(t('uiAutomation.pageObject.messages.createPageObjectSuccess'))
     showCreateDialog.value = false
-
-    // 重置表单
-    Object.assign(createForm, {
-      name: '',
-      class_name: '',
-      url_pattern: '',
-      description: ''
-    })
-
+    Object.assign(createForm, { name: '', class_name: '', url_pattern: '', description: '' })
     await loadPageObjects()
   } catch (error) {
-    console.error('创建页面对象失败:', error)
-    ElMessage.error(t('uiAutomation.pageObject.messages.createPageObjectFailed'))
+    if (generation === projectGeneration && String(projectId.value) === String(project)) {
+      console.error('创建页面对象失败:', error)
+      ElMessage.error(t('uiAutomation.pageObject.messages.createPageObjectFailed'))
+    }
   }
 }
 
 const handleAddElement = async () => {
+  const pageObject = selectedPageObject.value && { ...selectedPageObject.value }
+  const project = projectId.value
+  const generation = projectGeneration
+  const selectionRequestId = pageObjectElementsRequestId
+  if (!isSelectedPageObject(pageObject, project) || !addElementFormRef.value || availableElementsLoadError.value) return
   const validate = await addElementFormRef.value.validate()
-  if (!validate) return
+  if (!validate || generation !== projectGeneration || selectionRequestId !== pageObjectElementsRequestId
+    || !isSelectedPageObject(pageObject, project)) return
+  const payload = { page_object_id: pageObject.id, ...addElementForm }
+  if (!availableElements.value.some(item => String(item.id) === String(payload.element_id))) return
 
   try {
-    await createPageObjectElement({
-      page_object_id: selectedPageObject.value.id,
-      ...addElementForm
-    })
-
+    await createPageObjectElement(payload)
+    if (generation !== projectGeneration || selectionRequestId !== pageObjectElementsRequestId
+      || !isSelectedPageObject(pageObject, project)) return
     ElMessage.success(t('uiAutomation.pageObject.messages.addElementSuccess'))
     showAddElementDialog.value = false
-
-    // 重置表单
-    Object.assign(addElementForm, {
-      element_id: '',
-      method_name: '',
-      is_property: true,
-      order: 0
-    })
-
-    // 重新加载页面对象元素
-    await selectPageObject(selectedPageObject.value)
+    Object.assign(addElementForm, { element_id: '', method_name: '', is_property: true, order: 0 })
+    await selectPageObject(pageObject)
   } catch (error) {
-    console.error('添加元素失败:', error)
-    ElMessage.error(t('uiAutomation.pageObject.messages.addElementFailed'))
+    if (generation === projectGeneration && selectionRequestId === pageObjectElementsRequestId
+      && isSelectedPageObject(pageObject, project)) {
+      console.error('添加元素失败:', error)
+      ElMessage.error(t('uiAutomation.pageObject.messages.addElementFailed'))
+    }
   }
 }
 

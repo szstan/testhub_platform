@@ -1,4 +1,6 @@
-from rest_framework import viewsets, status, filters
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import serializers, viewsets, status, filters
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.views import APIView
@@ -25,6 +27,7 @@ from .models import (
     ExecutionDefectLink,
     ExecutionEvent,
     ExecutionFixture,
+    ExecutionFixtureAudit,
     ExecutionJob,
     ExecutionJobVariant,
     ExecutionNotificationEvent,
@@ -35,6 +38,7 @@ from .models import (
     ExecutionRetryPolicy,
     ExecutionSourceBinding,
     ExecutionFailureReview,
+    ExecutionFailureReviewAudit,
     ExecutionAISuggestion,
     ExecutionAISuggestionAudit,
     ExecutionRequirementLink,
@@ -58,6 +62,7 @@ from .serializers import (
     ExecutionDefectLinkSerializer,
     ExecutionEventSerializer,
     ExecutionFixtureSerializer,
+    ExecutionFixtureAuditSerializer,
     ExecutionJobSerializer,
     ExecutionJobVariantSerializer,
     ExecutionNotificationEventSerializer,
@@ -69,6 +74,7 @@ from .serializers import (
     ExecutionSourceBindingSerializer,
     ExecutionAISuggestionSerializer,
     ExecutionFailureReviewSerializer,
+    ExecutionFailureReviewAuditSerializer,
     ExecutionAISuggestionAuditSerializer,
     ExecutionRequirementLinkSerializer,
     ExecutionStepResultSerializer,
@@ -86,10 +92,17 @@ from .serializers import (
 )
 from .state_machine import InvalidExecutionTransition
 from .adapters import AdapterConflict, UnsupportedExecutorError, get_executor_adapter
-from .result_events import ResultEventError, ResultEventIngestor, redact_result_payload
+from .result_events import ResultEventError, ResultEventIngestor, redact_result_payload, redact_result_text
 from .run_comparison import compare_jobs, evaluate_release_gate
-from .failure_intelligence import analyze_job_failures
+from .failure_intelligence import (
+    FailureAIUnavailable,
+    FailureClusterNotFound,
+    analyze_job_failures,
+    failure_cluster_case_keys,
+    suggest_failure_classification,
+)
 from .ci import WebhookVerificationError, process_webhook, verify_webhook_request
+from . import openapi as contracts
 from .result_import import ResultImportError, import_results
 from .policies import (
     AISuggestionDisabled,
@@ -166,6 +179,11 @@ class ResultImportView(APIView):
     permission_classes = [IsAuthenticated, CIServiceTokenPermission]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
+    @extend_schema(
+        request={'multipart/form-data': contracts.CIResultUploadSerializer},
+        responses={200: contracts.CIImportReceiptSerializer, 201: contracts.CIImportReceiptSerializer,
+                   400: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         project_id = _integer_parameter(request.data, 'project_id', required=True)
         result_format = request.data.get('format')
@@ -216,6 +234,8 @@ class ResultImportView(APIView):
 class ExecutionMetricsView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(parameters=[contracts.ExecutionMetricsQuerySerializer],
+                   responses={200: contracts.ExecutionMetricsSerializer, 400: OpenApiTypes.OBJECT})
     def get(self, request):
         days = _integer_parameter(request.query_params, 'days', default=30, maximum=365)
         since = timezone.now() - timedelta(days=days)
@@ -398,6 +418,9 @@ _EVIDENCE_MAX_OFFSET = 100_000
 class ExecutionEvidenceExplorerView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(parameters=contracts.EVIDENCE_FILTERS,
+                   responses={200: contracts.EvidenceExplorerSerializer, 400: OpenApiTypes.OBJECT,
+                              404: OpenApiTypes.OBJECT})
     def get(self, request):
         params = request.query_params
         project_id = _integer_parameter(params, 'project')
@@ -488,6 +511,7 @@ class TestPlanViewSet(viewsets.ModelViewSet):
     """
     测试计划视图集
     """
+    __test__ = False
     queryset = TestPlan.objects.select_related('version', 'creator').prefetch_related(
         'projects', 'assignees',
     ).order_by('-created_at')
@@ -596,34 +620,45 @@ class TestPlanViewSet(viewsets.ModelViewSet):
         self._ensure_current_plan_write(current)
         current.delete()
 
-    def _ensure_plan_results_retained(self, test_plan, project_ids, testcase_ids):
-        removed_cases = TestRunCase.objects.filter(test_run__test_plan=test_plan).exclude(
-            test_run__project_id__in=project_ids, testcase_id__in=testcase_ids,
-        )
+    def _reject_result_removal(self):
+        raise ValidationError({
+            'testcases': '计划已有执行结果或历史，不能通过编辑移除这些项目或用例；请保留原计划并创建新计划。',
+        })
+
+    def _ensure_plan_results_retained(self, removed_run_ids):
+        from apps.reports.models import TestReport
+
+        if not removed_run_ids:
+            return
+        # Use current reads even under MySQL REPEATABLE READ. Avoid locking the
+        # nullable side of a report/history outer join.
+        if TestRun.objects.select_for_update().filter(pk__in=removed_run_ids).filter(
+            ~Q(status='untested') | Q(started_at__isnull=False) | Q(completed_at__isnull=False),
+        ).exists() or TestReport.objects.select_for_update().filter(execution_id__in=removed_run_ids).exists():
+            self._reject_result_removal()
+
+    def _remove_unexecuted_cases(self, candidates):
+        # Materialize and lock the exact deletion set *before* looking for results.
+        # A writer which got there first must finish before this check; a later
+        # writer will find no case after the plan transaction commits.
+        ids = list(candidates.select_for_update().order_by('pk').values_list('pk', flat=True))
+        if not ids:
+            return
+        rows = TestRunCase.objects.filter(pk__in=ids)
         recorded = (
-            Q(history__isnull=False) | ~Q(status='untested')
-            | Q(executed_at__isnull=False) | Q(executed_by__isnull=False)
+            ~Q(status='untested') | Q(executed_at__isnull=False) | Q(executed_by__isnull=False)
             | ~Q(actual_result='') | ~Q(comments='') | ~Q(defects=[])
             | Q(elapsed_time__isnull=False)
         )
-        removed_runs = test_plan.test_runs.exclude(project_id__in=project_ids)
-        if removed_cases.filter(recorded).exists() or removed_runs.filter(
-            ~Q(status='untested') | Q(started_at__isnull=False)
-            | Q(completed_at__isnull=False) | Q(report__isnull=False),
-        ).exists():
-            raise ValidationError({
-                'testcases': '计划已有执行结果或历史，不能通过编辑移除这些项目或用例；请保留原计划并创建新计划。',
-            })
+        if rows.select_for_update().filter(recorded).exists() or (
+            TestRunCaseHistory.objects.select_for_update().filter(run_case_id__in=ids).exists()
+        ):
+            self._reject_result_removal()
+        rows.delete()
 
     def _sync_test_runs(self, test_plan, project_ids, testcase_ids):
-        # A plan edit is not an explicit deletion of its recorded results.
-        # Reject destructive synchronization inside the plan's transaction.
-        self._ensure_plan_results_retained(test_plan, project_ids, testcase_ids)
-        if not project_ids:
-            test_plan.projects.clear()
-            test_plan.test_runs.all().delete()
-            return
-
+        # Lock in parent -> run -> case order. Both callers are atomic.
+        runs = list(test_plan.test_runs.select_for_update().order_by('pk'))
         valid_projects = list(
             Project.objects.filter(id__in=project_ids).filter(
                 id__in=get_accessible_projects(self.request.user).values('id')
@@ -636,14 +671,12 @@ class TestPlanViewSet(viewsets.ModelViewSet):
             id__in=testcase_ids,
             project_id__in=valid_project_ids
         ).select_related('project')
-        testcase_map = {testcase.id: testcase for testcase in testcase_queryset}
-
-        existing_runs = {test_run.project_id: test_run for test_run in test_plan.test_runs.all()}
-
-        for project_id, test_run in list(existing_runs.items()):
-            if project_id not in valid_project_ids:
-                test_run.delete()
-                existing_runs.pop(project_id, None)
+        removed_run_ids = [run.pk for run in runs if run.project_id not in valid_project_ids]
+        self._ensure_plan_results_retained(removed_run_ids)
+        if removed_run_ids:
+            self._remove_unexecuted_cases(TestRunCase.objects.filter(test_run_id__in=removed_run_ids))
+            TestRun.objects.filter(pk__in=removed_run_ids).delete()
+        existing_runs = {run.project_id: run for run in runs if run.project_id in valid_project_ids}
 
         for project in valid_projects:
             test_run = existing_runs.get(project.id)
@@ -663,12 +696,15 @@ class TestPlanViewSet(viewsets.ModelViewSet):
                 test_run.save(update_fields=['name', 'version', 'updated_at'])
 
             run_testcases = [testcase for testcase in testcase_queryset if testcase.project_id == project.id]
-            TestRunCase.objects.filter(test_run=test_run).exclude(
+            self._remove_unexecuted_cases(TestRunCase.objects.filter(test_run=test_run).exclude(
                 testcase_id__in=[testcase.id for testcase in run_testcases]
-            ).delete()
+            ))
 
+            # TestRunCase is the through table. A subsequent testcases.set()
+            # could delete rows outside the checked set, so only insert missing ids.
             existing_case_ids = set(
-                TestRunCase.objects.filter(test_run=test_run).values_list('testcase_id', flat=True)
+                TestRunCase.objects.select_for_update().filter(test_run=test_run)
+                .order_by('pk').values_list('testcase_id', flat=True)
             )
             new_cases = [
                 TestRunCase(
@@ -681,8 +717,6 @@ class TestPlanViewSet(viewsets.ModelViewSet):
             ]
             if new_cases:
                 TestRunCase.objects.bulk_create(new_cases)
-
-            test_run.testcases.set([testcase.id for testcase in run_testcases])
 
     @transaction.atomic
     def perform_create(self, serializer):
@@ -797,12 +831,24 @@ class TestRunCaseViewSet(viewsets.ModelViewSet):
     AUDITED_FIELDS = {'status', 'actual_result', 'comments', 'defects', 'elapsed_time'}
 
     def get_queryset(self):
-        queryset = self.queryset.filter(
+        return self.queryset.filter(
             test_run__project__in=get_accessible_projects(self.request.user)
         ).distinct()
-        if self.action in {'update', 'partial_update', 'update_status', 'destroy'}:
-            queryset = queryset.select_for_update()
-        return queryset
+
+    def get_object(self):
+        scoped = super().get_object()
+        if self.action not in {'update', 'partial_update', 'update_status', 'destroy'}:
+            return scoped
+        # Match plan sync's run -> case lock order; never mutate a stale instance
+        # if a concurrent edit removed or moved it while the writer waited.
+        if not TestRun.objects.select_for_update().filter(pk=scoped.test_run_id).exists():
+            raise NotFound()
+        current = TestRunCase.objects.select_for_update().filter(
+            pk=scoped.pk, test_run_id=scoped.test_run_id,
+        ).first()
+        if current is None:
+            raise NotFound()
+        return current
 
     def get_serializer_class(self):
         if self.action == 'retrieve':
@@ -831,6 +877,9 @@ class TestRunCaseViewSet(viewsets.ModelViewSet):
 
     @transaction.atomic
     def perform_create(self, serializer):
+        # Acquire the same run mutex before creating a child or its history.
+        if not TestRun.objects.select_for_update().filter(pk=serializer.validated_data['test_run'].pk).exists():
+            raise NotFound()
         # Explicit execution results on POST need the same audit guarantees.
         audited = (
             serializer.validated_data.get('status', 'untested') != 'untested'
@@ -1111,7 +1160,10 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
         except UnsupportedExecutorError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
         reason = str(request.data.get('reason') or 'manual retry requested')[:4000]
-        automatic = bool(request.data.get('automatic'))
+        try:
+            automatic = serializers.BooleanField().run_validation(request.data.get('automatic', False))
+        except ValidationError as exc:
+            raise ValidationError({'automatic': exc.detail}) from exc
         try:
             receipt = adapter.retry(
                 job,
@@ -1138,39 +1190,192 @@ class ExecutionJobViewSet(viewsets.ModelViewSet):
         )
     @action(detail=True, methods=['post'], url_path='failure-review')
     def failure_review(self, request, pk=None):
+        visible_job = self.get_object()
+        with transaction.atomic():
+            job = ExecutionJob.objects.select_for_update().select_related('project').filter(pk=visible_job.pk).first()
+            if job is None:
+                raise NotFound()
+            self._ensure_write(job)
+            signature = str(request.data.get('signature') or '').strip()
+            category = str(request.data.get('category') or 'UNKNOWN').strip().upper()
+            note = redact_result_text(request.data.get('note') or '')[:4000]
+            valid = {choice[0] for choice in ExecutionFailureReview.CATEGORY_CHOICES}
+            if not signature or len(signature) > 128 or category not in valid:
+                return Response({'detail': 'signature 和有效 category 均为必填项'}, status=status.HTTP_400_BAD_REQUEST)
+            requested_case_key = request.data.get('case_key')
+            if 'case_key' in request.data and (
+                not isinstance(requested_case_key, str) or not requested_case_key.strip() or len(requested_case_key) > 255
+            ):
+                # Only omission requests a whole-cluster write. Never turn malformed
+                # single-case input into updates to every case in the cluster.
+                return Response({'detail': 'case_key must be a non-empty string up to 255 characters'}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                cluster_case_keys = failure_cluster_case_keys(
+                    job, signature, allow_large=bool(requested_case_key),
+                )
+            except FailureClusterNotFound as exc:
+                return Response({'detail': str(exc)}, status=status.HTTP_404_NOT_FOUND)
+            except ValueError as exc:
+                return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+            case_keys = cluster_case_keys
+            if requested_case_key:
+                if requested_case_key not in cluster_case_keys:
+                    return Response({'detail': 'case_key 不属于该 job/signature'}, status=status.HTTP_400_BAD_REQUEST)
+                case_keys = [requested_case_key]
+
+            existing = {
+                review.case_key: review
+                for review in ExecutionFailureReview.objects.select_for_update().filter(
+                    job=job, signature=signature, case_key__in=case_keys,
+                ).order_by('case_key')
+            }
+            review_rows = []
+            audit_details = []
+            created_count = 0
+            for case_key in case_keys:
+                review = existing.get(case_key)
+                if review is None:
+                    review = ExecutionFailureReview.objects.create(
+                        job=job,
+                        case_key=case_key,
+                        signature=signature,
+                        category=category,
+                        note=note,
+                        reviewed_by=request.user,
+                        reviewed_at=timezone.now(),
+                    )
+                    action_name = 'created'
+                    previous_category = ''
+                    created_count += 1
+                else:
+                    previous_category = review.category
+                    review.history = [*(review.history or []), {
+                        'category': previous_category,
+                        'note': redact_result_text(review.note or '')[:4000],
+                        'reviewed_by': review.reviewed_by_id,
+                        'reviewed_at': review.reviewed_at.isoformat() if review.reviewed_at else None,
+                    }][-20:]
+                    review.category = category
+                    review.note = note
+                    review.reviewed_by = request.user
+                    review.reviewed_at = timezone.now()
+                    review.save(update_fields=['category', 'note', 'reviewed_by', 'reviewed_at', 'history', 'updated_at'])
+                    action_name = 'updated'
+                review_rows.append(review)
+                audit_details.append((review, action_name, previous_category))
+
+            analysis = analyze_job_failures(job, request.user)
+            cluster = next((item for item in analysis['clusters'] if item['signature'] == signature), None)
+            ai_projection = cluster.get('ai_suggestion') if cluster else None
+            ai_suggestion = None
+            if ai_projection:
+                ai_suggestion = ExecutionAISuggestion.objects.select_for_update().filter(
+                    pk=ai_projection['id'], job=job, project_id=job.project_id,
+                    kind='failure_classification', target_key=signature,
+                ).first()
+
+            for review, action_name, previous_category in audit_details:
+                ExecutionFailureReviewAudit.objects.create(
+                    review=review,
+                    action=action_name,
+                    previous_category=previous_category,
+                    category=category,
+                    note=note,
+                    actor=request.user,
+                    ai_suggestion=ai_suggestion,
+                    metadata={
+                        'signature': signature,
+                        'cluster_case_count': len(cluster_case_keys),
+                    },
+                )
+
+            all_reviews = list(ExecutionFailureReview.objects.select_for_update().filter(
+                job=job, signature=signature, case_key__in=cluster_case_keys,
+            ))
+            human_categories = {item.category for item in all_reviews}
+            ai_reviewed = False
+            if ai_suggestion and ai_suggestion.status == 'proposed' and len(all_reviews) == len(cluster_case_keys) and len(human_categories) == 1:
+                suggested_category = str((ai_suggestion.output_redacted or {}).get('category') or '').upper()
+                human_category = next(iter(human_categories))
+                if suggested_category in valid:
+                    ai_status = 'approved' if human_category == suggested_category else 'rejected'
+                    try:
+                        review_ai_suggestion(
+                            ai_suggestion,
+                            request.user,
+                            ai_status,
+                            note,
+                            audit_action='human_confirmed' if ai_status == 'approved' else 'human_corrected',
+                            audit_metadata={
+                                'signature': signature,
+                                'suggested_category': suggested_category,
+                                'human_category': human_category,
+                            },
+                        )
+                        ai_reviewed = True
+                    except GovernanceConflict:
+                        # A parallel reviewer may have made the suggestion terminal;
+                        # the locked human classification and its audit still stand.
+                        ai_reviewed = False
+
+            return Response({
+                'job_id': job.pk,
+                'signature': signature,
+                'saved_case_count': len(review_rows),
+                'cluster_case_count': len(cluster_case_keys),
+                'category': category,
+                'ai_reviewed': ai_reviewed,
+            }, status=status.HTTP_201_CREATED if created_count == len(review_rows) else status.HTTP_200_OK)
+
+    @extend_schema(parameters=[OpenApiParameter('signature', str, required=True), OpenApiParameter('page', int),
+                               OpenApiParameter('page_size', int)], responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=['get'], url_path='failure-cases')
+    def failure_cases(self, request, pk=None):
         job = self.get_object()
-        self._ensure_write(job)
-        case_key = str(request.data.get('case_key') or '').strip()[:255]
-        signature = str(request.data.get('signature') or '').strip()[:128]
-        category = str(request.data.get('category') or 'UNKNOWN').upper()
-        note = str(request.data.get('note') or '')[:4000]
-        valid = {choice[0] for choice in ExecutionFailureReview.CATEGORY_CHOICES}
-        if not case_key or not signature or category not in valid:
-            return Response({'detail': 'case_key、signature 和有效 category 均为必填项'}, status=status.HTTP_400_BAD_REQUEST)
-        review, created = ExecutionFailureReview.objects.get_or_create(
-            job=job,
-            case_key=case_key,
-            signature=signature,
-            defaults={'category': category, 'note': note, 'reviewed_by': request.user, 'reviewed_at': timezone.now()},
-        )
-        if not created:
-            review.history = [*(review.history or []), {
-                'category': review.category,
-                'note': review.note,
-                'reviewed_by': review.reviewed_by_id,
-                'reviewed_at': review.reviewed_at.isoformat() if review.reviewed_at else None,
-            }][-20:]
-            review.category = category
-            review.note = note
-            review.reviewed_by = request.user
-            review.reviewed_at = timezone.now()
-            review.save(update_fields=['category', 'note', 'reviewed_by', 'reviewed_at', 'history', 'updated_at'])
-        return Response(ExecutionFailureReviewSerializer(review).data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+        signature = str(request.query_params.get('signature') or '').strip()
+        if not signature or len(signature) > 128:
+            return Response({'detail': 'signature is required'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            page = _integer_parameter(request.query_params, 'page', default=1)
+            page_size = _integer_parameter(request.query_params, 'page_size', default=100, maximum=5000)
+            case_keys = failure_cluster_case_keys(job, signature, allow_large=True)
+        except FailureClusterNotFound as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        start = (page - 1) * page_size
+        return Response({'count': len(case_keys), 'results': case_keys[start:start + page_size]})
 
     @action(detail=True, methods=['get'], url_path='failure-analysis')
     def failure_analysis(self, request, pk=None):
         job = self.get_object()
-        return Response(analyze_job_failures(job))
+        return Response(analyze_job_failures(job, request.user))
+
+    @action(detail=True, methods=['post'], url_path='failure-suggestions')
+    def failure_suggestions(self, request, pk=None):
+        job = self.get_object()
+        self._ensure_write(job)
+        signature = str(request.data.get('signature') or '').strip()
+        if not signature or len(signature) > 128:
+            return Response({'detail': 'signature is required'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            suggestion = suggest_failure_classification(job, signature, request.user)
+        except FailureAIUnavailable as exc:
+            return Response(
+                {'detail': 'AI failure classification is unavailable', 'reason': str(exc)},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except FailureClusterNotFound as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except Exception:
+            # Provider errors are intentionally not echoed: they can contain request
+            # details or configuration. No suggestion is stored on this path.
+            return Response(
+                {'detail': 'AI classification failed; no suggestion was recorded'},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(ExecutionAISuggestionSerializer(suggestion).data)
 
     @action(detail=True, methods=['get'], url_path='ci-status')
     def ci_status(self, request, pk=None):
@@ -1421,6 +1626,15 @@ class ExecutionBuildViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         _ensure_project_write(self.request.user, instance.project, '没有权限删除该项目的构建')
         instance.delete()
+
+    @extend_schema(parameters=[OpenApiParameter('scope', str, enum=['build', 'version'])], responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=['get'])
+    def decision(self, request, pk=None):
+        from .release_decision import build_decision
+        build = self.get_object()
+        if getattr(request.auth, 'project_id', None) not in (None, build.project_id):
+            raise NotFound()
+        return Response(build_decision(build, request.query_params.get('scope', 'build')))
 
     @action(detail=False, methods=['get'])
     def coverage(self, request):
@@ -1874,43 +2088,40 @@ class ExecutionAISuggestionViewSet(viewsets.ModelViewSet):
         return self.queryset.filter(project__in=accessible_execution_projects(self.request.user)).distinct()
 
     def create(self, request, *args, **kwargs):
-        project = Project.objects.filter(
-            pk=request.data.get('project'),
-            pk__in=writable_projects(request.user).values('pk'),
-        ).first()
+        # Failure-review metrics trust only classifications generated by the job action.
+        # Other pre-existing, advisory kinds keep their project-scoped import API.
+        data = request.data
+        kind = str(data.get('kind') or '')
+        if kind == 'failure_classification':
+            return Response({'detail': 'Use the job failure-suggestions action.'}, status=status.HTTP_405_METHOD_NOT_ALLOWED)
+        if kind not in dict(ExecutionAISuggestion.KIND_CHOICES):
+            raise ValidationError({'kind': 'Unsupported suggestion kind'})
+        project_id = _integer_parameter(data, 'project', required=True)
+        project = writable_projects(request.user).filter(pk=project_id).first()
         if project is None:
-            return Response({'detail': '项目不存在或无权限'}, status=status.HTTP_404_NOT_FOUND)
+            raise NotFound()
         job = None
-        if request.data.get('job'):
-            from .models import ExecutionJob
-            job = ExecutionJob.objects.filter(
-                pk=request.data.get('job'),
-                project=project,
-            ).first()
+        if data.get('job') not in (None, ''):
+            job_id = _integer_parameter(data, 'job', required=True)
+            job = ExecutionJob.objects.filter(pk=job_id, project=project).first()
             if job is None:
-                return Response({'detail': '执行任务不存在或无权限'}, status=status.HTTP_404_NOT_FOUND)
+                raise NotFound()
         try:
             suggestion = record_ai_suggestion(
-                project=project,
-                job=job,
-                kind=str(request.data.get('kind') or ''),
-                prompt_version=str(request.data.get('prompt_version') or '1'),
-                model_provider=str(request.data.get('model_provider') or ''),
-                model_name=str(request.data.get('model_name') or ''),
-                target_type=str(request.data.get('target_type') or ''),
-                target_key=str(request.data.get('target_key') or ''),
-                source_fingerprint=str(request.data.get('source_fingerprint') or ''),
-                input_payload=request.data.get('input') or request.data.get('input_redacted') or {},
-                output_payload=request.data.get('output') or request.data.get('output_redacted') or {},
-                input_tokens=request.data.get('input_tokens', 0),
-                output_tokens=request.data.get('output_tokens', 0),
-                cost_micros=request.data.get('cost_micros', 0),
-                requested_by=request.user,
+                project=project, job=job, kind=kind, requested_by=request.user,
+                prompt_version=str(data.get('prompt_version') or '1'),
+                model_provider=str(data.get('model_provider') or ''), model_name=str(data.get('model_name') or ''),
+                target_type=str(data.get('target_type') or ''), target_key=str(data.get('target_key') or ''),
+                source_fingerprint=str(data.get('source_fingerprint') or ''),
+                input_payload=data.get('input') or data.get('input_redacted') or {},
+                output_payload=data.get('output') or data.get('output_redacted') or {},
+                input_tokens=data.get('input_tokens', 0), output_tokens=data.get('output_tokens', 0),
+                cost_micros=data.get('cost_micros', 0),
             )
         except AISuggestionDisabled as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValueError, TypeError) as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            raise PermissionDenied(str(exc)) from exc
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValidationError({'detail': 'Invalid AI suggestion data'}) from exc
         return Response(self.get_serializer(suggestion).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'], url_path='approve')
@@ -1964,6 +2175,23 @@ class ExecutionFailureReviewViewSet(viewsets.ReadOnlyModelViewSet):
         return self.queryset.filter(job__project__in=accessible_execution_projects(self.request.user)).distinct()
 
 
+class ExecutionFailureReviewAuditViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = ExecutionFailureReviewAudit.objects.select_related(
+        'review', 'review__job', 'review__job__project', 'actor', 'ai_suggestion',
+    )
+    serializer_class = ExecutionFailureReviewAuditSerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = ExecutionPagination
+    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filterset_fields = ['review', 'action', 'actor', 'ai_suggestion']
+    ordering = ['-created_at', '-pk']
+
+    def get_queryset(self):
+        return self.queryset.filter(
+            review__job__project__in=accessible_execution_projects(self.request.user)
+        ).distinct()
+
+
 class WebhookEventViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = WebhookEvent.objects.select_related('profile', 'profile__project', 'job')
     serializer_class = WebhookEventSerializer
@@ -1985,6 +2213,12 @@ class CIWebhookView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        parameters=contracts.WEBHOOK_HEADERS,
+        request={'application/json': OpenApiTypes.OBJECT},
+        responses={200: contracts.CIWebhookReceiptSerializer, 202: contracts.CIWebhookReceiptSerializer,
+                   400: OpenApiTypes.OBJECT, 401: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
+    )
     def post(self, request, provider, *args, **kwargs):
         profile_key = request.headers.get('X-TestHub-Profile', '').strip()
         if not profile_key:
@@ -2033,14 +2267,30 @@ class ExecutionDatasetViewSet(viewsets.ModelViewSet):
         serializer.save(created_by=self.request.user)
 
     def perform_update(self, serializer):
-        _ensure_project_write(self.request.user, serializer.instance.project, '没有权限修改该项目的数据集')
-        project = serializer.validated_data.get('project', serializer.instance.project)
-        _ensure_project_write(self.request.user, project, '没有权限修改该项目的数据集')
-        serializer.save()
+        with transaction.atomic():
+            current = ExecutionDataset.objects.select_for_update().filter(pk=serializer.instance.pk).first()
+            if current is None:
+                raise NotFound('数据集不存在或已删除')
+            _ensure_project_write(self.request.user, current.project, '没有权限修改该项目的数据集')
+            requested_project = serializer.validated_data.get('project', current.project)
+            project = Project.objects.filter(pk=requested_project.pk).first()
+            _ensure_project_write(self.request.user, project, '没有权限修改该项目的数据集')
+            if project.pk != current.project_id and (
+                current.execution_jobs.select_for_update().exists() or current.fixtures.select_for_update().exists()
+            ):
+                raise ValidationError({'project': '已关联执行任务或 fixture 的数据集不能转移项目'})
+            serializer.instance = current
+            serializer.save(project=project)
 
     def perform_destroy(self, instance):
-        _ensure_project_write(self.request.user, instance.project, '没有权限删除该项目的数据集')
-        instance.delete()
+        with transaction.atomic():
+            current = ExecutionDataset.objects.select_for_update().filter(pk=instance.pk).first()
+            if current is None:
+                raise NotFound('数据集不存在或已删除')
+            _ensure_project_write(self.request.user, current.project, '没有权限删除该项目的数据集')
+            if current.execution_jobs.select_for_update().exists() or current.fixtures.select_for_update().exists():
+                raise ValidationError({'detail': '已关联执行任务或 fixture 的数据集不能删除；请禁用或设置有效期'})
+            current.delete()
 
 
 class ExecutionDataMatrixViewSet(viewsets.ModelViewSet):
@@ -2074,25 +2324,81 @@ class ExecutionDataMatrixViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
-class ExecutionFixtureViewSet(viewsets.ReadOnlyModelViewSet):
+class ExecutionFixtureViewSet(viewsets.ModelViewSet):
     queryset = ExecutionFixture.objects.select_related('project', 'dataset', 'created_by')
     serializer_class = ExecutionFixtureSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExecutionPagination
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_fields = ['project', 'dataset', 'run_id', 'status']
-    ordering = ['-created_at']
+    ordering = ['-created_at', '-id']
+    http_method_names = ['get', 'post', 'head', 'options']
 
     def get_queryset(self):
         return self.queryset.filter(project__in=accessible_execution_projects(self.request.user)).distinct()
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        project = serializer.validated_data['project']
+        _ensure_project_write(request.user, project, '没有权限准备该项目的执行 fixture')
+        from .datasets import DatasetConflict, DatasetError, DatasetPermissionError, register_fixture
+        try:
+            fixture, created = register_fixture(
+                project,
+                serializer.validated_data.get('run_id'),
+                dataset=serializer.validated_data.get('dataset'),
+                references=serializer.validated_data.get('references'),
+                created_by=request.user,
+                return_created=True,
+            )
+        except DatasetPermissionError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except DatasetConflict as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+        except DatasetError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        output = self.get_serializer(fixture)
+        headers = self.get_success_headers(output.data)
+        return Response(output.data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK, headers=headers)
 
     @action(detail=True, methods=['post'])
     def cleanup(self, request, pk=None):
         fixture = self.get_object()
         _ensure_project_write(request.user, fixture.project, '没有权限清理该项目的执行 fixture')
-        from .datasets import cleanup_fixture
-        result = cleanup_fixture(fixture)
-        return Response(result)
+        from .datasets import DatasetConflict, DatasetError, cleanup_fixture, confirm_fixture_cleanup
+        if request.data.get('confirmed') is True:
+            try:
+                result = confirm_fixture_cleanup(
+                    fixture,
+                    request.data.get('references'),
+                    confirmed=True,
+                    actor=request.user,
+                    note=request.data.get('note', ''),
+                )
+            except DatasetConflict as exc:
+                return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+            except DatasetError as exc:
+                return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(result)
+        if 'confirmed' in request.data:
+            return Response({'detail': 'confirmed must be true to record cleanup confirmation'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(cleanup_fixture(fixture))
+
+
+class ExecutionFixtureAuditViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = ExecutionFixtureAudit.objects.select_related('fixture', 'fixture__project', 'actor')
+    serializer_class = ExecutionFixtureAuditSerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = ExecutionPagination
+    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filterset_fields = ['fixture', 'action', 'actor']
+    ordering = ['-created_at', '-pk']
+
+    def get_queryset(self):
+        return self.queryset.filter(
+            fixture__project__in=accessible_execution_projects(self.request.user),
+        ).distinct()
 
 
 class ExecutionNotificationSubscriptionViewSet(viewsets.ModelViewSet):
@@ -2106,7 +2412,9 @@ class ExecutionNotificationSubscriptionViewSet(viewsets.ModelViewSet):
     ordering = ['project_id', 'event_type', 'id']
 
     def get_queryset(self):
-        return self.queryset.filter(project__in=accessible_execution_projects(self.request.user)).distinct()
+        return self.queryset.filter(project__in=accessible_execution_projects(self.request.user)).distinct().order_by(
+            *self.ordering,
+        )
 
     def perform_create(self, serializer):
         project = serializer.validated_data['project']

@@ -13,21 +13,24 @@ def test_management_lists_respect_requested_page_size_and_stable_page_boundaries
     owner = User.objects.create_user(username='management-paging', password='pass')
     project = Project.objects.create(name='Management paging', owner=owner)
     if resource == 'sync-profiles':
-        rows = SyncProfile.objects.bulk_create([
+        SyncProfile.objects.bulk_create([
             SyncProfile(project=project, name=f'sync-{index}', provider='github', repository_url='https://example.invalid/repository')
             for index in range(31)
         ])
+        rows = list(SyncProfile.objects.filter(project=project).order_by('pk'))
         endpoint = '/api/testcases/sync-profiles/'
     elif resource == 'datasets':
-        rows = ExecutionDataset.objects.bulk_create([
+        ExecutionDataset.objects.bulk_create([
             ExecutionDataset(project=project, name=f'dataset-{index}') for index in range(31)
         ])
+        rows = list(ExecutionDataset.objects.filter(project=project).order_by('pk'))
         endpoint = '/api/executions/datasets/'
     else:
-        rows = ExecutionPluginManifest.objects.bulk_create([
+        ExecutionPluginManifest.objects.bulk_create([
             ExecutionPluginManifest(project=project, name=f'plugin-{index}', version='1', kind='executor')
             for index in range(31)
         ])
+        rows = list(ExecutionPluginManifest.objects.filter(project=project).order_by('pk'))
         endpoint = '/api/executions/plugins/'
     client = APIClient()
     client.force_authenticate(user=owner)

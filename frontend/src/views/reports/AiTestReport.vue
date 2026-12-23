@@ -202,6 +202,7 @@ const dashboardData = ref({})
 const failedCasesTop = ref([])
 const aiData = ref({})
 const exporting = ref(false)
+let reportRequestVersion = 0
 
 // 图表实例
 let statusChart = null
@@ -227,25 +228,33 @@ const fetchProjects = async () => {
   }
 }
 
-// Fetch dashboard data
-const fetchDashboardData = async () => {
+// Fetch dashboard data for one immutable filter snapshot.
+const fetchReportData = async (path, snapshot, requestVersion) => {
+  const isCurrent = () => requestVersion === reportRequestVersion
   try {
-    const params = { project: filters.project, days: filters.days }
-    const response = await api.get('/reports/reports/dashboard/', { params })
-    dashboardData.value = response.data
+    const response = await api.get(path, { params: { ...snapshot } })
+    return isCurrent() ? { ok: true, data: response.data } : { ok: false, stale: true, data: null }
   } catch (error) {
-    console.error(t('report.fetchDashboardFailed'), error)
+    if (isCurrent()) console.error(error)
+    return { ok: false, stale: !isCurrent(), data: null }
   }
 }
 
-// 初始化图表
+const fetchDashboardData = async (
+  snapshot = Object.freeze({ project: filters.project, days: filters.days }),
+  requestVersion = reportRequestVersion
+) => {
+  const result = await fetchReportData('/reports/reports/dashboard/', snapshot, requestVersion)
+  if (requestVersion !== reportRequestVersion) return
+  dashboardData.value = result.ok && result.data && typeof result.data === 'object' ? result.data : {}
+}
+
 const initCharts = () => {
   if (statusChartRef.value) statusChart = echarts.init(statusChartRef.value)
   if (trendChartRef.value) trendChart = echarts.init(trendChartRef.value)
   if (defectChartRef.value) defectChart = echarts.init(defectChartRef.value)
   if (aiEfficiencyChartRef.value) aiEfficiencyChart = echarts.init(aiEfficiencyChartRef.value)
   if (workloadChartRef.value) workloadChart = echarts.init(workloadChartRef.value)
-  
   window.addEventListener('resize', handleResize)
 }
 
@@ -257,25 +266,27 @@ const handleResize = () => {
   workloadChart?.resize()
 }
 
-// 加载图表数据
-const loadChartsData = async () => {
-  const params = { 
-    project: filters.project,
-    days: filters.days
-  }
+// Load all chart resources with the same snapshot and apply them together. A
+// failed resource clears its own previous visualization so it cannot look like
+// data for the new filter.
+const loadChartsData = async (snapshot, requestVersion) => {
+  const paths = [
+    '/reports/reports/status_distribution/',
+    '/reports/reports/execution_trend/',
+    '/reports/reports/defect_distribution/',
+    '/reports/reports/failed_cases_top/',
+    '/reports/reports/ai_efficiency/',
+    '/reports/reports/team_workload/',
+  ]
+  const results = await Promise.all(paths.map(path => fetchReportData(path, snapshot, requestVersion)))
+  if (requestVersion !== reportRequestVersion) return
 
-  // 1. Status distribution
-  try {
-    const res = await api.get('/reports/reports/status_distribution/', { params })
-    const data = [
-      { value: res.data.passed, name: t('report.passed'), itemStyle: { color: '#67C23A' } },
-      { value: res.data.failed, name: t('report.failed'), itemStyle: { color: '#F56C6C' } },
-      { value: res.data.blocked, name: t('report.blocked'), itemStyle: { color: '#E6A23C' } },
-      { value: res.data.retest, name: t('report.retest'), itemStyle: { color: '#409EFF' } },
-      { value: res.data.untested, name: t('report.untested'), itemStyle: { color: '#909399' } }
-    ]
+  const [statusResult, trendResult, defectResult, failedCasesResult, aiResult, workloadResult] = results
+  const clearChart = chart => chart?.clear?.()
 
-    statusChart.setOption({
+  if (statusResult.ok) {
+    const data = statusResult.data || {}
+    statusChart?.setOption({
       tooltip: { trigger: 'item' },
       legend: { bottom: '0%', left: 'center' },
       series: [{
@@ -288,18 +299,21 @@ const loadChartsData = async () => {
         label: { show: false, position: 'center' },
         emphasis: { label: { show: true, fontSize: 20, fontWeight: 'bold' } },
         labelLine: { show: false },
-        data: data
-      }]
+        data: [
+          { value: data.passed ?? 0, name: t('report.passed'), itemStyle: { color: '#67C23A' } },
+          { value: data.failed ?? 0, name: t('report.failed'), itemStyle: { color: '#F56C6C' } },
+          { value: data.blocked ?? 0, name: t('report.blocked'), itemStyle: { color: '#E6A23C' } },
+          { value: data.retest ?? 0, name: t('report.retest'), itemStyle: { color: '#409EFF' } },
+          { value: data.untested ?? 0, name: t('report.untested'), itemStyle: { color: '#909399' } },
+        ],
+      }],
     })
-  } catch (e) { console.error(e) }
+  } else clearChart(statusChart)
 
-  // 2. Execution trend
-  try {
-    const res = await api.get('/reports/reports/execution_trend/', { params })
-    const dates = res.data.map(item => item.date)
-    const counts = res.data.map(item => item.count)
-
-    trendChart.setOption({
+  if (trendResult.ok && Array.isArray(trendResult.data)) {
+    const dates = trendResult.data.map(item => item.date)
+    const counts = trendResult.data.map(item => item.count)
+    trendChart?.setOption({
       tooltip: { trigger: 'axis' },
       grid: { left: '3%', right: '4%', bottom: '3%', top: '10%', containLabel: true },
       xAxis: { type: 'category', boundaryGap: false, data: dates },
@@ -311,15 +325,13 @@ const loadChartsData = async () => {
         smooth: true,
         areaStyle: { opacity: 0.3, color: 'rgba(64, 158, 255, 0.25)' },
         itemStyle: { color: '#409EFF' },
-        data: counts
-      }]
+        data: counts,
+      }],
     })
-  } catch (e) { console.error(e) }
+  } else clearChart(trendChart)
 
-  // 3. Defect distribution
-  try {
-    const res = await api.get('/reports/reports/defect_distribution/', { params })
-    defectChart.setOption({
+  if (defectResult.ok && Array.isArray(defectResult.data)) {
+    defectChart?.setOption({
       tooltip: { trigger: 'item' },
       legend: { bottom: '0%', left: 'center' },
       series: [{
@@ -327,80 +339,66 @@ const loadChartsData = async () => {
         type: 'pie',
         radius: '60%',
         center: ['50%', '45%'],
-        data: res.data,
-        emphasis: {
-          itemStyle: {
-            shadowBlur: 10,
-            shadowOffsetX: 0,
-            shadowColor: 'rgba(0, 0, 0, 0.5)'
-          }
-        }
-      }]
+        data: defectResult.data,
+        emphasis: { itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0, 0, 0, 0.5)' } },
+      }],
     })
-  } catch (e) { console.error(e) }
+  } else clearChart(defectChart)
 
-  // 4. 失败用例TOP榜
-  try {
-    const res = await api.get('/reports/reports/failed_cases_top/', { params })
-    failedCasesTop.value = res.data
-  } catch (e) { console.error(e) }
+  failedCasesTop.value = failedCasesResult.ok && Array.isArray(failedCasesResult.data) ? failedCasesResult.data : []
 
-  // 5. AI efficiency
-  try {
-    const res = await api.get('/reports/reports/ai_efficiency/', { params })
-    aiData.value = res.data
-    const aiCounts = res.data.ai_vs_manual
-
-    aiEfficiencyChart.setOption({
+  if (aiResult.ok && aiResult.data && typeof aiResult.data === 'object') {
+    aiData.value = aiResult.data
+    const aiCounts = aiResult.data.ai_vs_manual || {}
+    aiEfficiencyChart?.setOption({
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       grid: { left: '3%', right: '4%', bottom: '3%', top: '10%', containLabel: true },
       xAxis: { type: 'value' },
       yAxis: { type: 'category', data: [t('report.caseSource')] },
       series: [
-        { name: t('report.aiGenerated'), type: 'bar', stack: 'total', label: { show: true }, itemStyle: { color: '#8e44ad' }, data: [aiCounts.ai] },
-        { name: t('report.manualCreated'), type: 'bar', stack: 'total', label: { show: true }, itemStyle: { color: '#3498db' }, data: [aiCounts.manual] }
-      ]
+        { name: t('report.aiGenerated'), type: 'bar', stack: 'total', label: { show: true }, itemStyle: { color: '#8e44ad' }, data: [aiCounts.ai ?? 0] },
+        { name: t('report.manualCreated'), type: 'bar', stack: 'total', label: { show: true }, itemStyle: { color: '#3498db' }, data: [aiCounts.manual ?? 0] },
+      ],
     })
-  } catch (e) { console.error(e) }
+  } else {
+    aiData.value = {}
+    clearChart(aiEfficiencyChart)
+  }
 
-  // 6. Team workload
-  try {
-    const res = await api.get('/reports/reports/team_workload/', { params })
-    const users = res.data.map(item => item.username)
-    const execCounts = res.data.map(item => item.execution_count)
-    const defectCounts = res.data.map(item => item.defect_count)
-
-    workloadChart.setOption({
+  if (workloadResult.ok && Array.isArray(workloadResult.data)) {
+    const users = workloadResult.data.map(item => item.username)
+    const execCounts = workloadResult.data.map(item => item.execution_count)
+    const defectCounts = workloadResult.data.map(item => item.defect_count)
+    workloadChart?.setOption({
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { data: [t('report.executedCases'), t('report.defectsFound')], bottom: '0%' },
       grid: { left: '3%', right: '4%', bottom: '10%', top: '5%', containLabel: true },
       xAxis: { type: 'value' },
       yAxis: { type: 'category', data: users },
       series: [
-        {
-          name: t('report.executedCases'),
-          type: 'bar',
-          stack: 'total',
-          label: { show: true },
-          itemStyle: { color: '#409EFF' },
-          data: execCounts
-        },
-        {
-          name: t('report.defectsFound'),
-          type: 'bar',
-          stack: 'total',
-          label: { show: true },
-          itemStyle: { color: '#F56C6C' },
-          data: defectCounts
-        }
-      ]
+        { name: t('report.executedCases'), type: 'bar', stack: 'total', label: { show: true }, itemStyle: { color: '#409EFF' }, data: execCounts },
+        { name: t('report.defectsFound'), type: 'bar', stack: 'total', label: { show: true }, itemStyle: { color: '#F56C6C' }, data: defectCounts },
+      ],
     })
-  } catch (e) { console.error(e) }
+  } else clearChart(workloadChart)
 }
 
 const handleFilterChange = () => {
-  fetchDashboardData()
-  loadChartsData()
+  const requestVersion = ++reportRequestVersion
+  const snapshot = Object.freeze({ project: filters.project, days: filters.days })
+  dashboardData.value = {}
+  failedCasesTop.value = []
+  aiData.value = {}
+  statusChart?.clear?.()
+  trendChart?.clear?.()
+  defectChart?.clear?.()
+  aiEfficiencyChart?.clear?.()
+  workloadChart?.clear?.()
+
+  return Promise.all([
+    fetchDashboardData(snapshot, requestVersion),
+    loadChartsData(snapshot, requestVersion),
+  ])
 }
 
 const reportFilename = headers => {
@@ -461,6 +459,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  reportRequestVersion += 1
   window.removeEventListener('resize', handleResize)
   statusChart?.dispose()
   trendChart?.dispose()

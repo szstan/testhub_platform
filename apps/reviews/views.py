@@ -86,6 +86,7 @@ def readable_project_scopes(user):
 
 
 class TestCaseReviewViewSet(viewsets.ModelViewSet):
+    queryset = TestCaseReview.objects.none()
     permission_classes = [permissions.IsAuthenticated]
 
     def get_serializer_class(self):
@@ -323,6 +324,7 @@ class TestCaseReviewViewSet(viewsets.ModelViewSet):
 
 
 class TestCaseReviewCommentViewSet(viewsets.ModelViewSet):
+    queryset = TestCaseReviewComment.objects.none()
     permission_classes = [permissions.IsAuthenticated]
 
     def get_serializer_class(self):
@@ -387,6 +389,7 @@ class TestCaseReviewCommentViewSet(viewsets.ModelViewSet):
 
 
 class ReviewTemplateViewSet(viewsets.ModelViewSet):
+    queryset = ReviewTemplate.objects.none()
     permission_classes = [permissions.IsAuthenticated]
 
     def get_serializer_class(self):

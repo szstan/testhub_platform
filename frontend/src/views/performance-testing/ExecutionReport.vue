@@ -84,22 +84,32 @@
                 <div class="baseline-meta">
                   {{ t('performanceTesting.comparison.baseline') }}: {{ baseline.baseline_execution_no }}
                   <el-tag
-                    :type="baseline.degraded ? 'danger' : 'success'"
+                    :type="baseline.degraded === true ? 'danger' : (baseline.degraded === false ? 'success' : 'info')"
                     size="small"
                     effect="plain"
                   >
-                    {{ baseline.degraded
+                    {{ baseline.degraded === true
                       ? t('performanceTesting.report.worse')
-                      : t('performanceTesting.report.better') }}
+                      : (baseline.degraded === false
+                        ? t('performanceTesting.report.better')
+                        : t('performanceTesting.report.comparisonUnverified')) }}
                   </el-tag>
                 </div>
+                <el-alert
+                  v-if="baseline.environment?.status !== 'same'"
+                  :title="environmentMessage(baseline.environment?.status)"
+                  :type="baseline.environment?.status === 'different' ? 'warning' : 'info'"
+                  :closable="false"
+                  show-icon
+                  class="window-alert"
+                />
                 <el-table :data="baseline.items" size="small">
                   <el-table-column prop="label" :label="t('performanceTesting.sla.result')" min-width="130" />
                   <el-table-column prop="baseline" :label="t('performanceTesting.comparison.baseline')" width="90" align="right" />
                   <el-table-column prop="current" :label="t('performanceTesting.sla.actual')" width="90" align="right" />
                   <el-table-column :label="t('performanceTesting.comparison.diff')" width="110" align="right">
                     <template #default="{ row }">
-                      <span :class="row.degraded ? 'bad-val' : 'good-val'">
+                      <span :class="row.degraded == null ? '' : (row.degraded ? 'bad-val' : 'good-val')">
                         {{ row.change_pct > 0 ? '+' : '' }}{{ row.change_pct }}%
                       </span>
                     </template>
@@ -110,6 +120,72 @@
             </el-card>
           </el-col>
         </el-row>
+
+        <el-card shadow="never" class="window-card">
+          <template #header>
+            <div class="window-head">
+              <span>{{ t('performanceTesting.report.performanceWindow.title') }}</span>
+              <el-tag v-if="regressionWindows?.environment" size="small" effect="plain"
+                      :type="environmentTagType(regressionWindows.environment.status)">
+                {{ environmentMessage(regressionWindows.environment.status) }}
+              </el-tag>
+            </div>
+          </template>
+          <p class="window-note">{{ t('performanceTesting.report.performanceWindow.note') }}</p>
+          <div v-if="regressionWindows?.thresholds?.length" class="window-thresholds">
+            <strong>{{ t('performanceTesting.report.performanceWindow.thresholdsUsed') }}</strong>
+            <span v-for="threshold in regressionWindows.thresholds" :key="threshold.metric">
+              {{ metricLabel(threshold.metric) }}: {{ threshold.baseline_value }};
+              {{ threshold.direction === 'lower_better'
+                ? t('performanceTesting.report.performanceWindow.increase')
+                : t('performanceTesting.report.performanceWindow.decrease') }}
+              {{ threshold.tolerance_pct }}%
+            </span>
+          </div>
+          <el-alert
+            v-if="regressionWindows?.unavailable_metrics?.length"
+            :title="t('performanceTesting.report.performanceWindow.unavailableMetrics', {
+              metrics: regressionWindows.unavailable_metrics.map(metricLabel).join(', ')
+            })"
+            type="info"
+            :closable="false"
+            class="window-alert"
+          />
+          <el-alert v-if="regressionWindows?.windows_truncated" type="warning" :closable="false"
+                    :title="t('performanceTesting.report.performanceWindow.truncated', { total: regressionWindows.window_count, shown: regressionWindows.windows.length })" />
+          <template v-if="regressionWindows?.windows?.length">
+            <section v-for="(window, index) in regressionWindows.windows" :key="`${window.metric}-${index}`" class="regression-window">
+              <div class="window-summary">
+                <strong>{{ metricLabel(window.metric) }}</strong>
+                <span>{{ t('performanceTesting.report.performanceWindow.baseline') }}: {{ window.baseline_value }}</span>
+                <span>{{ t('performanceTesting.report.performanceWindow.threshold') }}: {{ window.tolerance_pct }}%</span>
+                <span>{{ t('performanceTesting.report.performanceWindow.worstObserved') }}: {{ window.worst_value }} ({{ window.worst_change_pct > 0 ? '+' : '' }}{{ window.worst_change_pct }}%)</span>
+                <span>{{ t('performanceTesting.report.performanceWindow.points') }}: {{ window.sample_count }}</span>
+              </div>
+              <el-input :model-value="window.copy_text" readonly class="window-range">
+                <template #append>
+                  <el-button :icon="DocumentCopy" @click="copyText(window.copy_text)">
+                    {{ t('performanceTesting.report.performanceWindow.copyRange') }}
+                  </el-button>
+                </template>
+              </el-input>
+              <el-table :data="window.monitor_samples" size="small" border>
+                <el-table-column prop="sampled_at" :label="t('performanceTesting.report.performanceWindow.sampledAt')" min-width="190">
+                  <template #default="{ row }">{{ row.sampled_at || `${row.ts_offset}s` }}</template>
+                </el-table-column>
+                <el-table-column prop="active_users" :label="t('performanceTesting.metric.activeUsers')" width="90" align="right" />
+                <el-table-column prop="tps" :label="t('performanceTesting.metric.tps')" width="90" align="right" />
+                <el-table-column prop="p95_rt" :label="t('performanceTesting.metric.p95Rt')" width="100" align="right" />
+                <el-table-column prop="error_rate" :label="t('performanceTesting.metric.errorRate')" width="100" align="right" />
+                <el-table-column prop="cpu_percent" :label="t('performanceTesting.metric.cpu')" width="110" align="right" />
+                <el-table-column prop="memory_mb" :label="t('performanceTesting.metric.memory')" width="110" align="right" />
+              </el-table>
+              <el-alert v-if="window.monitor_samples_truncated" :title="t('performanceTesting.report.performanceWindow.samplesTruncated')"
+                        type="info" :closable="false" class="window-alert" />
+            </section>
+          </template>
+          <el-empty v-else :description="regressionWindowMessage" :image-size="60" />
+        </el-card>
       </el-tab-pane>
 
       <!-- ================= 时序图 ================= -->
@@ -402,7 +478,7 @@ import request from '@/utils/api'
 import { useUserStore } from '@/stores/user'
 import {
   getPerfExecution, getPerfSamples, getPerfRequestStats, generatePerfReport,
-  compareWithBaseline, generatePerfShareLink, revokePerfShareLink
+  compareWithBaseline, getPerfRegressionWindows, generatePerfShareLink, revokePerfShareLink
 } from '@/api/performance-testing'
 
 const route = useRoute()
@@ -459,6 +535,7 @@ function copyAiText() {
 const samples = ref([])
 const requestStats = ref([])
 const baseline = ref(null)
+const regressionWindows = ref(null)
 
 const tpsChartRef = ref(null)
 const rtChartRef = ref(null)
@@ -501,6 +578,41 @@ const loadModelLabel = computed(() => {
   const model = (execution.load_snapshot || {}).model
   return model ? t('performanceTesting.loadModel.' + model) : '-'
 })
+
+const regressionWindowMessage = computed(() => {
+  if (regressionWindows.value?.windows?.length) return ''
+  const status = regressionWindows.value?.evaluation_status
+  const messages = {
+    unavailable: 'loadFailed',
+    no_baseline: 'noBaseline',
+    environment_unknown: 'environmentUnknownDetails',
+    environment_different: 'environmentDifferentDetails',
+    no_samples: 'noSamples',
+    no_baseline_metrics: 'noMetrics',
+    evaluated: 'noRegressionWindows'
+  }
+  return t(`performanceTesting.report.performanceWindow.${messages[status] || 'loadFailed'}`)
+})
+
+function environmentMessage(status) {
+  const key = status === 'same' ? 'environmentSame'
+    : status === 'different' ? 'environmentDifferent' : 'environmentUnknown'
+  return t(`performanceTesting.report.performanceWindow.${key}`)
+}
+
+function environmentTagType(status) {
+  return status === 'same' ? 'success' : status === 'different' ? 'warning' : 'info'
+}
+
+function metricLabel(metric) {
+  const labels = {
+    avg_rt: 'performanceTesting.metric.avgRt',
+    p95_rt: 'performanceTesting.metric.p95Rt',
+    p99_rt: 'performanceTesting.metric.p99Rt',
+    tps: 'performanceTesting.metric.tps'
+  }
+  return t(labels[metric] || metric)
+}
 
 const displayLoadSnapshot = computed(() => {
   const snap = { ...(execution.load_snapshot || {}) }
@@ -766,6 +878,12 @@ async function loadAll() {
     } catch (e) {
       baseline.value = { has_baseline: false }
     }
+    try {
+      const response = await getPerfRegressionWindows(executionId)
+      regressionWindows.value = response.data || null
+    } catch (e) {
+      regressionWindows.value = { evaluation_status: 'unavailable', windows: [] }
+    }
     if (!execution.report_url && !execution.error_message && !['PENDING', 'PREPARING', 'RUNNING', 'STOPPING'].includes(execution.status)) {
       ElMessage.info(t('performanceTesting.report.notReady'))
     }
@@ -871,11 +989,16 @@ async function handleRevoke() {
     ElMessage.error(apiError(e, t('performanceTesting.share.revoke')))
   }
 }
-function copyText(text) {
-  navigator.clipboard?.writeText(text).then(
-    () => ElMessage.success(t('performanceTesting.share.copied')),
-    () => ElMessage.warning(t('performanceTesting.share.copyFailed'))
-  )
+async function copyText(text) {
+  if (!text) return
+  try {
+    const clipboard = globalThis.navigator?.clipboard
+    if (!clipboard?.writeText) throw new Error('Clipboard API unavailable')
+    await clipboard.writeText(text)
+    ElMessage.success(t('performanceTesting.share.copied'))
+  } catch (e) {
+    ElMessage.warning(t('performanceTesting.share.copyFailed'))
+  }
 }
 function onShareClosed() {
   shareUrl.value = ''
@@ -941,6 +1064,14 @@ onBeforeUnmount(() => {
 .chart-sm { height: 200px; }
 .snapshot-tip { margin-bottom: 12px; }
 .mt12 { margin-top: 12px; }
+.window-card { margin-top: 12px; }
+.window-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.window-note { margin: 0 0 12px; color: #909399; font-size: 12px; }
+.window-thresholds { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; font-size: 12px; color: #606266; }
+.window-alert { margin: 8px 0; }
+.regression-window { padding: 12px 0; border-top: 1px solid #ebeef5; }
+.window-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 10px; font-size: 13px; }
+.window-range { margin-bottom: 10px; }
 .baseline-meta {
   display: flex;
   align-items: center;

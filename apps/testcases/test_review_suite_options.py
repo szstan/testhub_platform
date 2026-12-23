@@ -12,11 +12,12 @@ class SuiteCaseOptionPaginationTests(TestCase):
         outsider = get_user_model().objects.create_user(username='suite-options-outsider')
         project = Project.objects.create(name='Suite options', owner=user)
         private = Project.objects.create(name='Private suite options', owner=outsider)
-        own = ManualCase.objects.bulk_create([
+        ManualCase.objects.bulk_create([
             ManualCase(project=project, author=user,
                        title='A repeated title' if index % 2 else 'Z repeated title',
                        expected_result='ok') for index in range(105)
         ])
+        own = list(ManualCase.objects.filter(project=project).order_by('title', 'pk'))
         foreign = ManualCase.objects.create(project=private, author=outsider,
                                            title='A private case', expected_result='ok')
         client = APIClient()

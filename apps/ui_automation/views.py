@@ -1,4 +1,6 @@
 from rest_framework import viewsets, status, permissions
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -25,8 +27,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .models import (
-    UiProject, LocatorStrategy, Element, TestScript, TestSuite,
-    TestSuiteScript, TestExecution, Screenshot,
+    UiProject, LocatorStrategy, Element, TestScript, TestScriptRevision, TestSuite,
+    TestSuiteScript, TestSuiteTestCase, TestExecution, Screenshot,
     ElementGroup, PageObject, PageObjectElement, ScriptStep, ScriptElementUsage,
     TestCase, TestCaseStep, TestCaseExecution, OperationRecord,
     TestCase, TestCaseStep, TestCaseExecution, OperationRecord,
@@ -38,6 +40,7 @@ from .serializers import (
     LocatorStrategySerializer,
     ElementSerializer, ElementEnhancedSerializer, ElementOptionSerializer,
     TestScriptSerializer, TestScriptCreateSerializer, TestScriptUpdateSerializer,
+    TestScriptRevisionSummarySerializer,
     TestSuiteSerializer, TestSuiteCreateSerializer, TestSuiteUpdateSerializer, TestSuiteWithScriptsSerializer,
     TestSuiteScriptSerializer, TestSuiteTestCaseSerializer,
     TestExecutionSerializer, TestExecutionCreateSerializer,
@@ -51,6 +54,17 @@ from .serializers import (
     UiScheduledTaskSerializer, UiNotificationLogSerializer, UiTaskNotificationSettingSerializer,
     AICaseSerializer, AIExecutionRecordSerializer
 )
+from .openapi import (
+    UI_SCRIPT_NOT_FOUND_RESPONSE,
+    UiDashboardRecentExecutionsResponseSerializer,
+    UiDashboardStatsResponseSerializer,
+    UiDetailErrorSerializer,
+    UiOpenApiErrorSerializer,
+    UiScriptRollbackErrorResponseSerializer,
+    UiScriptRollbackRequestSerializer,
+    UiScriptRollbackResponseSerializer,
+    UiTestScriptRevisionPageSerializer,
+)
 from .operation_logger import log_operation
 from .evidence import from_file, project_screenshots
 from .execution_summary import (
@@ -63,6 +77,18 @@ from .access import accessible_projects, is_ui_admin, selenium_compatibility_ena
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
+
+_SCRIPT_REVISION_FIELDS = ('name', 'description', 'script_type', 'content', 'language', 'framework')
+
+
+def _test_script_snapshot(script):
+    snapshot = {field: getattr(script, field) for field in _SCRIPT_REVISION_FIELDS}
+    snapshot['project_id'] = script.project_id
+    return snapshot
+
+
+def _script_snapshot_changed_fields(before, after):
+    return sorted(field for field in set(before) | set(after) if before.get(field) != after.get(field))
 
 
 def _preflight_error(message, http_status=status.HTTP_400_BAD_REQUEST):
@@ -658,6 +684,110 @@ class ElementViewSet(viewsets.ModelViewSet):
         return Response(ElementValidationSerializer(validation_result).data)
 
     @action(detail=True, methods=['get'])
+    def impact(self, request, pk=None):
+        """Return only same-project, declared foreign-key references for this locator."""
+        element = self.get_object()
+        project_id = element.project_id
+
+        page_object_rows = list(
+            PageObjectElement.objects.filter(
+                element_id=element.pk,
+                element__project_id=project_id,
+                page_object__project_id=project_id,
+            ).select_related('page_object').order_by('page_object_id', 'order', 'id')
+        )
+        page_objects_by_id = {}
+        for row in page_object_rows:
+            page_objects_by_id.setdefault(row.page_object_id, {
+                'id': row.page_object_id,
+                'name': row.page_object.name,
+                'method_names': [],
+            })['method_names'].append(row.method_name)
+        page_object_ids = list(page_objects_by_id)
+
+        script_references = {}
+
+        def add_script_reference(script_id, reference_type):
+            script_references.setdefault(script_id, set()).add(reference_type)
+
+        for row in ScriptStep.objects.filter(
+            script__project_id=project_id, target_element_id=element.pk,
+        ).values('script_id'):
+            add_script_reference(row['script_id'], 'script_step_element')
+
+        if page_object_ids:
+            for row in ScriptStep.objects.filter(
+                script__project_id=project_id,
+                page_object__project_id=project_id,
+                page_object_id__in=page_object_ids,
+            ).values('script_id'):
+                add_script_reference(row['script_id'], 'page_object_step')
+
+        for row in ScriptElementUsage.objects.filter(
+            script__project_id=project_id, element_id=element.pk,
+        ).values('script_id'):
+            add_script_reference(row['script_id'], 'script_element_usage')
+
+        scripts = list(TestScript.objects.filter(
+            project_id=project_id, pk__in=script_references,
+        ).order_by('name', 'id').values('id', 'name'))
+        for script in scripts:
+            script['references'] = sorted(script_references[script['id']])
+
+        case_steps = list(TestCaseStep.objects.filter(
+            test_case__project_id=project_id, element_id=element.pk,
+        ).order_by('test_case_id', 'step_number').values('test_case_id', 'test_case__name', 'step_number'))
+        cases_by_id = {}
+        for row in case_steps:
+            cases_by_id.setdefault(row['test_case_id'], {
+                'id': row['test_case_id'],
+                'name': row['test_case__name'],
+                'step_numbers': [],
+            })['step_numbers'].append(row['step_number'])
+
+        suite_references = {}
+        if script_references:
+            for row in TestSuiteScript.objects.filter(
+                test_suite__project_id=project_id,
+                test_script__project_id=project_id,
+                test_script_id__in=script_references,
+            ).values('test_suite_id', 'test_suite__name'):
+                suite_references.setdefault(row['test_suite_id'], {
+                    'id': row['test_suite_id'], 'name': row['test_suite__name'], 'references': set(),
+                })['references'].add('suite_script')
+        if cases_by_id:
+            for row in TestSuiteTestCase.objects.filter(
+                test_suite__project_id=project_id,
+                test_case__project_id=project_id,
+                test_case_id__in=cases_by_id,
+            ).values('test_suite_id', 'test_suite__name'):
+                suite_references.setdefault(row['test_suite_id'], {
+                    'id': row['test_suite_id'], 'name': row['test_suite__name'], 'references': set(),
+                })['references'].add('suite_case')
+
+        suites = [
+            {**suite, 'references': sorted(suite['references'])}
+            for suite in sorted(suite_references.values(), key=lambda item: (item['name'], item['id']))
+        ]
+        return Response({
+            'element_id': element.pk,
+            'project_id': project_id,
+            'page_objects': list(page_objects_by_id.values()),
+            'scripts': scripts,
+            'test_cases': list(cases_by_id.values()),
+            'test_suites': suites,
+            'coverage': {
+                'source': 'declared_foreign_keys',
+                'static_code_analysis': False,
+                'blind_spots': [
+                    'inline_code_locator',
+                    'freeform_params_or_missing_usage',
+                    'saved_relations_only',
+                ],
+            },
+        })
+
+    @action(detail=True, methods=['get'])
     def usages(self, request, pk=None):
         """获取元素在脚本中的使用情况"""
         element = self.get_object()
@@ -1004,6 +1134,7 @@ class ScriptElementUsageViewSet(viewsets.ModelViewSet):
 class TestScriptViewSet(viewsets.ModelViewSet):
     queryset = TestScript.objects.all()
     permission_classes = [IsAuthenticated]
+    pagination_class = StandardPagination
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_fields = ['project', 'script_type']
     search_fields = ['name', 'description']
@@ -1021,6 +1152,161 @@ class TestScriptViewSet(viewsets.ModelViewSet):
         user = self.request.user
         project_scope = accessible_projects(user)
         return TestScript.objects.filter(project__in=project_scope)
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            script = serializer.save()
+            TestScriptRevision.objects.create(
+                script=script,
+                project_id=script.project_id,
+                revision=script.revision,
+                action='create',
+                before_snapshot={},
+                after_snapshot=_test_script_snapshot(script),
+                changed_by=self.request.user,
+            )
+
+    def perform_update(self, serializer):
+        script_id = serializer.instance.pk
+        with transaction.atomic():
+            script = get_object_or_404(
+                self.get_queryset().select_for_update(), pk=script_id,
+            )
+            before = _test_script_snapshot(script)
+            candidate = dict(before)
+            candidate.update({key: value for key, value in serializer.validated_data.items() if key in _SCRIPT_REVISION_FIELDS})
+            changed_fields = _script_snapshot_changed_fields(before, candidate)
+            serializer.instance = script
+            if not changed_fields:
+                return
+
+            serializer.save(revision=script.revision + 1)
+            after = _test_script_snapshot(script)
+            TestScriptRevision.objects.create(
+                script=script,
+                project_id=script.project_id,
+                revision=script.revision,
+                action='edit',
+                before_snapshot=before,
+                after_snapshot=after,
+                changed_by=self.request.user,
+            )
+
+    @extend_schema(
+        operation_id='ui_test_script_revisions',
+        responses={200: UiTestScriptRevisionPageSerializer, 404: UiDetailErrorSerializer},
+    )
+    @action(detail=True, methods=['get'], url_path='revisions')
+    def revisions(self, request, pk=None):
+        script = self.get_object()
+        queryset = TestScriptRevision.objects.filter(
+            script_id=script.pk, project_id=script.project_id,
+        ).select_related('changed_by').order_by('-revision')
+        page = self.paginate_queryset(queryset)
+        serializer = TestScriptRevisionSummarySerializer(page if page is not None else queryset, many=True)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
+
+    @extend_schema(
+        operation_id='ui_test_script_rollback',
+        request=UiScriptRollbackRequestSerializer,
+        responses={
+            200: UiScriptRollbackResponseSerializer,
+            400: UiScriptRollbackErrorResponseSerializer,
+            404: UI_SCRIPT_NOT_FOUND_RESPONSE,
+            409: UiScriptRollbackErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=['post'], url_path='rollback')
+    def rollback(self, request, pk=None):
+        raw_expected = request.data.get('expected_revision')
+        raw_target = request.data.get('target_revision')
+        raw_history_id = request.data.get('history_id')
+        try:
+            for value in (raw_expected, raw_target, raw_history_id):
+                if not (type(value) is int or (isinstance(value, str) and value.isascii() and value.isdecimal())):
+                    raise ValueError
+            expected_revision = int(raw_expected)
+            target_revision = int(raw_target)
+            history_id = int(raw_history_id)
+            if not (1 <= expected_revision <= 2**31 - 1 and 1 <= target_revision <= 2**31 - 1 and 1 <= history_id <= 2**63 - 1):
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {'error': 'history_id, expected_revision and target_revision must be positive integers'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            script = get_object_or_404(
+                self.get_queryset().select_for_update(), pk=pk,
+            )
+            self.check_object_permissions(request, script)
+            if script.revision != expected_revision:
+                return Response({
+                    'error': 'script_revision_conflict',
+                    'current_revision': script.revision,
+                }, status=status.HTTP_409_CONFLICT)
+            if target_revision >= script.revision:
+                return Response(
+                    {'error': 'target_revision_must_be_older_than_current'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            selected = TestScriptRevision.objects.filter(
+                pk=history_id,
+                script_id=script.pk,
+                project_id=script.project_id,
+            ).first()
+            if selected is None:
+                return Response({'error': 'script_revision_not_found'}, status=status.HTTP_404_NOT_FOUND)
+            if selected.revision <= 1 or selected.revision - 1 != target_revision:
+                return Response(
+                    {'error': 'history_id_does_not_match_target_revision'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            snapshot = selected.before_snapshot
+
+            if (
+                not isinstance(snapshot, dict)
+                or snapshot.get('project_id') != script.project_id
+                or any(field not in snapshot for field in _SCRIPT_REVISION_FIELDS)
+            ):
+                return Response({'error': 'script_revision_not_found'}, status=status.HTTP_404_NOT_FOUND)
+
+            before = _test_script_snapshot(script)
+            restored = {field: snapshot[field] for field in _SCRIPT_REVISION_FIELDS}
+            next_revision = script.revision + 1
+            now = timezone.now()
+            updated = TestScript.objects.filter(
+                pk=script.pk,
+                project_id=script.project_id,
+                revision=expected_revision,
+            ).update(**restored, revision=next_revision, updated_at=now)
+            if updated != 1:
+                current_revision = TestScript.objects.filter(pk=script.pk).values_list('revision', flat=True).first()
+                return Response({
+                    'error': 'script_revision_conflict',
+                    'current_revision': current_revision,
+                }, status=status.HTTP_409_CONFLICT)
+
+            TestScriptRevision.objects.create(
+                script_id=script.pk,
+                project_id=script.project_id,
+                revision=next_revision,
+                action='rollback',
+                before_snapshot=before,
+                after_snapshot={**restored, 'project_id': script.project_id},
+                changed_by=request.user,
+            )
+
+        return Response({
+            'id': script.pk,
+            'revision': next_revision,
+            'target_revision': target_revision,
+            'action': 'rollback',
+        })
 
 
 class TestSuiteViewSet(viewsets.ModelViewSet):
@@ -4684,6 +4970,13 @@ class UiDashboardViewSet(viewsets.ViewSet):
             return None, Response({'error': '项目不存在或无权访问'}, status=status.HTTP_404_NOT_FOUND)
         return project_scope.filter(pk=project.pk), None
 
+    @extend_schema(
+        operation_id='ui_dashboard_stats',
+        parameters=[OpenApiParameter(
+            'project', OpenApiTypes.INT, OpenApiParameter.QUERY, required=False,
+        )],
+        responses={200: UiDashboardStatsResponseSerializer, 404: UiOpenApiErrorSerializer},
+    )
     @action(detail=False, methods=['get'])
     def stats(self, request):
         """获取仪表盘统计数据"""
@@ -4711,6 +5004,21 @@ class UiDashboardViewSet(viewsets.ViewSet):
             'execution_count': execution_count + test_case_execution_count,
         })
 
+    @extend_schema(
+        operation_id='ui_dashboard_recent_executions',
+        parameters=[
+            OpenApiParameter('project', OpenApiTypes.INT, OpenApiParameter.QUERY, required=False),
+            OpenApiParameter(
+                'status', OpenApiTypes.STR, OpenApiParameter.QUERY, required=False,
+                enum=sorted(EXECUTION_STATUSES),
+            ),
+        ],
+        responses={
+            200: UiDashboardRecentExecutionsResponseSerializer,
+            400: UiOpenApiErrorSerializer,
+            404: UiOpenApiErrorSerializer,
+        },
+    )
     @action(detail=False, methods=['get'], url_path='recent-executions')
     def recent_executions(self, request):
         """Return a small, project-scoped mix of recent suite and standalone case runs."""

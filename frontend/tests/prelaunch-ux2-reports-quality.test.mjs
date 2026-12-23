@@ -68,6 +68,7 @@ test('cluster handoff loads readable names and submits chosen scoped owner and e
     } } },
     '@/api/quality-intelligence': {
       getQualityFailureClusters: async () => ({ data: { count: 1, results: [row] } }),
+      getQualityFailureClusterHistory: async () => { throw new Error('Unexpected detail request') },
       assignQualityFailureCluster: async (id, data) => { writes.push(['owner', id, plain(data)]); return { data: { ...row, owner: data.owner_id, owner_name: 'alice' } } },
       createQualityFailureDefect: async () => { throw new Error('An existing defect must be linked') },
       linkQualityFailureDefect: async (id, data) => { writes.push(['link', id, plain(data)]); return { data: { ...row, owner: 7, defect: data.defect_id, defect_title: 'Existing checkout defect' } } },

@@ -1,4 +1,8 @@
 """Test settings shared by the core and upstream feature suites."""
+from copy import deepcopy
+import os
+from pathlib import Path
+
 from decouple import config
 from backend.settings import *  # noqa: F401,F403
 
@@ -63,3 +67,17 @@ CACHES = {
 }
 
 MEDIA_ROOT = Path('/tmp/testhub_sync_media')
+
+# The PR guard stages a read-only checkout. Write test artifacts only under
+# its private scratch directory; never change the production logging dict.
+if os.environ.get('TESTHUB_CI_SCRATCH'):
+    _scratch = Path(os.environ['TESTHUB_CI_SCRATCH'])
+    if not _scratch.is_absolute() or not _scratch.is_dir():
+        raise ValueError('TESTHUB_CI_SCRATCH must be an existing absolute directory')
+    LOGGING = deepcopy(LOGGING)
+    for _handler in LOGGING['handlers'].values():
+        if 'filename' in _handler:
+            _handler['filename'] = str(_scratch / 'logs' / Path(_handler['filename']).name)
+    MEDIA_ROOT = _scratch / 'media'
+    JUDGE_KB_DIR = MEDIA_ROOT / 'judge_kb'
+    DATABASES['default']['NAME'] = str(_scratch / 'testhub.sqlite3')

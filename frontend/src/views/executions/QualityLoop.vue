@@ -8,6 +8,8 @@
       <el-button @click="router.push({ name: 'ExecutionSourceBindings' })">{{ $t('menu.sourceBindings') }}</el-button>
     </div>
 
+    <BuildDecision ref="decision" @compare="compareSeries" />
+
     <el-card shadow="never" class="metrics-card">
       <template #header>{{ $t('execution.qualityLoop.metricsTitle') }}</template>
       <el-row v-if="metrics" :gutter="12">
@@ -119,6 +121,11 @@
               <el-button type="primary" :loading="gating" @click="evaluateGate">{{ $t('execution.qualityLoop.gateAction') }}</el-button>
             </div>
           </el-form>
+          <el-alert v-if="comparison" class="result" type="info" :closable="false">
+            <p v-for="key in comparisonKeys" :key="key">
+              {{ $t(`execution.decision.${key}`) }} ({{ comparison[key]?.length || 0 }}) · {{ comparison[key]?.slice(0, 10).join(', ') || '—' }}
+            </p>
+          </el-alert>
           <el-alert v-if="gateResult" class="result" :type="gateResult.passed ? 'success' : 'error'" :closable="false">
             <div v-if="gateResult.policy_version" class="policy-line">{{ $t('execution.qualityLoop.policyVersion') }}: {{ gateResult.policy_version }}</div>
             {{ JSON.stringify(gateResult) }}
@@ -130,7 +137,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import BuildDecision from './BuildDecision.vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { getExecutionMetrics } from '@/api/executions'
@@ -146,6 +154,11 @@ const comparing = ref(false)
 const gating = ref(false)
 const importFile = ref(null)
 const importResultData = ref(null)
+const decision = ref(null)
+const comparison = ref(null)
+const comparisonKeys = ['new_failures', 'unchanged_failures', 'fixed_failures', 'added_cases', 'removed_cases']
+let comparisonGeneration = 0
+let gateGeneration = 0
 const gateResult = ref(null)
 const metrics = ref(null)
 const metricCards = computed(() => metrics.value ? [
@@ -157,6 +170,21 @@ const metricCards = computed(() => metrics.value ? [
 ] : [])
 const importForm = ref({ project_id: null, format: 'junit', external_run_id: '', build_reference: '' })
 const gateForm = ref({ jobId: null, baselineJobId: null, maxFailed: 0, maxUnmatched: 0, policyVersion: '', metricThresholdsText: '{}' })
+
+watch(gateForm, () => {
+  comparisonGeneration++
+  gateGeneration++
+  comparison.value = null
+  gateResult.value = null
+  comparing.value = false
+  gating.value = false
+}, { deep: true, flush: 'sync' })
+
+const compareSeries = (current, first) => {
+  gateForm.value.jobId = current
+  gateForm.value.baselineJobId = first
+  return compareRuns()
+}
 
 const loadMetrics = async () => {
   try {
@@ -184,6 +212,9 @@ const importResult = async () => {
     const response = await importExecutionResults(data)
     importResultData.value = response.data
     gateForm.value.jobId = response.data.job_id
+    gateForm.value.baselineJobId = null
+    loadMetrics()
+    decision.value?.refresh()
     ElMessage.success('结果导入成功')
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '结果导入失败')
@@ -197,14 +228,16 @@ const compareRuns = async () => {
     ElMessage.warning('请填写当前运行和基线运行 ID')
     return
   }
+  const generation = ++comparisonGeneration
   comparing.value = true
+  comparison.value = null
   try {
     const response = await compareExecutionJobs(gateForm.value.jobId, gateForm.value.baselineJobId)
-    gateResult.value = response.data
+    if (generation === comparisonGeneration) comparison.value = response.data
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '运行对比失败')
+    if (generation === comparisonGeneration) ElMessage.error(error.response?.data?.detail || '运行对比失败')
   } finally {
-    comparing.value = false
+    if (generation === comparisonGeneration) comparing.value = false
   }
 }
 
@@ -213,6 +246,8 @@ const evaluateGate = async () => {
     ElMessage.warning('请填写当前运行 ID')
     return
   }
+  const generation = ++gateGeneration
+  gateResult.value = null
   gating.value = true
   try {
     let metricThresholds
@@ -229,12 +264,14 @@ const evaluateGate = async () => {
       policy_version: gateForm.value.policyVersion || undefined,
       metric_thresholds: metricThresholds,
     })
-    gateResult.value = response.data
+    if (generation === gateGeneration) gateResult.value = response.data
   } catch (error) {
+    if (generation !== gateGeneration) return
     gateResult.value = error.response?.data || null
     ElMessage.error(error.response?.data?.detail || '质量门禁失败')
   } finally {
-    gating.value = false
+    if (generation === gateGeneration) gating.value = false
+    decision.value?.refresh()
   }
 }
 

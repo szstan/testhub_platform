@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import 'element-plus/dist/index.css'
-import * as ElementPlusIconsVue from '@element-plus/icons-vue'
+import 'element-plus/es/components/message/style/css'
+import 'element-plus/es/components/message-box/style/css'
 import axios from 'axios'
 import { useUserStore } from '@/stores/user'
 import i18n from './locales'
@@ -31,11 +31,6 @@ async function init() {
     await userStore.initAuth()
   } catch (error) {
     // 获取用户信息失败，说明未登录，无需处理
-  }
-
-  // 注册所有图标
-  for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
-    app.component(key, component)
   }
 
   app.use(router)

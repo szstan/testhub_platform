@@ -110,6 +110,13 @@ export function getElementDetail(id) {
   })
 }
 
+export function getElementImpact(id) {
+  return request({
+    url: `/ui-automation/elements/${id}/impact/`,
+    method: 'get'
+  })
+}
+
 // 更新UI元素
 export function updateElement(id, data) {
   return request({
@@ -160,6 +167,22 @@ export function updateTestScript(id, data) {
   return request({
     url: `/ui-automation/test-scripts/${id}/`,
     method: 'patch',
+    data
+  })
+}
+
+export function getTestScriptRevisions(id, params) {
+  return request({
+    url: `/ui-automation/test-scripts/${id}/revisions/`,
+    method: 'get',
+    params
+  })
+}
+
+export function rollbackTestScript(id, data) {
+  return request({
+    url: `/ui-automation/test-scripts/${id}/rollback/`,
+    method: 'post',
     data
   })
 }

@@ -16,6 +16,7 @@ from rest_framework.decorators import (
     permission_classes,
 )
 from rest_framework.exceptions import AuthenticationFailed, ValidationError
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework.response import Response
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings as jwt_settings
@@ -42,6 +43,26 @@ from .token_issuance import (
     UserTokenIssuanceRejected,
     issue_user_tokens,
     locked_active_user,
+)
+from .openapi import (
+    AccessTokenResponseSchemaSerializer,
+    ApiErrorResponseSchemaSerializer,
+    CaptchaResponseSchemaSerializer,
+    CookieRefreshRequestSchemaSerializer,
+    EXCHANGE_TOKEN_RESPONSE_SCHEMA,
+    ExchangeTokenRequestSchemaSerializer,
+    UserLoginResponseSchemaSerializer as LoginResponseSchemaSerializer,
+    LogoutRequestSchemaSerializer,
+    LogoutResponseSchemaSerializer,
+    PasswordChangeResponseSchemaSerializer,
+    SmsCodeRequestSchemaSerializer,
+    SmsCodeResponseSchemaSerializer,
+    SmsLoginRequestSchemaSerializer,
+    UserRegistrationRequestSchemaSerializer,
+    UserRegistrationResponseSchemaSerializer,
+    UserSessionSchemaSerializer,
+    WebsocketTicketRequestSchemaSerializer,
+    WebsocketTicketResponseSchemaSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -180,6 +201,17 @@ def _clear_refresh_cookie(response):
 class CookieTokenRefreshView(TokenRefreshView):
     """Refresh JWT from an HttpOnly cookie without exposing it to JavaScript."""
 
+    @extend_schema(
+        request=CookieRefreshRequestSchemaSerializer,
+        responses={
+            200: OpenApiResponse(
+                response=AccessTokenResponseSchemaSerializer,
+                description='Returns the access token in JSON and rotates the HttpOnly testhub_refresh cookie.',
+            ),
+            401: ApiErrorResponseSchemaSerializer,
+        },
+        auth=[],
+    )
     def post(self, request, *args, **kwargs):
         data = request.data.copy()
         if not data.get('refresh'):
@@ -220,11 +252,19 @@ class CookieTokenRefreshView(TokenRefreshView):
 
 
 
+@extend_schema(responses=UserSessionSchemaSerializer)
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def get_current_user(request):
     return Response(user_session_data(request.user))
 
+@extend_schema_view(
+    post=extend_schema(
+        request=UserRegistrationRequestSchemaSerializer,
+        responses={201: UserRegistrationResponseSchemaSerializer},
+        auth=[],
+    ),
+)
 @method_decorator(csrf_exempt, name='dispatch')
 class RegisterView(generics.CreateAPIView):
     queryset = User.objects.all().order_by('username')
@@ -264,6 +304,16 @@ class RegisterView(generics.CreateAPIView):
             'user': user_session_data(user),
         }, status=status.HTTP_201_CREATED)
 
+@extend_schema(
+    request=LoginSerializer,
+    responses={
+        200: OpenApiResponse(
+            response=LoginResponseSchemaSerializer,
+            description='The refresh token is issued in the HttpOnly testhub_refresh cookie; JSON contains user, access, and message.',
+        ),
+    },
+    auth=[],
+)
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
 @csrf_exempt
@@ -313,6 +363,11 @@ def login_view(request):
     _set_refresh_cookie(response, refresh_token)
     return response
 
+@extend_schema(
+    request=LogoutRequestSchemaSerializer,
+    responses={200: LogoutResponseSchemaSerializer},
+    auth=[],
+)
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([permissions.AllowAny])
@@ -331,6 +386,12 @@ def logout_view(request):
     _clear_refresh_cookie(response)
     return response
 
+@extend_schema(methods=['GET'], responses=UserSessionSchemaSerializer)
+@extend_schema(
+    methods=['PATCH'],
+    request=UserSelfUpdateSerializer(partial=True),
+    responses=UserSessionSchemaSerializer,
+)
 @api_view(['GET', 'PATCH'])
 @permission_classes([permissions.IsAuthenticated])
 def profile_view(request):
@@ -341,6 +402,10 @@ def profile_view(request):
     return Response(user_session_data(request.user))
 
 
+@extend_schema(
+    request=ChangePasswordSerializer,
+    responses={200: PasswordChangeResponseSchemaSerializer},
+)
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
 def change_password_view(request):
@@ -493,6 +558,10 @@ def _auth_source_rate_limit(request, scope, limit):
     return None
 
 
+@extend_schema(
+    responses={200: CaptchaResponseSchemaSerializer},
+    auth=[],
+)
 @api_view(['GET'])
 @permission_classes([permissions.AllowAny])
 def get_captcha(request):
@@ -510,6 +579,16 @@ def get_captcha(request):
     return Response(result)
 
 
+@extend_schema(
+    request=SmsCodeRequestSchemaSerializer,
+    responses={
+        200: SmsCodeResponseSchemaSerializer,
+        400: SmsCodeResponseSchemaSerializer,
+        429: ApiErrorResponseSchemaSerializer,
+        503: ApiErrorResponseSchemaSerializer,
+    },
+    auth=[],
+)
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
 @csrf_exempt
@@ -548,6 +627,18 @@ def send_register_code(request):
     )
 
 
+@extend_schema(
+    request=SmsLoginRequestSchemaSerializer,
+    responses={
+        200: OpenApiResponse(
+            response=LoginResponseSchemaSerializer,
+            description='The refresh token is issued in the HttpOnly testhub_refresh cookie.',
+        ),
+        400: ApiErrorResponseSchemaSerializer,
+        409: ApiErrorResponseSchemaSerializer,
+    },
+    auth=[],
+)
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
 @csrf_exempt
@@ -628,6 +719,15 @@ def sms_login_view(request):
     return response
 
 
+@extend_schema(
+    request=WebsocketTicketRequestSchemaSerializer,
+    responses={
+        200: WebsocketTicketResponseSchemaSerializer,
+        400: ApiErrorResponseSchemaSerializer,
+        404: ApiErrorResponseSchemaSerializer,
+    },
+    description='Requires an authenticated browser JWT. The one-shot ticket is scoped to the returned path.',
+)
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
 def websocket_ticket_view(request):
@@ -679,6 +779,20 @@ def websocket_ticket_view(request):
     })
 
 
+@extend_schema(
+    request=ExchangeTokenRequestSchemaSerializer,
+    responses={
+        200: OpenApiResponse(
+            response=EXCHANGE_TOKEN_RESPONSE_SCHEMA,
+            description='action=create requires an authenticated user and returns a one-time code; action=redeem returns user and access, with refresh in an HttpOnly cookie.',
+        ),
+        400: ApiErrorResponseSchemaSerializer,
+        401: ApiErrorResponseSchemaSerializer,
+        429: ApiErrorResponseSchemaSerializer,
+        503: ApiErrorResponseSchemaSerializer,
+    },
+    auth=[],
+)
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
 @csrf_exempt

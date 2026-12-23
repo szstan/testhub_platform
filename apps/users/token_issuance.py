@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.models import F
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import User
@@ -16,6 +17,11 @@ class UserTokenIssuanceRejected(Exception):
 def locked_active_user(user_id):
     """Serialize account security changes and JWT issuance on the user row."""
     with transaction.atomic():
+        if connection.vendor == 'sqlite':
+            # SQLite ignores SELECT FOR UPDATE. Reserve its writer before any
+            # read snapshot, otherwise unrelated analytics/token writes can
+            # make blacklist rotation fail during a read-to-write upgrade.
+            User.objects.filter(pk=user_id).update(last_login=F('last_login'))
         user = User.objects.select_for_update().filter(pk=user_id).first()
         if user is None:
             raise UserTokenIssuanceRejected('missing')

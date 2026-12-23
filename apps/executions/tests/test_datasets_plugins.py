@@ -56,6 +56,11 @@ def test_fixture_cleanup_empty_is_safe_and_explicit_refs_are_cleaned():
     assert result == {'status': 'cleaned', 'count': 2}
     assert calls == [('users', 'u-1'), ('users', 'u-2')]
 
+    duplicate_calls = []
+    duplicate = cleanup_fixture(fixture, cleaner=lambda kind, value: duplicate_calls.append((kind, value)))
+    assert duplicate['already_processed'] is True
+    assert duplicate_calls == []
+
 
 def test_plugin_registry_versions_and_permissions():
     registry = PluginRegistry()

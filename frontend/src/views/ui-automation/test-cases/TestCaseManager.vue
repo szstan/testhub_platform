@@ -216,7 +216,7 @@
                             @click="element.expanded = !element.expanded"
                           >
                             <el-icon>
-                              <component :is="element.expanded ? 'ArrowUp' : 'ArrowDown'" />
+                              <component :is="element.expanded ? ArrowUp : ArrowDown" />
                             </el-icon>
                           </el-button>
                           <el-button size="small" text type="danger" @click="removeStep(index)">

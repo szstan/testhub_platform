@@ -845,6 +845,7 @@ export default {
       customParentHint: '点击左侧“展开”按钮可查看和编辑子步骤，修改仅影响当前用例。',
       variableHint: '支持变量：',
       variableHintShort: '支持变量：',
+      optionalImageClick: '仅图片出现时点击（模板缺失或识别异常仍报错）',
       logicImageExistsClick: '逻辑：先检测图片A，存在则点击A；不存在则点击B。',
       logicImageExistsClickChain: '逻辑：图片A存在则点击A，再点击B；不存在则直接点击B。',
       logicForeachAssert: '逻辑：先点击，后断言。',
@@ -1225,6 +1226,8 @@ export default {
       fetchReportFailed: '获取报告失败',
       deleteSuiteConfirm: '确认删除套件「{name}」？此操作不可恢复',
       loadCaseFailed: '加载用例报告失败',
+      loadProjectsFailed: '无法加载 APP 项目列表，请重试。',
+      retryLoad: '重试加载',
       noAllureReportForRecord: '该记录没有 Allure 报告',
       deleteCaseConfirm: '确认删除该执行报告？'
     },

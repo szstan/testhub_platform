@@ -35,7 +35,8 @@ HIERARCHY = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 </hierarchy>"""
 
 
-def test_fixed_airtest_command_and_all_supported_strategies():
+def test_fixed_airtest_command_and_all_supported_strategies(monkeypatch):
+    monkeypatch.setattr(native_locator.time, 'monotonic', lambda: 0.0)
     for strategy, value in (
         ("resource_id", "app:id/pay"),
         ("text", "Pay now"),

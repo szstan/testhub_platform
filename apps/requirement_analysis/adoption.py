@@ -7,6 +7,7 @@ from django.utils import timezone
 from apps.projects.models import Project
 from apps.requirement_analysis.ai_contracts import AIContractError, validate_executable_cases
 from apps.requirement_analysis.permissions import user_can_write_project
+from apps.requirement_analysis.models import GeneratedCaseAdoption
 from apps.testcases.models import TestCase
 
 
@@ -133,6 +134,10 @@ def adopt_cases(task, canonical_cases, case_ids, user, requested_project_id=None
         raise AdoptionError(str(exc)) from exc
 
     adopted_ids = previous_adopted_case_ids(task, canonical_cases)
+    tracked_ids = GeneratedCaseAdoption.objects.filter(
+        generation_task_id=task.pk,
+    ).values_list('generated_case_id', flat=True)
+    adopted_ids = list(dict.fromkeys([*adopted_ids, *tracked_ids]))
     adopted_set = set(adopted_ids)
     cases_to_adopt = [case for case in selected_cases if case['case_id'] not in adopted_set]
     project = (
@@ -143,7 +148,7 @@ def adopt_cases(task, canonical_cases, case_ids, user, requested_project_id=None
 
     with transaction.atomic():
         for case in cases_to_adopt:
-            TestCase.objects.create(
+            saved_case = TestCase.objects.create(
                 project=project,
                 author=task.created_by,
                 title=case['title'],
@@ -159,6 +164,14 @@ def adopt_cases(task, canonical_cases, case_ids, user, requested_project_id=None
                 }.get(case['priority'], 'medium'),
                 test_type='functional',
                 status='draft',
+            )
+            GeneratedCaseAdoption.objects.create(
+                generation_task=task,
+                generated_case_id=case['case_id'],
+                test_case=saved_case,
+                saved_test_case_pk=saved_case.pk,
+                last_project_id=project.pk,
+                adopted_at=timezone.now(),
             )
 
         updated_adopted_ids = list(dict.fromkeys([

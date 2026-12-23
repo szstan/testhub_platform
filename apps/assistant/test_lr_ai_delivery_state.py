@@ -63,6 +63,37 @@ def test_non_200_dify_response_persists_a_retryable_failed_prompt():
 
 @pytest.mark.django_db
 @override_settings(DIFY_ALLOWED_HOSTS='dify.example.test')
+@pytest.mark.parametrize('body', [
+    None, [], {'conversation_id': 'invalid-session'}, {'answer': '   '}, {'answer': 123},
+    {'event': 'error', 'answer': 'not a reply'}, {'answer': 'reply', 'message_id': ['bad']},
+    {'answer': 'reply', 'conversation_id': 'x' * 201},
+])
+def test_invalid_success_payload_keeps_failed_prompt_and_allows_retry(body):
+    user = User.objects.create_user(username='invalid-assistant-response')
+    session = AssistantSession.objects.create(user=user, session_id='malformed-response')
+    DifyConfig.objects.create(api_url='https://dify.example.test/v1', api_key='test-key')
+
+    def decode():
+        if body is None:
+            raise ValueError('invalid JSON')
+        return body
+
+    upstream = SimpleNamespace(status_code=200, json=decode)
+    with patch('apps.assistant.views.guarded_post', side_effect=[upstream, _DifyResponse()]):
+        failed = _send(user, session)
+        assert failed.status_code == 502
+        assert failed.data['user_message']['delivery_status'] == 'failed'
+        session.refresh_from_db()
+        assert not session.conversation_id
+        assert not session.chat_messages.filter(role='assistant').exists()
+        assert _send(user, session, 'retry').status_code == 200
+    assert list(session.chat_messages.order_by('pk').values_list('role', 'delivery_status')) == [
+        ('user', 'failed'), ('user', 'sent'), ('assistant', 'sent'),
+    ]
+
+
+@pytest.mark.django_db
+@override_settings(DIFY_ALLOWED_HOSTS='dify.example.test')
 def test_dify_timeout_persists_failed_status_and_success_marks_delivery_sent():
     user = User.objects.create_user(username='assistant-timeout-state')
     session = AssistantSession.objects.create(user=user, session_id='timeout-state')

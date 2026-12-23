@@ -278,7 +278,11 @@ class ExecutorAdapter:
             if locked.status == ExecutionStatus.CANCEL_REQUESTED:
                 return _receipt(locked, locked.attempts.order_by('-attempt_number').first(), message='execution cancellation requested')
             if not locked.dataset_snapshot or not locked.variants.exists():
-                locked.initialize_dataset_variants()
+                from .datasets import DatasetError
+                try:
+                    locked.initialize_dataset_variants()
+                except DatasetError as exc:
+                    raise AdapterConflict(f'Dataset cannot be used for a new execution: {exc}') from exc
             variants = list(locked.variants.select_for_update().order_by('ordinal'))
             if not variants:
                 raise AdapterConflict('Dataset must produce at least one variant')

@@ -169,7 +169,7 @@ jobs:
 
   backend-migration-compatibility:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     services:
       mysql:
         image: mysql:8.4
@@ -212,6 +212,29 @@ jobs:
           python manage.py check
           python manage.py migrate --noinput
           python manage.py showmigrations
+
+      - name: Run MySQL 8 locking, concurrency, JSON, and collation regressions
+        env:
+          APP_ENV: development
+          DEBUG: 'False'
+          SECRET_KEY: ci-only-not-for-production
+          ALLOWED_HOSTS: 127.0.0.1,localhost
+          DJANGO_SETTINGS_MODULE: backend.settings
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_NAME: testhub_ci
+          DB_USER: root
+          DB_PASSWORD: ci-password
+        run: python -m scripts.ci_mysql_regression --report "$RUNNER_TEMP/testhub-mysql-regression.xml"
+
+      - name: Upload MySQL 8 regression report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: testhub-mysql-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testhub-mysql-regression.xml
+          if-no-files-found: warn
+          retention-days: 14
 
   backend-app-automation:
     runs-on: ubuntu-24.04
@@ -313,7 +336,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: frontend
@@ -331,37 +354,14 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Test frontend auth state
+      - name: Run complete frontend test suite
         working-directory: ${{ github.workspace }}
-        run: npm --prefix frontend run test:auth
+        run: node --test --test-concurrency=1 frontend/tests/*.test.mjs
 
-      - name: Test frontend execution workflows
-        working-directory: ${{ github.workspace }}
-        run: npm --prefix frontend run test:execution-workflows
-
-      - name: Test frontend interface management pagination
-        working-directory: ${{ github.workspace }}
-        run: npm --prefix frontend run test:interface-management-pagination
-
-      - name: Test UI project date handling (Asia/Shanghai)
-        working-directory: ${{ github.workspace }}
-        env:
-          TZ: Asia/Shanghai
-        run: npm --prefix frontend run test:ui-project-base-url
-
-      - name: Test UI project date handling (America/Los_Angeles)
-        working-directory: ${{ github.workspace }}
-        env:
-          TZ: America/Los_Angeles
-        run: npm --prefix frontend run test:ui-project-base-url
-
-      - name: Test UI automation workbench
-        working-directory: ${{ github.workspace }}
-        run: npm --prefix frontend run test:ui-workbench
-
-      - name: Test APP automation authoring and execution
-        working-directory: ${{ github.workspace }}
-        run: node --test --test-concurrency=1 frontend/tests/app-*.test.mjs
+      - name: Verify date handling in both pilot time zones
+        run: |
+          TZ=Asia/Shanghai npm run test:ui-project-base-url
+          TZ=America/Los_Angeles npm run test:ui-project-base-url
 
       - name: Lint frontend
         run: npm run lint

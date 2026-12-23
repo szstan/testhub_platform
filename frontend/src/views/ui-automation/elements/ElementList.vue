@@ -13,6 +13,9 @@
     <el-alert v-if="projectsLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.project.messages.loadFailed')">
       <el-button link type="primary" @click="loadProjects">{{ $t('testcase.retry') }}</el-button>
     </el-alert>
+    <el-alert v-if="elementsLoadError" type="error" :closable="false" show-icon :title="$t('uiAutomation.element.messages.loadFailed')">
+      <el-button link type="primary" @click="loadElements">{{ $t('testcase.retry') }}</el-button>
+    </el-alert>
     
     <div class="card-container">
       <div class="filter-bar">
@@ -61,17 +64,20 @@
         <el-table-column prop="locator_value" :label="$t('uiAutomation.element.locatorValue')" min-width="200" show-overflow-tooltip />
         <el-table-column prop="created_at" :label="$t('uiAutomation.common.createTime')" width="180" :formatter="formatDate" />
         <el-table-column prop="updated_at" :label="$t('uiAutomation.common.updateTime')" width="180" :formatter="formatDate" />
-        <el-table-column :label="$t('uiAutomation.common.operation')" width="180" fixed="right">
+        <el-table-column :label="$t('uiAutomation.common.operation')" width="275" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" @click="showElementDetail(row.id)">
+            <el-button size="small" type="primary" :disabled="loading" @click="showElementDetail(row)">
               <el-icon><View /></el-icon>
               {{ $t('uiAutomation.common.view') }}
             </el-button>
-            <el-button size="small" @click="editElement(row)">
+            <el-button size="small" :disabled="loading" @click="showLocatorImpact(row)">
+              {{ $t('uiAutomation.element.impact.title') }}
+            </el-button>
+            <el-button size="small" :disabled="loading" @click="editElement(row)">
               <el-icon><Edit /></el-icon>
               {{ $t('uiAutomation.common.edit') }}
             </el-button>
-            <el-button size="small" type="danger" @click="handleDeleteElement(row.id)">
+            <el-button size="small" type="danger" :disabled="loading" @click="handleDeleteElement(row)">
               <el-icon><Delete /></el-icon>
               {{ $t('uiAutomation.common.delete') }}
             </el-button>
@@ -181,37 +187,72 @@
     </el-dialog>
     
     <!-- 元素详情对话框 -->
-    <el-dialog v-model="showDetailDialog" :title="$t('uiAutomation.element.elementDetail')" width="600px">
-      <div v-if="Object.keys(currentElementDetail).length > 0" class="element-detail">
-        <el-descriptions border column="2" :column="{ xs: 1, sm: 2 }">
-          <el-descriptions-item :label="$t('uiAutomation.element.elementName')">{{ currentElementDetail.name }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.element.page')">{{ currentElementDetail.page }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.element.project')">{{ currentElementDetail.project?.name || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.element.locatorStrategy')">{{ currentElementDetail.locator_strategy?.name || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.element.locatorValue')" :span="2">
-            <el-tag type="info" style="word-break: break-all; display: block; text-align: left;">
-              {{ currentElementDetail.locator_value }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.element.isUnique')">
-            <el-tag :type="currentElementDetail.is_unique ? 'success' : 'warning'">
-              {{ currentElementDetail.is_unique ? $t('uiAutomation.common.yes') : $t('uiAutomation.common.no') }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.element.waitTimeout')">{{ currentElementDetail.wait_timeout || 5 }}{{ $t('uiAutomation.element.waitTimeoutUnit') }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.common.description')" :span="2">{{ currentElementDetail.description === undefined ? '-' : currentElementDetail.description }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.common.createTime')">{{ formatDate(null, null, currentElementDetail.created_at) }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.common.updateTime')">{{ formatDate(null, null, currentElementDetail.updated_at) }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('uiAutomation.element.createdBy')" :span="2">{{ currentElementDetail.created_by?.username || '-' }}</el-descriptions-item>
-        </el-descriptions>
-      </div>
-      <div v-else class="text-center text-gray-500 py-10">
-        {{ $t('uiAutomation.element.loadingDetail') }}
+    <el-dialog v-model="showDetailDialog" :title="$t('uiAutomation.element.detailTitle')" width="600px">
+      <div v-if="detailLoading" v-loading="detailLoading" style="height: 72px" />
+      <el-alert v-else-if="detailError" type="error" :closable="false" show-icon :title="$t('uiAutomation.element.messages.loadDetailFailed')">
+        <el-button link type="primary" @click="retryElementDetail">{{ $t('testcase.retry') }}</el-button>
+      </el-alert>
+      <el-descriptions v-else-if="currentElementDetail.id" v-loading="detailLoading" :column="1" border>
+        <el-descriptions-item :label="$t('uiAutomation.element.elementName')">{{ currentElementDetail.name }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('uiAutomation.element.page')">{{ currentElementDetail.page }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('uiAutomation.common.description')">{{ currentElementDetail.description }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('uiAutomation.element.locatorStrategy')">{{ currentElementDetail.locator_strategy?.name || $t('uiAutomation.element.unknown') }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('uiAutomation.element.locatorValue')">{{ currentElementDetail.locator_value }}</el-descriptions-item>
+      </el-descriptions>
+      <el-empty v-else-if="!detailLoading" :description="$t('uiAutomation.element.messages.loadDetailFailed')" />
+    </el-dialog>
+
+    <!-- 定位器关联影响范围 -->
+    <el-dialog v-model="showImpactDialog" :title="$t('uiAutomation.element.impact.title')" width="760px">
+      <div v-loading="impactLoading" class="locator-impact">
+        <el-alert v-if="impactError" type="error" :closable="false" show-icon :title="impactError">
+          <el-button link type="primary" @click="retryLocatorImpact">{{ $t('testcase.retry') }}</el-button>
+        </el-alert>
+        <template v-if="locatorImpact">
+          <el-alert type="info" :closable="false" show-icon :title="$t('uiAutomation.element.impact.scopeNotice')" />
+          <el-descriptions :column="4" border style="margin: 16px 0">
+            <el-descriptions-item :label="$t('uiAutomation.element.impact.pageObjects')">{{ locatorImpact.page_objects.length }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('uiAutomation.element.impact.scripts')">{{ locatorImpact.scripts.length }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('uiAutomation.element.impact.testCases')">{{ locatorImpact.test_cases.length }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('uiAutomation.element.impact.testSuites')">{{ locatorImpact.test_suites.length }}</el-descriptions-item>
+          </el-descriptions>
+          <el-collapse>
+            <el-collapse-item :title="$t('uiAutomation.element.impact.pageObjects')" name="pageObjects">
+              <el-empty v-if="!locatorImpact.page_objects.length" :description="$t('uiAutomation.common.noData')" />
+              <div v-for="item in locatorImpact.page_objects" :key="item.id" class="impact-row">
+                <strong>{{ item.name }}</strong>
+                <el-tag v-for="method in item.method_names" :key="method" size="small">{{ method }}</el-tag>
+              </div>
+            </el-collapse-item>
+            <el-collapse-item :title="$t('uiAutomation.element.impact.scripts')" name="scripts">
+              <el-empty v-if="!locatorImpact.scripts.length" :description="$t('uiAutomation.common.noData')" />
+              <div v-for="item in locatorImpact.scripts" :key="item.id" class="impact-row">
+                <strong>{{ item.name }}</strong>
+                <el-tag v-for="reference in item.references" :key="reference" size="small" type="info">{{ impactReferenceLabel(reference) }}</el-tag>
+              </div>
+            </el-collapse-item>
+            <el-collapse-item :title="$t('uiAutomation.element.impact.testCases')" name="testCases">
+              <el-empty v-if="!locatorImpact.test_cases.length" :description="$t('uiAutomation.common.noData')" />
+              <div v-for="item in locatorImpact.test_cases" :key="item.id" class="impact-row">
+                <strong>{{ item.name }}</strong>
+                <span>{{ $t('uiAutomation.element.impact.steps', { steps: item.step_numbers.join(', ') }) }}</span>
+              </div>
+            </el-collapse-item>
+            <el-collapse-item :title="$t('uiAutomation.element.impact.testSuites')" name="testSuites">
+              <el-empty v-if="!locatorImpact.test_suites.length" :description="$t('uiAutomation.common.noData')" />
+              <div v-for="item in locatorImpact.test_suites" :key="item.id" class="impact-row">
+                <strong>{{ item.name }}</strong>
+                <el-tag v-for="reference in item.references" :key="reference" size="small" type="info">{{ impactReferenceLabel(reference) }}</el-tag>
+              </div>
+            </el-collapse-item>
+          </el-collapse>
+          <el-alert class="impact-blind-spots" type="warning" :closable="false" :title="$t('uiAutomation.element.impact.blindSpots')">
+            <ul><li v-for="blindSpot in locatorImpact.coverage.blind_spots" :key="blindSpot">{{ impactBlindSpotText(blindSpot) }}</li></ul>
+          </el-alert>
+        </template>
       </div>
       <template #footer>
-        <span class="dialog-footer">
-          <el-button @click="showDetailDialog = false">{{ $t('uiAutomation.common.close') }}</el-button>
-        </span>
+        <el-button @click="showImpactDialog = false">{{ $t('uiAutomation.common.close') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -228,6 +269,7 @@ import {
   updateElement,
   deleteElement,
   getElementDetail,
+  getElementImpact,
   getLocatorStrategies
 } from '@/api/ui_automation'
 import { loadUiProjectOptions } from '@/utils/ui-project-context.mjs'
@@ -240,6 +282,18 @@ const projects = ref([])
 const projectsLoadError = ref(false)
 const projectId = ref('')
 const elements = ref([])
+const elementsLoadError = ref(false)
+let elementsRequestId = 0
+let detailRequestId = 0
+let impactRequestId = 0
+let currentEditProjectId = null
+const belongsToSelectedProject = element => {
+  if (!projectId.value || !element) return false
+  const rowProject = element?.project?.id ?? element?.project_id ?? element?.project
+  return rowProject == null || String(rowProject) === String(projectId.value)
+}
+const isElementCurrent = element => belongsToSelectedProject(element)
+  && elements.value.some(row => String(row.id) === String(element.id))
 
 // 定位策略数据
 const strategies = ref([])
@@ -264,6 +318,14 @@ const createFormRef = ref(null)
 const editFormRef = ref(null)
 const currentEditId = ref(null)
 const currentElementDetail = ref({})
+const detailElementId = ref(null)
+const detailLoading = ref(false)
+const detailError = ref(false)
+const showImpactDialog = ref(false)
+const impactLoading = ref(false)
+const impactError = ref(false)
+const impactElement = ref(null)
+const locatorImpact = ref(null)
 
 // 表单数据
 const createForm = reactive({
@@ -317,6 +379,16 @@ const formatDate = (row, column, cellValue) => {
   })
 }
 
+watch(showDetailDialog, visible => {
+  if (!visible) {
+    detailRequestId += 1
+    detailLoading.value = false
+  }
+}, { flush: 'sync' })
+watch(showImpactDialog, visible => {
+  if (!visible) impactRequestId += 1
+}, { flush: 'sync' })
+
 // 加载项目列表
 const loadProjects = async () => {
   try {
@@ -342,68 +414,104 @@ const loadStrategies = async () => {
 
 // 处理显示创建对话框
 const handleShowCreateDialog = () => {
-  showCreateDialog.value = true
+  if (projectId.value && !loading.value) showCreateDialog.value = true
 }
 
 // 加载元素列表
 const loadElements = async () => {
-  if (!projectId.value) {
-    elements.value = []
-    total.value = 0
+  const requestId = ++elementsRequestId
+  detailRequestId += 1
+  impactRequestId += 1
+  showDetailDialog.value = false
+  showImpactDialog.value = false
+  detailElementId.value = null
+  currentElementDetail.value = {}
+  detailError.value = false
+  detailLoading.value = false
+  impactElement.value = null
+  locatorImpact.value = null
+  impactError.value = false
+  impactLoading.value = false
+  showEditDialog.value = false
+  currentEditId.value = null
+  currentEditProjectId = null
+  const context = {
+    project: projectId.value,
+    page: pagination.currentPage,
+    pageSize: pagination.pageSize,
+    search: searchText.value,
+    strategy: strategyFilter.value,
+    pageFilter: pageFilter.value,
+  }
+  const isCurrent = () => requestId === elementsRequestId
+    && String(projectId.value) === String(context.project)
+    && pagination.currentPage === context.page
+    && pagination.pageSize === context.pageSize
+    && searchText.value === context.search
+    && String(strategyFilter.value) === String(context.strategy)
+    && pageFilter.value === context.pageFilter
+
+  elements.value = []
+  pages.value = []
+  // Keep the pager stable during a page fetch. Zeroing total would force page 1.
+  if (!context.project || context.page === 1) total.value = 0
+  elementsLoadError.value = false
+  if (!context.project) {
+    loading.value = false
     return
   }
-  
+
   loading.value = true
   try {
-    const params = {
-      project: projectId.value,
-      page: pagination.currentPage,
-      page_size: pagination.pageSize
-    }
+    const params = { project: context.project, page: context.page, page_size: context.pageSize }
+    if (context.search) params.search = context.search
+    if (context.strategy) params.locator_strategy = context.strategy
+    if (context.pageFilter) params.page_name = context.pageFilter
 
-    // 添加搜索条件
-    if (searchText.value) {
-      params.search = searchText.value
-    }
-
-    // 添加筛选条件
-    if (strategyFilter.value) {
-      params.locator_strategy = strategyFilter.value
-    }
-
-    // 页面筛选 - 使用page_name参数避免与分页page冲突
-    if (pageFilter.value) {
-      params.page_name = pageFilter.value
-    }
-    
     const response = await getElements(params)
-    elements.value = response.data.results || response.data
-    total.value = response.data.count || elements.value.length
-    
-    // 提取所有页面名称用于筛选
-    const pageNames = [...new Set(elements.value.map(el => el.page))]
-    pages.value = pageNames.filter(name => name)
+    if (!isCurrent()) return
+    const body = response.data || {}
+    const rows = Array.isArray(body.results) ? body.results : (Array.isArray(body) ? body : [])
+    elements.value = rows
+    total.value = Number(body.count ?? rows.length)
+    pages.value = [...new Set(rows.map(element => element.page).filter(Boolean))]
   } catch (error) {
+    if (!isCurrent()) return
+    elementsLoadError.value = true
     ElMessage.error(t('uiAutomation.element.messages.loadFailed'))
     console.error('获取元素列表失败:', error)
   } finally {
-    loading.value = false
+    if (requestId === elementsRequestId) loading.value = false
   }
 }
 
 // 项目变更处理
 const onProjectChange = () => {
-  // 清空搜索和筛选条件
+  elementsRequestId += 1
+  detailRequestId += 1
+  impactRequestId += 1
+  elements.value = []
+  pages.value = []
+  total.value = 0
+  elementsLoadError.value = false
+  currentElementDetail.value = {}
+  detailElementId.value = null
+  detailError.value = false
+  detailLoading.value = false
+  locatorImpact.value = null
+  impactElement.value = null
+  impactError.value = false
+  impactLoading.value = false
+  showDetailDialog.value = false
+  showImpactDialog.value = false
+  showEditDialog.value = false
+  currentEditProjectId = null
   searchText.value = ''
   strategyFilter.value = ''
   pageFilter.value = ''
   pagination.currentPage = 1
-  
-  // 设置创建表单的项目
   createForm.project = projectId.value
-  
-  // 重新加载元素
-  loadElements()
+  return loadElements()
 }
 
 // 搜索处理
@@ -429,27 +537,100 @@ const handleCurrentChange = (current) => {
   loadElements()
 }
 
-// 查看元素详情
-const showElementDetail = async (id) => {
+const showElementDetail = async element => {
+  const id = typeof element === 'object' ? element?.id : element
+  const currentElement = elements.value.find(item => String(item.id) === String(id))
+  if (!id || !isElementCurrent(currentElement) || (typeof element === 'object' && !belongsToSelectedProject(element))) return
+  const requestId = ++detailRequestId
+  detailElementId.value = id
+  const project = projectId.value
+  const listRequestId = elementsRequestId
+  const isCurrent = () => requestId === detailRequestId && listRequestId === elementsRequestId && String(projectId.value) === String(project)
+  currentElementDetail.value = {}
+  detailError.value = false
+  detailLoading.value = true
+  showDetailDialog.value = true
   try {
-    // 清空之前的数据，避免缓存问题
-    currentElementDetail.value = {}
-
-    // 使用专门的详情API获取单个元素的完整信息
     const response = await getElementDetail(id)
-    console.log('API返回的元素详情:', response.data)
-
+    if (!isCurrent()) return
+    const detailProject = response.data?.project?.id ?? response.data?.project_id ?? response.data?.project
+    if (detailProject != null && String(detailProject) !== String(project)) {
+      detailError.value = true
+      return
+    }
     currentElementDetail.value = response.data
     showDetailDialog.value = true
   } catch (error) {
+    if (!isCurrent()) return
+    detailError.value = true
     ElMessage.error(t('uiAutomation.element.messages.loadDetailFailed'))
     console.error('获取元素详情失败:', error)
+  } finally {
+    if (isCurrent()) detailLoading.value = false
   }
 }
 
+const retryElementDetail = () => detailElementId.value != null && showElementDetail(detailElementId.value)
+
+const showLocatorImpact = async element => {
+  if (!isElementCurrent(element)) return
+  const snapshot = { ...element }
+  const project = projectId.value
+  const listRequestId = elementsRequestId
+  const requestId = ++impactRequestId
+  impactElement.value = snapshot
+  locatorImpact.value = null
+  impactError.value = false
+  showImpactDialog.value = true
+  impactLoading.value = true
+  const isCurrent = () => requestId === impactRequestId
+    && showImpactDialog.value
+    && listRequestId === elementsRequestId
+    && String(projectId.value) === String(project)
+    && String(impactElement.value?.id) === String(snapshot.id)
+  try {
+    const response = await getElementImpact(snapshot.id)
+    if (!isCurrent()) return
+    const impactProject = response.data?.project_id ?? response.data?.project?.id ?? response.data?.project
+    if (impactProject != null && String(impactProject) !== String(project)) return
+    locatorImpact.value = response.data
+  } catch (error) {
+    if (!isCurrent()) return
+    impactError.value = true
+    ElMessage.error(t('uiAutomation.element.impact.loadFailed'))
+    console.error('获取定位器影响范围失败:', error)
+  } finally {
+    if (isCurrent()) impactLoading.value = false
+  }
+}
+
+const retryLocatorImpact = () => impactElement.value && showLocatorImpact(impactElement.value)
+
+const impactReferenceLabel = (reference) => {
+  const labels = {
+    page_object_step: t('uiAutomation.element.impact.references.pageObjectStep'),
+    script_step_element: t('uiAutomation.element.impact.references.scriptStepElement'),
+    script_element_usage: t('uiAutomation.element.impact.references.scriptElementUsage'),
+    suite_script: t('uiAutomation.element.impact.references.suiteScript'),
+    suite_case: t('uiAutomation.element.impact.references.suiteCase')
+  }
+  return labels[reference] || reference
+}
+
+const impactBlindSpotText = (blindSpot) => {
+  const labels = {
+    inline_code_locator: t('uiAutomation.element.impact.blindSpotDetails.inlineCodeLocator'),
+    freeform_params_or_missing_usage: t('uiAutomation.element.impact.blindSpotDetails.freeformParamsOrMissingUsage'),
+    saved_relations_only: t('uiAutomation.element.impact.blindSpotDetails.savedRelationsOnly')
+  }
+  return labels[blindSpot] || blindSpot
+}
+
 // 编辑元素
-const editElement = (element) => {
+const editElement = element => {
+  if (!isElementCurrent(element) || loading.value) return
   currentEditId.value = element.id
+  currentEditProjectId = projectId.value
 
   // 查找策略ID - 修正字段名
   const strategy = strategies.value.find(s => s.name === element.locator_strategy?.name)
@@ -469,20 +650,27 @@ const editElement = (element) => {
   showEditDialog.value = true
 }
 
-// 删除元素
-const handleDeleteElement = async (id) => {
+const handleDeleteElement = async element => {
+  const currentElement = typeof element === 'object'
+    ? element
+    : elements.value.find(item => String(item.id) === String(element))
+  if (loading.value || !isElementCurrent(currentElement)) return
+  const project = projectId.value
+  const listRequestId = elementsRequestId
   try {
     await ElMessageBox.confirm(t('uiAutomation.element.messages.deleteConfirm'), t('uiAutomation.messages.confirm.delete'), {
       confirmButtonText: t('uiAutomation.common.confirm'),
       cancelButtonText: t('uiAutomation.common.cancel'),
       type: 'warning'
     })
+    if (String(projectId.value) !== String(project) || listRequestId !== elementsRequestId || !isElementCurrent(currentElement)) return
 
-    await deleteElement(id)
+    await deleteElement(currentElement.id)
+    if (String(projectId.value) !== String(project) || listRequestId !== elementsRequestId) return
     ElMessage.success(t('uiAutomation.element.messages.deleteSuccess'))
-    loadElements()
+    await loadElements()
   } catch (error) {
-    if (error === 'cancel') return
+    if (error === 'cancel' || error === 'close' || String(projectId.value) !== String(project)) return
     ElMessage.error(t('uiAutomation.element.messages.deleteFailed'))
     console.error('删除元素失败:', error)
   }
@@ -497,42 +685,33 @@ const onEditStrategyChange = () => {
   // 可以根据定位策略类型提供不同的输入提示或验证
 }
 
-// 处理创建元素
 const handleCreate = async () => {
+  const project = projectId.value
+  if (!project || !createFormRef.value) return
   const validate = await createFormRef.value.validate()
-  if (!validate) return
-  
+  if (!validate || String(projectId.value) !== String(project)) return
+
+  const apiFormData = {
+    name: createForm.name,
+    page: createForm.page,
+    description: createForm.description,
+    locator_value: createForm.locator_value,
+    project_id: project,
+    locator_strategy_id: createForm.strategy,
+    is_unique: createForm.is_unique,
+    wait_timeout: createForm.wait_timeout
+  }
   try {
-    // 直接使用选择的策略ID，确保是整数类型
-    const apiFormData = {
-      name: createForm.name,
-      page: createForm.page,
-      description: createForm.description,
-      locator_value: createForm.locator_value,
-      project_id: projectId.value, // 使用当前选择的项目ID
-      locator_strategy_id: createForm.strategy, // 直接使用整数ID，无需转换
-      is_unique: createForm.is_unique, // 添加缺失的字段
-      wait_timeout: createForm.wait_timeout // 添加缺失的字段
-    }
-    
-    console.log('提交的API数据:', apiFormData)
     await createElement(apiFormData)
+    if (String(projectId.value) !== String(project)) return
     ElMessage.success(t('uiAutomation.element.messages.createSuccess'))
     showCreateDialog.value = false
-    
-    // 重置表单
     Object.assign(createForm, {
-      name: '',
-      page: '',
-      description: '',
-      strategy: '',
-      locator_value: '',
-      is_unique: false,
-      wait_timeout: 5
+      name: '', page: '', description: '', strategy: '', locator_value: '', is_unique: false, wait_timeout: 5
     })
-    
-    loadElements()
+    await loadElements()
   } catch (error) {
+    if (String(projectId.value) !== String(project)) return
     console.error('创建元素失败:', error)
     if (error.response && error.response.data) {
       const errorData = error.response.data
@@ -551,33 +730,35 @@ const handleCreate = async () => {
 
 // 处理编辑元素
 const handleEdit = async () => {
+  const id = currentEditId.value
+  const project = currentEditProjectId
+  const currentElement = elements.value.find(item => String(item.id) === String(id))
+  if (id == null || !isElementCurrent(currentElement) || String(projectId.value) !== String(project) || !editFormRef.value) return
   const validate = await editFormRef.value.validate()
-  if (!validate) return
-  
+  if (!validate || String(projectId.value) !== String(project) || String(currentEditId.value) !== String(id)
+    || !isElementCurrent(elements.value.find(item => String(item.id) === String(id)))) return
+
+  const apiFormData = {
+    name: editForm.name,
+    page: editForm.page,
+    description: editForm.description,
+    locator_value: editForm.locator_value,
+    project_id: project,
+    locator_strategy_id: editForm.strategy,
+    is_unique: editForm.is_unique,
+    wait_timeout: editForm.wait_timeout
+  }
   try {
-    // 确保project_id是有效的整数值
-    const projectIdInt = parseInt(editForm.project) || projectId.value;
-    
-    // 构建API请求数据
-    const apiFormData = {
-      name: editForm.name,
-      page: editForm.page,
-      description: editForm.description,
-      locator_value: editForm.locator_value,
-      project_id: projectIdInt, // 使用有效的整数项目ID
-      locator_strategy_id: editForm.strategy,
-      is_unique: editForm.is_unique, // 添加缺失的字段
-      wait_timeout: editForm.wait_timeout // 添加缺失的字段
-    }
-    
-    console.log('提交的API数据:', apiFormData)
-    await updateElement(currentEditId.value, apiFormData)
+    await updateElement(id, apiFormData)
+    if (String(projectId.value) !== String(project) || String(currentEditId.value) !== String(id)) return
     ElMessage.success(t('uiAutomation.element.messages.updateSuccess'))
     showEditDialog.value = false
-    loadElements()
+    await loadElements()
   } catch (error) {
-    ElMessage.error(t('uiAutomation.element.messages.updateFailed'))
-    console.error('更新元素失败:', error)
+    if (String(projectId.value) === String(project) && String(currentEditId.value) === String(id)) {
+      ElMessage.error(t('uiAutomation.element.messages.updateFailed'))
+      console.error('更新元素失败:', error)
+    }
   }
 }
 

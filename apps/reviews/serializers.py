@@ -23,7 +23,7 @@ class SimpleProjectSerializer(serializers.ModelSerializer):
         model = Project
         fields = ('id', 'name', 'description', 'can_write')
 
-    def get_can_write(self, obj):
+    def get_can_write(self, obj) -> bool:
         request = self.context.get('request')
         return bool(request and user_can_write_project(request.user, obj))
 

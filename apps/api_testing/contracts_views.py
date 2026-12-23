@@ -22,6 +22,8 @@ from .contract_runner import (
     prepare_contract_run,
 )
 from .contracts import (
+    CASE_KINDS,
+    materialized_contract_case_ref,
     contract_operations,
     coverage_for_spec,
     diff_contracts,
@@ -136,10 +138,29 @@ class OpenApiContractSpecViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def diff(self, request, pk=None):
         current = self.get_object()
-        baseline = self.get_queryset().filter(pk=request.data.get('baseline_id'), project=current.project).first()
+        baseline_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(request.data.get('baseline_id'))
+        baseline = self.get_queryset().filter(pk=baseline_id, project=current.project).first()
         if baseline is None:
             return Response({'detail': 'baseline_id 不存在或无权限'}, status=status.HTTP_404_NOT_FOUND)
-        return Response(diff_contracts(current, baseline))
+        diff = diff_contracts(current, baseline)
+        # Only materialized refs pin the owning spec. Legacy operation names
+        # alone may match another contract in the same project.
+        affected = [(kind, key) for kind in ('removed', 'changed', 'added') for key in diff[kind]]
+        refs = {}
+        for change, key in affected[:100]:
+            for spec in (baseline, current):
+                if (spec == baseline and change == 'added') or (spec == current and change == 'removed'):
+                    continue
+                for kind in CASE_KINDS:
+                    refs[materialized_contract_case_ref(spec, key, kind)] = {
+                        'change': change, 'operation': key, 'kind': kind, 'spec_id': spec.pk,
+                    }
+        linked = TestCase.objects.filter(project=current.project, external_ref__in=refs).order_by('pk')
+        diff['impact'] = {
+            'operation_count': len(affected), 'truncated': len(affected) > 100,
+            'cases': [dict(refs[ref], id=pk) for pk, ref in linked.values_list('pk', 'external_ref') if ref in refs],
+        }
+        return Response(diff)
 
     @action(detail=True, methods=['get'])
     def coverage(self, request, pk=None):

@@ -147,3 +147,55 @@ export function deletePromptConfig(id) {
     method: 'delete'
   })
 }
+
+// ==================== Requirement impact and generation quality ====================
+
+export function getRequirementImpactSources(projectId) {
+  return request({
+    url: '/requirement-analysis/impact/sources/',
+    method: 'get',
+    params: { project_id: projectId }
+  })
+}
+
+export function compareRequirementImpact(data) {
+  return request({
+    url: '/requirement-analysis/impact/compare/',
+    method: 'post',
+    data
+  })
+}
+
+export function getRequirementImpactDrafts(projectId, options = {}) {
+  const params = { project_id: projectId, page: options.page ?? 1, page_size: options.page_size ?? 20 }
+  if (['pending', 'approved', 'rejected'].includes(options.status)) params.status = options.status
+  return request({
+    url: '/requirement-analysis/impact/drafts/',
+    method: 'get',
+    params
+  })
+}
+
+export function createRequirementImpactDraft(data) {
+  return request({
+    url: '/requirement-analysis/impact/drafts/create/',
+    method: 'post',
+    data
+  })
+}
+
+export function decideRequirementImpactDraft(draftId, data) {
+  return request({
+    url: `/requirement-analysis/impact/drafts/${draftId}/decision/`,
+    method: 'post',
+    data
+  })
+}
+
+export function getGenerationQuality(projectId) {
+  return request({
+    url: '/requirement-analysis/quality/',
+    method: 'get',
+    params: { project_id: projectId }
+  })
+}

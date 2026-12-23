@@ -13,7 +13,7 @@ from apps.monitor.tasks import execute_monitor_check
 from apps.monitor.utils.probes import ProbeResult
 from apps.users.models import User
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture

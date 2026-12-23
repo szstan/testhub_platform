@@ -1,9 +1,11 @@
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from .models import Project, ProjectMember, ProjectEnvironment
 from apps.users.serializers import UserDirectorySerializer
 from apps.users.models import User
 from .access import user_can_write_project
 
+@extend_schema_serializer(component_name='VersionProjectSummary')
 class ProjectSimpleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
@@ -63,12 +65,14 @@ class ProjectSerializer(serializers.ModelSerializer):
                  'environments', 'created_at', 'updated_at', 'can_manage', 'can_write']
         read_only_fields = ['id', 'created_at', 'updated_at']
 
+    @extend_schema_field(serializers.BooleanField)
     def get_can_manage(self, obj):
         user = getattr(self.context.get('request'), 'user', None)
         return bool(user and user.is_authenticated and (
             user.is_staff or user.is_superuser or obj.owner_id == user.pk
         ))
 
+    @extend_schema_field(serializers.BooleanField)
     def get_can_write(self, obj):
         return user_can_write_project(getattr(self.context.get('request'), 'user', None), obj)
 

@@ -25,6 +25,28 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def _configured_chrome_pair():
+    """Return the trusted deployment pair or None for legacy discovery."""
+    from django.conf import settings
+    browser = getattr(settings, 'UI_CHROME_BINARY', '')
+    driver = getattr(settings, 'UI_CHROMEDRIVER_PATH', '')
+    if not browser and not driver:
+        return None
+    for path in (browser, driver):
+        if not (path and os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK)):
+            raise ValueError('UI_CHROME_BINARY 和 UI_CHROMEDRIVER_PATH 必须同时配置为可执行文件的绝对路径')
+    return browser, driver
+
+
+def chrome_driver_path(options):
+    pair = _configured_chrome_pair()
+    if pair:
+        options.binary_location = pair[0]
+        return pair[1]
+    from webdriver_manager.chrome import ChromeDriverManager
+    return ChromeDriverManager().install()
+
+
 class SeleniumTestEngine:
     """Selenium测试执行引擎"""
 
@@ -53,6 +75,8 @@ class SeleniumTestEngine:
         """
         try:
             if browser_type == 'chrome':
+                if _configured_chrome_pair():
+                    return True, None
                 # 检查 Chrome 浏览器是否安装
                 chrome_paths = [
                     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',  # macOS
@@ -128,6 +152,8 @@ class SeleniumTestEngine:
                 # Safari 使用系统自带 safaridriver，无需额外下载驱动
                 return True, None
 
+            if browser_type == 'chrome' and _configured_chrome_pair():
+                return True, None
             manager_map = {
                 'chrome': ('Chrome', __import__('webdriver_manager.chrome', fromlist=['ChromeDriverManager']).ChromeDriverManager),
                 'firefox': ('Firefox', __import__('webdriver_manager.firefox', fromlist=['GeckoDriverManager']).GeckoDriverManager),
@@ -198,7 +224,6 @@ class SeleniumTestEngine:
             if self.browser_type == 'chrome':
                 from selenium.webdriver.chrome.options import Options
                 from selenium.webdriver.chrome.service import Service
-                from webdriver_manager.chrome import ChromeDriverManager
 
                 options = Options()
                 if self.headless:
@@ -240,7 +265,7 @@ class SeleniumTestEngine:
                 options.add_argument('--disable-notifications')  # 禁用所有通知
 
                 # 使用缓存优先策略
-                service = Service(ChromeDriverManager().install())
+                service = Service(chrome_driver_path(options))
                 self.driver = create_guarded_selenium_driver(
                     webdriver.Chrome, options, browser_type='chrome', allow_private=allow_private, service=service
                 )
@@ -320,7 +345,6 @@ class SeleniumTestEngine:
                 # 默认使用Chrome
                 from selenium.webdriver.chrome.options import Options
                 from selenium.webdriver.chrome.service import Service
-                from webdriver_manager.chrome import ChromeDriverManager
 
                 options = Options()
                 if self.headless:
@@ -351,7 +375,7 @@ class SeleniumTestEngine:
                 options.add_argument('--disable-features=TranslateUI')  # 禁用翻译提示
                 options.add_argument('--disable-infobars')  # 禁用信息栏
 
-                service = Service(ChromeDriverManager().install())
+                service = Service(chrome_driver_path(options))
                 self.driver = create_guarded_selenium_driver(
                     webdriver.Chrome, options, browser_type='chrome', allow_private=allow_private, service=service
                 )

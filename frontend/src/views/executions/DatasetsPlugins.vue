@@ -5,7 +5,8 @@
         <h1>{{ $t('execution.datasets.title') }}</h1>
         <p>{{ $t('execution.datasets.subtitle') }}</p>
       </div>
-      <el-button v-if="tab === 'datasets'" type="primary" @click="dialogVisible = true">{{ $t('execution.datasets.create') }}</el-button>
+      <el-button v-if="tab === 'datasets'" type="primary" @click="openDatasetCreate">{{ $t('execution.datasets.create') }}</el-button>
+      <el-button v-else-if="tab === 'fixtures'" type="primary" @click="openFixtureCreate()">{{ $t('execution.datasets.prepareFixture') }}</el-button>
       <el-button v-else-if="tab === 'matrices'" type="primary" :loading="datasetOptionsLoading" :disabled="matrixPermissionDenied || !datasetOptions.length" @click="openMatrixCreate">{{ $t('execution.datasets.createMatrix') }}</el-button>
     </div>
     <el-tabs v-model="tab" @tab-change="handleTabChange">
@@ -15,6 +16,18 @@
           <el-table-column prop="project" :label="$t('execution.datasets.project')" />
           <el-table-column prop="variants_count" :label="$t('execution.datasets.variants')" />
           <el-table-column prop="enabled" :label="$t('execution.datasets.enabled')" />
+          <el-table-column :label="$t('execution.datasets.expiresAt')" min-width="170">
+            <template #default="{ row }">
+              <span>{{ formatDate(row.expires_at) || $t('execution.datasets.noExpiry') }}</span>
+              <el-tag v-if="row.is_expired" type="danger" size="small">{{ $t('execution.datasets.expired') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('execution.datasets.actions')" width="190" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="editDataset(row)">{{ $t('common.edit') }}</el-button>
+              <el-button link type="primary" :disabled="!row.enabled || row.is_expired" @click="openFixtureCreate(row.id)">{{ $t('execution.datasets.prepareFixture') }}</el-button>
+            </template>
+          </el-table-column>
         </el-table>
         <div class="pagination">
           <el-pagination
@@ -29,6 +42,52 @@
         </div>
         <el-empty v-if="!datasetsLoading && !datasets.length" :description="$t('execution.datasets.empty')" />
       </el-card>
+      </el-tab-pane>
+      <el-tab-pane :label="$t('execution.datasets.fixtures')" name="fixtures">
+        <el-alert :title="$t('execution.datasets.fixtureBoundary')" type="info" :closable="false" class="matrix-alert" />
+        <el-form :inline="true" class="fixture-filter">
+          <el-form-item :label="$t('execution.datasets.projectId')"><el-input-number v-model="fixtureFilters.project" :min="1" :controls="false" clearable /></el-form-item>
+          <el-form-item :label="$t('execution.datasets.fixtureStatus')">
+            <el-select v-model="fixtureFilters.status" clearable :placeholder="$t('execution.datasets.allFixtureStatuses')">
+              <el-option v-for="status in fixtureStatuses" :key="status" :label="fixtureStatusLabel(status)" :value="status" />
+            </el-select>
+          </el-form-item>
+          <el-button type="primary" @click="changeFixtureFilters">{{ $t('common.search') }}</el-button>
+        </el-form>
+        <el-alert v-if="fixturesLoadError" type="error" :title="$t('execution.datasets.loadFixturesFailed')" show-icon :closable="false">
+          <el-button link type="primary" @click="loadFixtures">{{ $t('execution.datasets.retry') }}</el-button>
+        </el-alert>
+        <el-table :data="fixtures" v-loading="fixturesLoading" row-key="id">
+          <el-table-column prop="run_id" :label="$t('execution.datasets.runId')" min-width="160" />
+          <el-table-column :label="$t('execution.datasets.dataset')" min-width="150"><template #default="{ row }">{{ datasetName(row.dataset) }}</template></el-table-column>
+          <el-table-column prop="project" :label="$t('execution.datasets.project')" width="90" />
+          <el-table-column :label="$t('execution.datasets.fixtureStatus')" width="150"><template #default="{ row }">{{ fixtureStatusLabel(row.status) }}</template></el-table-column>
+          <el-table-column :label="$t('execution.datasets.references')" min-width="260"><template #default="{ row }">{{ formatReferences(row.references) }}</template></el-table-column>
+          <el-table-column :label="$t('execution.datasets.actions')" width="170" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.cleanup_required && ['created', 'skipped'].includes(row.status)"
+                link
+                type="warning"
+                :loading="cleanupSavingId === row.id"
+                @click="confirmFixtureCleanup(row)"
+              >{{ $t('execution.datasets.confirmCleanup') }}</el-button>
+              <span v-else>{{ row.cleanup_required ? $t('execution.datasets.confirmationUnavailable') : $t('execution.datasets.noCleanupPending') }}</span>
+            </template>
+          </el-table-column>
+          <template #empty><el-empty :description="fixturesLoading ? '' : $t('execution.datasets.noFixtures')" /></template>
+        </el-table>
+        <div class="pagination">
+          <el-pagination
+            :current-page="fixturePagination.page"
+            :page-size="fixturePagination.pageSize"
+            :page-sizes="[10, 20, 50, 100]"
+            :total="fixturePagination.total"
+            layout="total, sizes, prev, pager, next, jumper"
+            @current-change="changeFixturePage"
+            @size-change="changeFixturePageSize"
+          />
+        </div>
       </el-tab-pane>
       <el-tab-pane :label="$t('execution.datasets.plugins')" name="plugins">
         <el-card shadow="never"><el-table :data="plugins" v-loading="pluginsLoading">
@@ -94,14 +153,31 @@
         </div>
       </el-tab-pane>
     </el-tabs>
-    <el-dialog v-model="dialogVisible" :title="$t('execution.datasets.create')" width="560px">
+    <el-dialog v-model="dialogVisible" :title="editingDataset ? $t('execution.datasets.editDataset') : $t('execution.datasets.create')" width="560px">
       <el-form :model="form" label-width="120px">
         <el-form-item :label="$t('execution.datasets.name')"><el-input v-model="form.name" /></el-form-item>
-        <el-form-item :label="$t('execution.datasets.projectId')"><el-input-number v-model="form.project" :min="1" :controls="false" /></el-form-item>
-        <el-form-item :label="$t('execution.datasets.matrix')"><el-input v-model="form.matrix_text" type="textarea" :rows="5" placeholder='{"browser":["chrome","firefox"]}' /></el-form-item>
-        <el-form-item :label="$t('execution.datasets.secretRefs')"><el-input v-model="form.secret_refs_text" placeholder="ENV_SECRET_NAME,OTHER_SECRET" /></el-form-item>
+        <el-form-item :label="$t('execution.datasets.projectId')"><el-input-number v-model="form.project" :min="1" :controls="false" :disabled="Boolean(editingDataset)" /></el-form-item>
+        <el-form-item v-if="!editingDataset" :label="$t('execution.datasets.matrix')"><el-input v-model="form.matrix_text" type="textarea" :rows="5" placeholder='{"browser":["chrome","firefox"]}' /></el-form-item>
+        <el-form-item v-if="!editingDataset" :label="$t('execution.datasets.secretRefs')"><el-input v-model="form.secret_refs_text" :placeholder="$t('execution.datasets.secretRefsHint')" /></el-form-item>
+        <el-form-item :label="$t('execution.datasets.expiresAt')"><el-date-picker v-model="form.expires_at" type="datetime" clearable :placeholder="$t('execution.datasets.noExpiry')" /></el-form-item>
       </el-form>
-      <template #footer><el-button @click="dialogVisible = false">{{ $t('common.cancel') }}</el-button><el-button type="primary" :loading="saving" @click="createDataset">{{ $t('common.save') }}</el-button></template>
+      <template #footer><el-button @click="dialogVisible = false">{{ $t('common.cancel') }}</el-button><el-button type="primary" :loading="saving" @click="saveDataset">{{ $t('common.save') }}</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="fixtureDialogVisible" :title="$t('execution.datasets.prepareFixture')" width="620px" destroy-on-close>
+      <el-form label-position="top">
+        <el-form-item :label="$t('execution.datasets.projectId')" required><el-input-number v-model="fixtureForm.project" :min="1" :controls="false" /></el-form-item>
+        <el-form-item :label="$t('execution.datasets.dataset')">
+          <el-select v-model="fixtureForm.dataset" filterable clearable :loading="datasetOptionsLoading" @change="onFixtureDatasetChange">
+            <el-option v-for="item in datasetOptions.filter(dataset => dataset.enabled && !dataset.is_expired)" :key="item.id" :label="`${item.name} (#${item.id})`" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$t('execution.datasets.runId')" required><el-input v-model="fixtureForm.run_id" maxlength="128" /></el-form-item>
+        <el-form-item :label="$t('execution.datasets.references')"><el-input v-model="fixtureForm.referencesText" type="textarea" :rows="6" spellcheck="false" placeholder='{"users":["user-123"]}' /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="fixtureDialogVisible = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="fixtureSaving" @click="prepareFixture">{{ $t('execution.datasets.prepareFixture') }}</el-button>
+      </template>
     </el-dialog>
     <el-dialog v-model="matrixDialogVisible" :title="editingMatrix ? $t('execution.datasets.editMatrix') : $t('execution.datasets.createMatrix')" width="680px" destroy-on-close>
       <el-form label-position="top">
@@ -124,7 +200,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import {
@@ -133,8 +209,12 @@ import {
   deleteExecutionDataMatrix,
   listExecutionDataMatrices,
   listExecutionDatasets,
+  listExecutionFixtures,
   listExecutionPlugins,
+  prepareExecutionFixture,
+  confirmExecutionFixtureCleanup,
   updateExecutionDataMatrix,
+  updateExecutionDataset,
 } from '@/api/executions'
 
 const { t } = useI18n()
@@ -143,8 +223,19 @@ const datasetsLoading = ref(false)
 const pluginsLoading = ref(false)
 const saving = ref(false)
 const dialogVisible = ref(false)
+const editingDataset = ref(null)
 const datasets = ref([])
 const plugins = ref([])
+const fixtures = ref([])
+const fixturesLoading = ref(false)
+const fixturesLoadError = ref(false)
+const fixturePagination = ref({ page: 1, pageSize: 20, total: 0 })
+const fixtureFilters = reactive({ project: null, status: '' })
+const fixtureStatuses = ['created', 'cleaning', 'cleaned', 'skipped', 'failed', 'confirmed']
+const cleanupTarget = ref(null)
+const fixtureSaving = ref(false)
+const fixtureDialogVisible = ref(false)
+const cleanupSavingId = ref(null)
 const datasetPagination = ref({ page: 1, pageSize: 20, total: 0 })
 const pluginPagination = ref({ page: 1, pageSize: 20, total: 0 })
 const matrixPagination = ref({ page: 1, pageSize: 20, total: 0 })
@@ -165,7 +256,9 @@ let matrixRequestId = 0
 let datasetRequestId = 0
 let datasetOptionsRequestId = 0
 let pluginRequestId = 0
-const form = ref({ name: '', project: null, matrix_text: '{}', secret_refs_text: '' })
+let fixtureRequestId = 0
+const form = ref({ name: '', project: null, matrix_text: '{}', secret_refs_text: '', expires_at: null })
+const fixtureForm = ref({ project: null, dataset: null, run_id: '', referencesText: '{}' })
 
 const pageData = response => {
   const data = response.data || {}
@@ -202,6 +295,78 @@ const loadDatasets = async () => {
   }
 }
 
+const loadFixtures = async () => {
+  const requestId = ++fixtureRequestId
+  const filterSnapshot = { project: fixtureFilters.project, status: fixtureFilters.status }
+  const pageSize = fixturePagination.value.pageSize
+  let page = fixturePagination.value.page
+  const isCurrent = expectedPage => requestId === fixtureRequestId
+    && String(fixtureFilters.project ?? '') === String(filterSnapshot.project ?? '')
+    && fixtureFilters.status === filterSnapshot.status
+    && fixturePagination.value.pageSize === pageSize
+    && fixturePagination.value.page === expectedPage
+  const fetchPage = currentPage => {
+    const params = { page: currentPage, page_size: pageSize, ordering: '-created_at,-id' }
+    if (filterSnapshot.project != null && filterSnapshot.project !== '') params.project = filterSnapshot.project
+    if (filterSnapshot.status) params.status = filterSnapshot.status
+    return listExecutionFixtures(params)
+  }
+
+  fixtures.value = []
+  if (page === 1) fixturePagination.value.total = 0
+  fixturesLoadError.value = false
+  fixturesLoading.value = true
+  try {
+    let response
+    try {
+      response = await fetchPage(page)
+    } catch (error) {
+      // DRF returns 404 when the last pending row on a later page is confirmed.
+      if (!isCurrent(page) || page === 1 || error.response?.status !== 404) throw error
+      page = 1
+      fixturePagination.value.page = page
+      response = await fetchPage(page)
+    }
+    if (!isCurrent(page)) return
+    let { results, total } = pageData(response)
+    const lastPage = Math.max(1, Math.ceil(total / pageSize))
+    if (page > lastPage) {
+      page = lastPage
+      fixturePagination.value.page = page
+      response = await fetchPage(page)
+      if (!isCurrent(page)) return
+      const lastPageData = pageData(response)
+      results = lastPageData.results
+      total = lastPageData.total
+    }
+    fixtures.value = results
+    fixturePagination.value.total = total
+  } catch (error) {
+    if (isCurrent(page)) {
+      fixturesLoadError.value = true
+      ElMessage.error(error.response?.data?.detail || t('execution.datasets.loadFixturesFailed'))
+    }
+  } finally {
+    if (requestId === fixtureRequestId) fixturesLoading.value = false
+  }
+}
+
+const changeFixturePage = page => {
+  if (page === fixturePagination.value.page) return
+  fixturePagination.value.page = page
+  return loadFixtures()
+}
+const changeFixturePageSize = pageSize => {
+  if (pageSize === fixturePagination.value.pageSize) return
+  fixturePagination.value.pageSize = pageSize
+  fixturePagination.value.page = 1
+  return loadFixtures()
+}
+const changeFixtureFilters = () => {
+  fixturePagination.value.page = 1
+  return loadFixtures()
+}
+
 const loadPlugins = async () => {
   const requestId = ++pluginRequestId
   const pageSize = pluginPagination.value.pageSize
@@ -235,7 +400,21 @@ const changeDatasetPage = page => { if (page === datasetPagination.value.page) r
 const changeDatasetPageSize = pageSize => { datasetPagination.value.pageSize = pageSize; datasetPagination.value.page = 1; loadDatasets() }
 const changePluginPage = page => { if (page === pluginPagination.value.page) return; pluginPagination.value.page = page; loadPlugins() }
 const changePluginPageSize = pageSize => { pluginPagination.value.pageSize = pageSize; pluginPagination.value.page = 1; loadPlugins() }
-const datasetName = id => datasetOptions.value.find(item => Number(item.id) === Number(id))?.name || `#${id}`
+const datasetName = id => id == null ? t('execution.datasets.dataset') : datasetOptions.value.find(item => Number(item.id) === Number(id))?.name || `#${id}`
+const formatDate = value => {
+  if (!value) return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString()
+}
+const formatReferences = value => JSON.stringify(value || {})
+const fixtureStatusLabel = status => ({
+  created: t('execution.datasets.statusCreated'),
+  cleaning: t('execution.datasets.statusCleaning'),
+  cleaned: t('execution.datasets.statusCleaned'),
+  skipped: t('execution.datasets.statusSkipped'),
+  failed: t('execution.datasets.statusFailed'),
+  confirmed: t('execution.datasets.statusConfirmed'),
+})[status] || '—'
 const ensureDatasetOption = id => {
   if (id == null || datasetOptions.value.some(item => Number(item.id) === Number(id))) return
   datasetOptions.value = [...datasetOptions.value, { id, name: t('execution.datasets.dataset') }]
@@ -394,22 +573,131 @@ const removeMatrix = async row => {
 }
 const handleTabChange = name => {
   if (name === 'matrices') loadDatasetOptions().then(loaded => loaded && loadMatrices())
+  if (name === 'fixtures') loadFixtures()
 }
-const load = () => Promise.all([loadDatasets(), loadPlugins(), loadDatasetOptions()])
-const createDataset = async () => {
+const load = () => Promise.all([loadDatasets(), loadPlugins(), loadDatasetOptions(), loadFixtures()])
+const openDatasetCreate = () => {
+  editingDataset.value = null
+  form.value = { name: '', project: null, matrix_text: '{}', secret_refs_text: '', expires_at: null }
+  dialogVisible.value = true
+}
+const editDataset = row => {
+  editingDataset.value = row.id
+  form.value = {
+    name: row.name,
+    project: row.project,
+    matrix_text: '{}',
+    secret_refs_text: '',
+    expires_at: row.expires_at ? new Date(row.expires_at) : null,
+  }
+  dialogVisible.value = true
+}
+const saveDataset = async () => {
+  if (!form.value.name.trim() || !form.value.project) {
+    ElMessage.warning(t('execution.datasets.datasetRequired'))
+    return
+  }
   saving.value = true
   try {
-    await createExecutionDataset({
-      name: form.value.name,
-      project: form.value.project,
-      matrix: JSON.parse(form.value.matrix_text || '{}'),
-      secret_refs: form.value.secret_refs_text.split(',').map(item => item.trim()).filter(Boolean),
-    })
+    if (editingDataset.value) {
+      await updateExecutionDataset(editingDataset.value, {
+        name: form.value.name.trim(),
+        expires_at: form.value.expires_at || null,
+      })
+    } else {
+      await createExecutionDataset({
+        name: form.value.name.trim(),
+        project: form.value.project,
+        matrix: JSON.parse(form.value.matrix_text || '{}'),
+        secret_refs: form.value.secret_refs_text.split(',').map(item => item.trim()).filter(Boolean),
+        expires_at: form.value.expires_at || null,
+      })
+    }
     dialogVisible.value = false
-    form.value = { name: '', project: null, matrix_text: '{}', secret_refs_text: '' }
-    await loadDatasets()
-    ElMessage.success('保存成功')
-  } catch (error) { ElMessage.error(error.response?.data?.detail || '保存失败') } finally { saving.value = false }
+    await Promise.all([loadDatasets(), loadDatasetOptions()])
+    ElMessage.success(t('execution.datasets.datasetSaved'))
+  } catch (error) {
+    const detail = error.response?.data?.detail || error.message || t('execution.datasets.saveDatasetFailed')
+    ElMessage.error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+  } finally {
+    saving.value = false
+  }
+}
+const openFixtureCreate = async datasetId => {
+  if (!datasetOptions.value.length) await loadDatasetOptions()
+  const selected = datasetOptions.value.find(item => Number(item.id) === Number(datasetId))
+    || datasets.value.find(item => Number(item.id) === Number(datasetId))
+  fixtureForm.value = {
+    project: selected?.project ?? null,
+    dataset: selected?.id ?? null,
+    run_id: '',
+    referencesText: '{}',
+  }
+  fixtureDialogVisible.value = true
+}
+const onFixtureDatasetChange = datasetId => {
+  const selected = datasetOptions.value.find(item => Number(item.id) === Number(datasetId))
+  fixtureForm.value.project = selected?.project ?? null
+}
+const prepareFixture = async () => {
+  let references
+  try {
+    references = JSON.parse(fixtureForm.value.referencesText || '{}')
+    if (!references || typeof references !== 'object' || Array.isArray(references)) throw new Error(t('execution.datasets.referencesMustBeObject'))
+  } catch (error) {
+    ElMessage.error(error.message || t('execution.datasets.invalidReferencesJson'))
+    return
+  }
+  if (!fixtureForm.value.project || !fixtureForm.value.run_id.trim()) {
+    ElMessage.warning(t('execution.datasets.fixtureRequired'))
+    return
+  }
+  fixtureSaving.value = true
+  try {
+    await prepareExecutionFixture({
+      project: fixtureForm.value.project,
+      dataset: fixtureForm.value.dataset || null,
+      run_id: fixtureForm.value.run_id.trim(),
+      references,
+    })
+    fixtureDialogVisible.value = false
+    await loadFixtures()
+    ElMessage.success(t('execution.datasets.fixturePrepared'))
+  } catch (error) {
+    const detail = error.response?.data?.detail || error.message || t('execution.datasets.prepareFixtureFailed')
+    ElMessage.error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+  } finally {
+    fixtureSaving.value = false
+  }
+}
+const confirmFixtureCleanup = async row => {
+  if (cleanupTarget.value || cleanupSavingId.value !== null || !row?.id
+    || !row.cleanup_required || !['created', 'skipped'].includes(row.status)) return
+  const target = { id: row.id, references: { ...(row.references || {}) } }
+  cleanupTarget.value = target
+  try {
+    await ElMessageBox.confirm(
+      t('execution.datasets.confirmCleanupPrompt', { references: formatReferences(target.references) }),
+      t('common.confirm'),
+      { type: 'warning', confirmButtonText: t('execution.datasets.confirmCleanup') },
+    )
+    if (cleanupTarget.value?.id !== target.id) return
+    cleanupSavingId.value = target.id
+    await confirmExecutionFixtureCleanup(target.id, { confirmed: true, references: target.references })
+    if (cleanupTarget.value?.id !== target.id) return
+    await loadFixtures()
+    ElMessage.success(t('execution.datasets.cleanupRecorded'))
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close' && cleanupTarget.value?.id === target.id) {
+      const detail = error.response?.data?.detail || error.message || t('execution.datasets.cleanupFailed')
+      ElMessage.error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+    }
+  } finally {
+    if (cleanupTarget.value?.id === target.id) {
+      cleanupTarget.value = null
+      cleanupSavingId.value = null
+    }
+  }
 }
 onMounted(load)
 </script>

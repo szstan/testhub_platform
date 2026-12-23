@@ -1,6 +1,7 @@
 """Short-lived, token-fenced leases for explicitly enabled APP recording."""
 
 from django.db import transaction
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -12,6 +13,14 @@ from ..execution_admission import DeviceExecutionBusy, assert_device_execution_i
 from ..execution_dispatch import execution_user_matches
 from ..models import AppDevice
 from ..serializers import AppDeviceSerializer
+from ..openapi import (
+    AppOpenApiErrorSerializer,
+    RecorderLeaseAcquireRequestSerializer,
+    RecorderLeaseAcquireResponseSerializer,
+    RecorderLeaseDeleteBodyAutoSchema,
+    RecorderLeaseReleaseRequestSerializer,
+    RecorderLeaseReleaseResponseSerializer,
+)
 
 
 RECORDER_LEASE_SECONDS = 90
@@ -25,8 +34,19 @@ def _identity_valid(request):
 class RecorderLeaseView(APIView):
     """Acquire/release one short recorder lease without affecting other sessions."""
 
+    schema = RecorderLeaseDeleteBodyAutoSchema()
     permission_classes = (IsAuthenticated,)
 
+    @extend_schema(
+        operation_id='app_device_recorder_lease_acquire',
+        request=RecorderLeaseAcquireRequestSerializer,
+        responses={
+            201: RecorderLeaseAcquireResponseSerializer,
+            403: AppOpenApiErrorSerializer,
+            404: AppOpenApiErrorSerializer,
+            409: AppOpenApiErrorSerializer,
+        },
+    )
     def post(self, request, device_id):
         if not _identity_valid(request):
             return Response({'detail': '登录账号已变化，请重新打开录制器'}, status=status.HTTP_403_FORBIDDEN)
@@ -52,6 +72,16 @@ class RecorderLeaseView(APIView):
             'lease_seconds': granted_lease_seconds,
         }, status=status.HTTP_201_CREATED)
 
+    @extend_schema(
+        operation_id='app_device_recorder_lease_release',
+        request=RecorderLeaseReleaseRequestSerializer,
+        responses={
+            200: RecorderLeaseReleaseResponseSerializer,
+            403: AppOpenApiErrorSerializer,
+            404: AppOpenApiErrorSerializer,
+            409: AppOpenApiErrorSerializer,
+        },
+    )
     def delete(self, request, device_id):
         if not _identity_valid(request):
             return Response({'detail': '登录账号已变化，请重新打开录制器'}, status=status.HTTP_403_FORBIDDEN)

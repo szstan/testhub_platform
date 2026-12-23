@@ -6,6 +6,7 @@ from apps.testcases.models import TestCase
 
 class TestSuite(models.Model):
     """测试套件"""
+    __test__ = False
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='testsuites')
     name = models.CharField(max_length=200, verbose_name='套件名称')
     description = models.TextField(blank=True, verbose_name='套件描述')
@@ -22,6 +23,7 @@ class TestSuite(models.Model):
 
 class TestSuiteCase(models.Model):
     """测试套件用例关联"""
+    __test__ = False
     testsuite = models.ForeignKey(TestSuite, on_delete=models.CASCADE)
     testcase = models.ForeignKey(TestCase, on_delete=models.CASCADE)
     order = models.PositiveIntegerField(default=0, verbose_name='执行顺序')

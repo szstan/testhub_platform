@@ -144,8 +144,20 @@ class TestOwnedForceStop(unittest.TestCase):
         self.assertEqual(events[terminal_index][1]['process_pid'], execution.process_pid)
         self.assertLess(terminal_index, push_index)
         self.assertEqual(events[push_index][1]['status'], 'STOPPED')
+        self.assertIn('强制', message)
+        self.assertEqual(events[push_index][1]['message'], message)
         self.assertTrue(events[push_index][1]['finished'])
         push.assert_called_once()
+
+    def test_graceful_stop_without_escalation_reports_normal_stop(self):
+        execution = FakeExecution()
+        process = _worker()
+        with self._patch_stop(execution, process, [], empty=True) as (push, signals, _empty, _signal):
+            ok, message = executor.stop_execution(execution, graceful=True)
+        self.assertTrue(ok, message)
+        self.assertEqual(signals, [(process.pid, False)])
+        self.assertIn('优雅', message)
+        self.assertEqual(push.call_args.args[1]['message'], message)
 
     def test_graceful_timeout_escalates_only_the_owned_group(self):
         execution = FakeExecution()

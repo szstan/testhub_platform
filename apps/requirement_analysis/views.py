@@ -9,7 +9,8 @@ from rest_framework import viewsets, status
 from django.conf import settings  # Added import
 from django.core import signing
 from rest_framework.decorators import action, api_view, permission_classes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework.response import Response
 from rest_framework.renderers import BaseRenderer
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
@@ -56,6 +57,14 @@ from .permissions import (
     GenerationTaskPermission, user_can_write_project, user_can_write_document,
 )
 from .document_limits import document_limit
+from .openapi import (
+    AnalyzeTextRequestSerializer,
+    ConfigStatusResponseSerializer,
+    ErrorResponseSerializer,
+    RequirementAnalysisSubmissionResponseSerializer,
+    RequirementDocumentUploadRequestSerializer,
+    UploadAndAnalyzeValidationErrorSerializer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -714,6 +723,15 @@ class AnalysisTaskViewSet(viewsets.ReadOnlyModelViewSet):
         })
 
 
+@extend_schema(
+    request=RequirementDocumentUploadRequestSerializer,
+    responses={
+        202: RequirementAnalysisSubmissionResponseSerializer,
+        400: UploadAndAnalyzeValidationErrorSerializer,
+        403: ErrorResponseSerializer,
+        500: ErrorResponseSerializer,
+    },
+)
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def upload_and_analyze(request):
@@ -813,6 +831,15 @@ def upload_and_analyze(request):
         return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
+@extend_schema(
+    request=AnalyzeTextRequestSerializer,
+    responses={
+        202: RequirementAnalysisSubmissionResponseSerializer,
+        400: ErrorResponseSerializer,
+        403: ErrorResponseSerializer,
+        500: ErrorResponseSerializer,
+    },
+)
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def analyze_text(request):
@@ -1754,6 +1781,26 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @extend_schema(
+        parameters=[OpenApiParameter(
+            'ticket', OpenApiTypes.STR, OpenApiParameter.QUERY, required=False,
+            description='EventSource 用的一次性 SSE 票据；有效期 60 秒，并绑定用户和任务。',
+        )],
+        responses={
+            (200, 'text/event-stream'): OpenApiResponse(
+                response=OpenApiTypes.STR,
+                description=(
+                    'SSE frames carry JSON data events: status/progress, content, '
+                    'review_content, final_content, and done; keep-alive comments '
+                    'and terminal error events may also occur.'
+                ),
+            ),
+            401: ErrorResponseSerializer,
+            403: ErrorResponseSerializer,
+            404: ErrorResponseSerializer,
+            500: ErrorResponseSerializer,
+        },
+    )
     @action(
         detail=True,
         methods=['get'],
@@ -2721,6 +2768,10 @@ class ConfigStatusViewSet(viewsets.ViewSet):
     """配置状态检查视图集"""
     permission_classes = []  # 允许未认证用户访问
 
+    @extend_schema(responses={
+        200: ConfigStatusResponseSerializer,
+        500: ErrorResponseSerializer,
+    })
     @action(detail=False, methods=['get'])
     def check(self, request):
         """Check configuration readiness using the same selection rules as generate."""

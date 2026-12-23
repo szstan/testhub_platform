@@ -14,6 +14,7 @@ from channels.layers import get_channel_layer
 from apps.core.cancellation import combine_cancel_checks
 from apps.core.http_transport import guarded_post
 from apps.core.scheduler import ScheduleLeaseHeartbeat, load_claimed_task
+from .executors.test_executor import AppExecutionAccessDenied
 
 
 logger = logging.getLogger(__name__)
@@ -92,6 +93,8 @@ def _safe_app_error_message(error):
         return '测试进程无法确认退出，设备占用已保留；请检查执行进程'
     if isinstance(error, AppTestTimeoutError):
         return 'APP测试用例超过执行时限，工作进程已停止'
+    if isinstance(error, AppExecutionAccessDenied):
+        return '执行权限已失效，请检查项目成员资格和用例访问权限'
     if isinstance(error, DeviceLeaseError):
         return '设备租约已失效，请重新获取租约后重试'
     if isinstance(error, AppTestWorkerError):
@@ -590,6 +593,7 @@ def execute_app_test_task(
     worker_claimed = False
     unsafe_termination = False
     case_timed_out = False
+    access_denied = False
     diagnostic_requested = step_index is not None or expected_case_updated_at is not None
     pre_dispatch_diagnostic_failure = False
     device_io_admitted = False
@@ -795,6 +799,7 @@ def execute_app_test_task(
     except AppTestExecution.DoesNotExist:
         logger.error("APP execution record not found")
     except Exception as e:
+        access_denied = isinstance(e, AppExecutionAccessDenied)
         pre_dispatch_diagnostic_failure = diagnostic_requested and not device_io_admitted
         safe_error = _safe_app_error_message(e)
         logger.error("APP test execution failed (error_type=%s)", type(e).__name__)
@@ -823,7 +828,7 @@ def execute_app_test_task(
                     finished_at=execution.finished_at,
                     result=None,
                 )
-                if not case_timed_out:
+                if not case_timed_out and not access_denied:
                     try:
                         report_executor = AppTestExecutor()
                         report_executor._generate_allure_report(execution_id=execution_id)
@@ -850,9 +855,8 @@ def execute_app_test_task(
             heartbeat.stop()
         if release_device_lease and not unsafe_termination and device and execution and execution.user:
             should_release = bool(scheduled_task_id) or (
-                case_timed_out and execution.release_device_lease_on_stop
-            ) or (
-                pre_dispatch_diagnostic_failure and execution.release_device_lease_on_stop
+                (case_timed_out or access_denied or pre_dispatch_diagnostic_failure)
+                and execution.release_device_lease_on_stop
             ) or (
                 worker_claimed and AppTestExecution.objects.filter(
                     pk=execution.pk, stop_requested=True
@@ -929,6 +933,7 @@ def execute_app_suite_task(
     worker_claimed = False
     unsafe_termination = False
     case_timed_out = False
+    access_denied = False
     original_worker_cwd = os.getcwd()
 
     try:
@@ -1162,7 +1167,7 @@ def execute_app_suite_task(
                 )
 
             except Exception as e:
-                if isinstance(e, AppTestProcessTerminationError):
+                if isinstance(e, (AppTestProcessTerminationError, AppExecutionAccessDenied)):
                     raise
                 case_timed_out = case_timed_out or isinstance(e, AppTestTimeoutError)
                 _clear_stopped_executor_action(executor, execution.pk)
@@ -1236,6 +1241,7 @@ def execute_app_suite_task(
 
     except Exception as e:
         safe_error = _safe_app_error_message(e)
+        access_denied = isinstance(e, AppExecutionAccessDenied)
         logger.error("APP execution batch failed (error_type=%s)", type(e).__name__)
         unsafe_termination = isinstance(e, AppTestProcessTerminationError)
         if unsafe_termination:
@@ -1256,6 +1262,9 @@ def execute_app_suite_task(
                 finished_at=settled.finished_at,
                 result=None,
             )
+        if access_denied and settled_ids and suite_id is not None and suite is None:
+            # Access can expire during the initial claim, before the suite is loaded.
+            suite = AppTestSuite.objects.filter(pk=suite_id).first()
         if suite and settled_ids and not unsafe_termination:
             suite.execution_status = 'error'
             suite.execution_result = None
@@ -1286,7 +1295,7 @@ def execute_app_suite_task(
             heartbeat.stop()
         if release_device_lease and not unsafe_termination and device and user:
             should_release = bool(scheduled_task_id) or (
-                case_timed_out and any(item.release_device_lease_on_stop for item in executions)
+                (case_timed_out or access_denied) and any(item.release_device_lease_on_stop for item in executions)
             ) or (
                 worker_claimed and AppTestExecution.objects.filter(
                     pk__in=[item.pk for item in executions], stop_requested=True

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """APP自动化仪表盘视图"""
+from drf_spectacular.utils import extend_schema
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -17,6 +18,7 @@ from ..models import (
 )
 from ..access import scope_executions, scope_test_cases
 from ..serializers import AppTestExecutionSerializer
+from ..openapi import AppDashboardErrorResponseSerializer, AppDashboardStatisticsResponseSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +27,10 @@ class AppDashboardViewSet(viewsets.ViewSet):
     """APP自动化测试Dashboard"""
     permission_classes = [IsAuthenticated]
     
+    @extend_schema(
+        operation_id='app_dashboard_statistics',
+        responses={200: AppDashboardStatisticsResponseSerializer, 500: AppDashboardErrorResponseSerializer},
+    )
     @action(detail=False, methods=['get'])
     def statistics(self, request):
         """获取统计数据"""

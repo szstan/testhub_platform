@@ -1,3 +1,4 @@
+from drf_spectacular.utils import extend_schema_field, inline_serializer
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.db import models, transaction
@@ -92,6 +93,11 @@ class ApiCollectionSerializer(serializers.ModelSerializer):
     def get_children(self, obj):
         children = obj.children.all()
         return ApiCollectionSerializer(children, many=True).data
+
+
+ApiCollectionSerializer.get_children = extend_schema_field(
+    ApiCollectionSerializer(many=True),
+)(ApiCollectionSerializer.get_children)
 
 
 class ApiRequestSerializer(serializers.ModelSerializer):
@@ -203,6 +209,12 @@ class TestSuiteSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['created_at', 'updated_at']
 
+    @extend_schema_field(inline_serializer('ApiTestSuiteCaseSummary', many=True, fields={
+        'id': serializers.IntegerField(),
+        'test_case': serializers.DictField(),
+        'order': serializers.IntegerField(),
+        'enabled': serializers.BooleanField(),
+    }))
     def get_suite_cases(self, obj):
         from .case_serializers import TestSuiteCaseSerializer
         return TestSuiteCaseSerializer(obj.suite_cases.select_related('test_case').all(), many=True).data

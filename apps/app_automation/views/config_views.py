@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """APP自动化配置管理视图"""
+from drf_spectacular.utils import extend_schema
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -9,6 +10,13 @@ import logging
 from ..models import AppTestConfig
 from ..access import is_app_admin
 from ..serializers import AppTestConfigSerializer
+from ..openapi import (
+    AppConfigCurrentResponseSerializer,
+    AppConfigErrorResponseSerializer,
+    AppConfigSaveRequestSerializer,
+    AppConfigSaveResponseSerializer,
+    AppConfigValidationErrorResponseSerializer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +25,10 @@ class AppConfigViewSet(viewsets.ViewSet):
     """APP测试配置视图集"""
     permission_classes = [IsAuthenticated]
     
+    @extend_schema(
+        operation_id='app_config_current',
+        responses={200: AppConfigCurrentResponseSerializer, 500: AppConfigErrorResponseSerializer},
+    )
     @action(detail=False, methods=['get'])
     def current(self, request):
         """获取当前配置"""
@@ -39,6 +51,16 @@ class AppConfigViewSet(viewsets.ViewSet):
                 'message': f'获取配置失败: {str(e)}'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
+    @extend_schema(
+        operation_id='app_config_save',
+        request=AppConfigSaveRequestSerializer,
+        responses={
+            200: AppConfigSaveResponseSerializer,
+            400: AppConfigValidationErrorResponseSerializer,
+            403: AppConfigErrorResponseSerializer,
+            500: AppConfigErrorResponseSerializer,
+        },
+    )
     @action(detail=False, methods=['post'])
     def save(self, request):
         """保存配置"""

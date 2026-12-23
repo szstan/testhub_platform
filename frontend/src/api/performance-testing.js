@@ -174,6 +174,9 @@ export function setBaselineFromExecution(data) {
 export function compareWithBaseline(params) {
   return request({ url: '/perf-testing/baselines/compare/', method: 'get', params })
 }
+export function getPerfRegressionWindows(id) {
+  return request({ url: `/perf-testing/executions/${id}/regression-windows/`, method: 'get' })
+}
 
 // ==================== 数据文件 / 脚本文件 ====================
 // CSV 参数化数据与 JMeter .jmx 脚本共用同一套文件管理接口，用 file_type 区分。

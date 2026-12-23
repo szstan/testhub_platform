@@ -845,6 +845,7 @@ export default {
       customParentHint: 'Click the "Expand" button on the left to view and edit sub-steps. Changes only affect the current case.',
       variableHint: 'Supported variables: ',
       variableHintShort: 'Supported variables: ',
+      optionalImageClick: 'Click only if present (missing templates and recognition errors still fail)',
       logicImageExistsClick: 'Logic: First detect image A; if it exists, click A; otherwise click B.',
       logicImageExistsClickChain: 'Logic: If image A exists, click A then click B; otherwise click B directly.',
       logicForeachAssert: 'Logic: Click first, then assert.',
@@ -1225,6 +1226,8 @@ export default {
       fetchReportFailed: 'Failed to fetch report',
       deleteSuiteConfirm: 'Are you sure to delete suite "{name}"? This action cannot be undone.',
       loadCaseFailed: 'Failed to load case reports',
+      loadProjectsFailed: 'Could not load APP projects. Please retry.',
+      retryLoad: 'Retry loading',
       noAllureReportForRecord: 'This record has no Allure report',
       deleteCaseConfirm: 'Are you sure to delete this execution report?'
     },

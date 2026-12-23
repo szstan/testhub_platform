@@ -215,11 +215,7 @@ class JmeterEngine(BaseEngine):
             self._validate_jmx(jmx_path)
             self.jmx_path = jmx_path
         else:
-            jmx_text = build_jmx({
-                'load_config': self.load_config,
-                'variables': self.variables,
-                'steps': self.steps,
-            })
+            jmx_text = build_jmx(self.snapshot)
             self.jmx_path = os.path.join(self.work_dir, 'plan.jmx')
             with open(self.jmx_path, 'w', encoding='utf-8') as f:
                 f.write(jmx_text)
@@ -291,6 +287,8 @@ class JmeterEngine(BaseEngine):
                 self._emit_sample()
                 self._win_reset()
             self._duration = time.time() - self._start_ts if self._start_ts else 0.0
+        if not self._stopping and (proc.returncode != 0 or not self._global_total):
+            raise EngineError(f'JMeter 执行异常或未采集到请求（退出码 {proc.returncode}）')
 
     def _read_new_rows(self):
         if not self.jtl_path or not os.path.exists(self.jtl_path):
@@ -343,8 +341,11 @@ class JmeterEngine(BaseEngine):
             self._stop_reason = '收到停止指令'
         if self._proc is not None and self._proc.poll() is None:
             try:
-                self._proc.terminate()
-            except Exception:  # noqa: BLE001
+                if graceful:
+                    self._proc.terminate()
+                else:
+                    self._proc.kill()
+            except ProcessLookupError:
                 pass
 
     def collect(self):
@@ -362,11 +363,7 @@ def debug_run(snapshot, max_steps=50):
     返回结构与内置引擎调试对齐（steps 带 success 字段），便于前端调试弹窗复用同一套渲染。
     """
     try:
-        jmx_text = build_jmx({
-            'load_config': snapshot.get('load_config') or {},
-            'variables': snapshot.get('variables') or [],
-            'steps': snapshot.get('steps') or [],
-        })
+        jmx_text = build_jmx(snapshot)
         ET.fromstring(jmx_text)  # 校验 XML 良构
         steps = []
         for s in (snapshot.get('steps') or [])[:max_steps]:

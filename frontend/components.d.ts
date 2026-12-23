@@ -8,7 +8,10 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    CopyDocument: typeof import('@element-plus/icons-vue')['CopyDocument']
     DataFactorySelector: typeof import('./src/components/DataFactorySelector.vue')['default']
+    DocumentCopy: typeof import('@element-plus/icons-vue')['DocumentCopy']
+    Download: typeof import('@element-plus/icons-vue')['Download']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElAside: typeof import('element-plus/es')['ElAside']
     ElAvatar: typeof import('element-plus/es')['ElAvatar']
@@ -71,8 +74,12 @@ declare module 'vue' {
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
     ElTree: typeof import('element-plus/es')['ElTree']
     ElUpload: typeof import('element-plus/es')['ElUpload']
+    Plus: typeof import('@element-plus/icons-vue')['Plus']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    Search: typeof import('@element-plus/icons-vue')['Search']
+    Setting: typeof import('@element-plus/icons-vue')['Setting']
+    UploadFilled: typeof import('@element-plus/icons-vue')['UploadFilled']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

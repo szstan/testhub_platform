@@ -71,7 +71,51 @@ export default {
     mapFirstHint: 'Save the project mapping before choosing its owner and defects.',
     noWritableProjects: 'No writable projects. Create a project or ask its owner for write access.',
     optionsFailed: 'Member or defect options could not be loaded. Try again.',
-    empty: 'No failure clusters'
+    empty: 'No failure clusters',
+    history: 'History and evidence'
+  },
+  maintenance: {
+    title: 'Automation maintenance queue',
+    subtitle: 'Summarizes stability, failures, retries, reviews, and evidence from visible quality data.',
+    days: '{days}-day window',
+    signals: 'Actionable signals',
+    windows: 'Pass / fail attempts (stability)',
+    continuousFailure: 'Consecutive failing runs',
+    retryRecovery: 'Recovered / failed runs',
+    lastSuccess: 'Latest success in window',
+    assignment: 'Owner / defect',
+    reviewEvidence: 'Review / evidence',
+    noFailureReview: 'No failure review record',
+    openOwnership: 'Ownership workflow',
+    unknown: 'Unknown',
+    unassigned: 'Unassigned',
+    version: 'Version',
+    empty: 'No actionable queue items in this window.',
+    noClusterHistory: 'No failure history for this cluster.',
+    historyTruncated: 'Showing the newest review/evidence records for this failure.',
+    boundary: 'Signals use ingested data only; unknown stays unknown. Assets, quarantines, and release state are never changed automatically. Component impact is unknown.',
+    assertionRecorded: 'Recorded',
+    assertionNone: 'No assertion recorded',
+    assertionUnknown: 'Unknown',
+    signal: {
+      LONG_UNEXECUTED: 'Not run in window',
+      FLAKY: 'Flaky',
+      CONTINUOUS_FAILURE: 'Continuous failures',
+      LOCATOR_FAILURE: 'Locator failure',
+      UNCLASSIFIED_FAILURE: 'Unclassified failure',
+      PENDING_REVIEW: 'Pending review',
+      DEFECT_FOLLOW_UP: 'Product defect follow-up',
+      DURATION_REGRESSION: 'Duration metric regression',
+      NO_EFFECTIVE_ASSERTIONS: 'No assertion recorded',
+      POTENTIAL_DUPLICATE_SCENARIO: 'Possible duplicate scenario',
+      FAILURE_HISTORY: 'Failure history'
+    },
+    evidence: {
+      AVAILABLE: 'Evidence available',
+      REDACTED: 'Evidence redacted',
+      UNAVAILABLE: 'Evidence unavailable',
+      MISSING: 'No linked evidence'
+    }
   },
   profiles: {
     eyebrow: 'RELIABILITY GOVERNANCE',
@@ -97,6 +141,9 @@ export default {
     executionRequired: 'Enter a source execution ID.',
     reused: 'The existing quality run was reused.',
     created: 'Quality run created.'
+  },
+  source: {
+    CI: 'CI job (JUnit/Allure)'
   },
   review: {
     title: 'Review failure classification',
@@ -211,6 +258,7 @@ export default {
     noMessage: 'No safe summary',
     reviewed: 'Reviewed',
     unreviewed: 'Needs review',
+    humanCorrection: 'Human correction',
     active: 'Active',
     inactive: 'Inactive'
   },
@@ -242,6 +290,7 @@ export default {
     source: 'Source',
     execution: 'Source execution',
     project: 'Project',
+    environment: 'Environment',
     status: 'Quality status',
     sourceStatus: 'Source status',
     createdAt: 'Created',

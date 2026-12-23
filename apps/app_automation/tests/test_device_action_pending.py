@@ -521,7 +521,10 @@ def test_admin_recovery_requires_confirmation_and_preserves_legacy_lease(db):
         lease_expires_at=None,
         max_allocation_time=3600,
     )
+    # The legacy lease has no generation, but new I/O still needs an accessible case.
+    case = AppTestCase.objects.create(name='Legacy personal case', created_by=owner)
     execution = AppTestExecution.objects.create(
+        test_case=case,
         device=device,
         user=owner,
         device_lease_generation=None,

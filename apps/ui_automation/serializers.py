@@ -1,8 +1,9 @@
+from drf_spectacular.utils import extend_schema_field, extend_schema_serializer, inline_serializer
 from rest_framework import serializers
 from django.db import transaction
 from django.utils import timezone
 from .models import (
-    UiProject, LocatorStrategy, Element, TestScript, TestSuite,
+    UiProject, LocatorStrategy, Element, TestScript, TestScriptRevision, TestSuite,
     TestSuiteScript, TestSuiteTestCase, TestExecution, TestEnvironment, Screenshot,
     ElementGroup, PageObject, PageObjectElement, ScriptStep, ScriptElementUsage,
     TestCase, TestCaseStep, TestCaseExecution, OperationRecord,
@@ -207,7 +208,7 @@ class TestScriptSerializer(serializers.ModelSerializer):
     class Meta:
         model = TestScript
         fields = '__all__'
-        read_only_fields = ('created_at', 'updated_at')
+        read_only_fields = ('created_at', 'updated_at', 'revision')
 
 
 class TestScriptCreateSerializer(serializers.ModelSerializer):
@@ -222,7 +223,32 @@ class TestScriptCreateSerializer(serializers.ModelSerializer):
 class TestScriptUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = TestScript
-        fields = ('name', 'description', 'script_type', 'content')
+        fields = ('name', 'description', 'script_type', 'content', 'revision')
+        read_only_fields = ('revision',)
+
+
+class TestScriptRevisionSummarySerializer(serializers.ModelSerializer):
+    changed_by_name = serializers.CharField(source='changed_by.username', read_only=True, default='')
+    previous_revision = serializers.SerializerMethodField()
+    changed_fields = serializers.SerializerMethodField()
+
+    class Meta:
+        model = TestScriptRevision
+        fields = ('id', 'script_id', 'revision', 'previous_revision', 'action', 'changed_by_name', 'created_at', 'changed_fields')
+        read_only_fields = fields
+
+    @extend_schema_field(serializers.IntegerField(min_value=1, allow_null=True))
+    def get_previous_revision(self, obj):
+        return obj.revision - 1 if obj.revision > 1 else None
+
+    @extend_schema_field(serializers.ListField(child=serializers.ChoiceField(
+        choices=('name', 'description', 'script_type', 'content', 'language', 'framework'),
+    )))
+    def get_changed_fields(self, obj):
+        before = obj.before_snapshot if isinstance(obj.before_snapshot, dict) else {}
+        after = obj.after_snapshot if isinstance(obj.after_snapshot, dict) else {}
+        tracked_fields = ('name', 'description', 'script_type', 'content', 'language', 'framework')
+        return sorted(key for key in tracked_fields if before.get(key) != after.get(key))
 
 
 class TestSuiteScriptSerializer(serializers.ModelSerializer):
@@ -278,6 +304,14 @@ class TestSuiteTestCaseSerializer(serializers.ModelSerializer):
         validated_data['test_case'] = _load_object(TestCase, case_id, 'test_case_id')
         return super().create(validated_data)
 
+    @extend_schema_field(inline_serializer('UiTestSuiteCaseSummary', fields={
+        'id': serializers.IntegerField(),
+        'name': serializers.CharField(),
+        'description': serializers.CharField(allow_blank=True),
+        'status': serializers.CharField(),
+        'priority': serializers.CharField(),
+        'created_at': serializers.DateTimeField(),
+    }))
     def get_test_case(self, obj):
         """获取测试用例信息"""
         test_case = obj.test_case
@@ -291,6 +325,7 @@ class TestSuiteTestCaseSerializer(serializers.ModelSerializer):
         }
 
 
+@extend_schema_serializer(component_name='UiTestSuite')
 class TestSuiteSerializer(serializers.ModelSerializer):
     project = UiProjectSerializer(read_only=True)
     scripts = TestScriptSerializer(many=True, read_only=True)
@@ -310,11 +345,12 @@ class TestSuiteSerializer(serializers.ModelSerializer):
         _ensure_project_access(self, project, 'project_id')
         return value
 
+    @extend_schema_field(TestSuiteTestCaseSerializer(many=True))
     def get_test_cases_data(self, obj):
         """获取测试用例数据"""
         return TestSuiteTestCaseSerializer(obj.suite_test_cases.all(), many=True).data
 
-    def get_test_case_count(self, obj):
+    def get_test_case_count(self, obj) -> int:
         """获取测试用例数量"""
         return obj.suite_test_cases.count()
 
@@ -372,6 +408,7 @@ class SuiteMembershipSerializer(serializers.ModelSerializer):
         return instance
 
 
+@extend_schema_serializer(component_name='UiTestSuiteCreate')
 class TestSuiteCreateSerializer(SuiteMembershipSerializer):
     class Meta:
         model = TestSuite
@@ -382,6 +419,7 @@ class TestSuiteCreateSerializer(SuiteMembershipSerializer):
         return _ensure_project_access(self, value)
 
 
+@extend_schema_serializer(component_name='UiTestSuiteUpdate')
 class TestSuiteUpdateSerializer(SuiteMembershipSerializer):
     class Meta:
         model = TestSuite
@@ -404,6 +442,7 @@ def _reject_worker_execution_update(instance):
         raise serializers.ValidationError('工作台执行记录由执行器维护，请使用专用取消接口停止执行。')
 
 
+@extend_schema_serializer(component_name='UiTestExecution')
 class TestExecutionSerializer(serializers.ModelSerializer):
     project = UiProjectSerializer(read_only=True)
     test_suite = TestSuiteSerializer(read_only=True)
@@ -473,14 +512,15 @@ class TestExecutionSerializer(serializers.ModelSerializer):
         attrs['project'] = project
         return attrs
 
-    def get_test_suite_name(self, obj):
+    def get_test_suite_name(self, obj) -> str:
         """获取测试套件名称"""
         return obj.test_suite.name if obj.test_suite else '-'
-    def get_executed_by_name(self, obj):
+
+    def get_executed_by_name(self, obj) -> str:
         """获取执行人姓名"""
         return obj.executed_by.username if obj.executed_by else '-'
 
-    def get_pass_rate(self, obj):
+    def get_pass_rate(self, obj) -> float:
         """获取通过率"""
         return obj.pass_rate
 
@@ -571,13 +611,19 @@ class ElementGroupSerializer(serializers.ModelSerializer):
             validated_data['project'] = _load_object(UiProject, project_id, 'project_id')
         return super().update(instance, validated_data)
 
-    def get_elements_count(self, obj):
+    def get_elements_count(self, obj) -> int:
         """获取分组下的元素数量"""
         return obj.elements.count()
+
     def get_children(self, obj):
         """获取子分组"""
         children = obj.elementgroup_set.all()
         return ElementGroupSerializer(children, many=True, context=self.context).data
+
+
+ElementGroupSerializer.get_children = extend_schema_field(
+    ElementGroupSerializer(many=True),
+)(ElementGroupSerializer.get_children)
 
 
 class ElementGroupCreateSerializer(serializers.ModelSerializer):
@@ -638,6 +684,11 @@ class ElementEnhancedSerializer(serializers.ModelSerializer):
             _same_project_error(project, parent, 'parent_element_id')
         return attrs
 
+    @extend_schema_field(inline_serializer('UiElementParentSummary', fields={
+        'id': serializers.IntegerField(),
+        'name': serializers.CharField(),
+        'page': serializers.CharField(allow_blank=True),
+    }, allow_null=True))
     def get_parent_element(self, obj):
         """获取父元素信息"""
         if obj.parent_element:
@@ -648,6 +699,11 @@ class ElementEnhancedSerializer(serializers.ModelSerializer):
             }
         return None
 
+    @extend_schema_field(inline_serializer('UiElementChildSummary', many=True, fields={
+        'id': serializers.IntegerField(),
+        'name': serializers.CharField(),
+        'element_type': serializers.CharField(),
+    }))
     def get_children_elements(self, obj):
         """获取子元素"""
         children = obj.element_set.all()
@@ -657,10 +713,21 @@ class ElementEnhancedSerializer(serializers.ModelSerializer):
             'element_type': child.element_type
         } for child in children]
 
+    @extend_schema_field(inline_serializer('UiElementLocator', many=True, fields={
+        'strategy': serializers.JSONField(),
+        'value': serializers.JSONField(),
+        'is_primary': serializers.BooleanField(),
+    }))
     def get_all_locators(self, obj):
         """获取所有定位器（主要+备用）"""
         return obj.get_all_locators()
 
+    @extend_schema_field(inline_serializer('UiElementUsageScript', many=True, fields={
+        'script_id': serializers.IntegerField(),
+        'script_name': serializers.CharField(),
+        'usage_type': serializers.CharField(),
+        'frequency': serializers.IntegerField(),
+    }))
     def get_usage_scripts(self, obj):
         """获取使用此元素的脚本列表"""
         usages = obj.script_usages.select_related('script').all()[:5]  # 只返回前5个
@@ -752,10 +819,18 @@ class PageObjectSerializer(serializers.ModelSerializer):
             validated_data['project'] = _load_object(UiProject, project_id, 'project_id')
         return super().update(instance, validated_data)
 
-    def get_elements_count(self, obj):
+    def get_elements_count(self, obj) -> int:
         """获取页面对象包含的元素数量"""
         return obj.page_object_elements.count()
 
+    @extend_schema_field(inline_serializer('UiPageObjectElementSummary', many=True, fields={
+        'id': serializers.IntegerField(),
+        'element_id': serializers.IntegerField(),
+        'element_name': serializers.CharField(),
+        'method_name': serializers.CharField(),
+        'is_property': serializers.BooleanField(),
+        'order': serializers.IntegerField(),
+    }))
     def get_elements(self, obj):
         """获取页面对象包含的元素"""
         po_elements = obj.page_object_elements.select_related('element').all()
@@ -947,6 +1022,7 @@ class CodeGenerationSerializer(serializers.Serializer):
         return data
 
 
+@extend_schema_serializer(component_name='UiTestCaseStep')
 class TestCaseStepSerializer(serializers.ModelSerializer):
     """测试用例步骤序列化器"""
     test_case = serializers.PrimaryKeyRelatedField(queryset=TestCase.objects.all(), write_only=True)
@@ -970,6 +1046,7 @@ class TestCaseStepSerializer(serializers.ModelSerializer):
         return attrs
 
 
+@extend_schema_serializer(component_name='UiTestCase')
 class TestCaseSerializer(serializers.ModelSerializer):
     """测试用例序列化器"""
     steps = TestCaseStepSerializer(many=True, read_only=True)
@@ -1041,14 +1118,14 @@ class TestCaseExecutionSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'test_suite': '测试套件不包含该测试用例'})
         return attrs
 
-    def get_rerun_of(self, obj):
+    def get_rerun_of(self, obj) -> int | None:
         return obj.rerun_origin_id if obj.rerun_origin_id is not None else obj.rerun_of_id
 
-    def get_test_suite_name(self, obj):
+    def get_test_suite_name(self, obj) -> str | None:
         """获取测试套件名称"""
         return obj.test_suite.name if obj.test_suite else None
     
-    def get_created_by_name(self, obj):
+    def get_created_by_name(self, obj) -> str:
         """获取创建人姓名"""
         return obj.created_by.username if obj.created_by else '-'
 
@@ -1126,7 +1203,7 @@ class UiScheduledTaskSerializer(serializers.ModelSerializer):
             'error_message', 'created_at', 'updated_at'
         ]
 
-    def get_notification_type_display(self, obj):
+    def get_notification_type_display(self, obj) -> str:
         """获取通知类型显示"""
         if obj.notification_type:
             return obj.get_notification_type_display()
@@ -1384,15 +1461,15 @@ class UiNotificationLogSerializer(serializers.ModelSerializer):
         data['response_info'] = {'available': bool(instance.response_info)} if instance.response_info else {}
         return data
 
-    def get_recipient_names(self, obj):
+    def get_recipient_names(self, obj) -> str:
         """获取收件人姓名列表"""
         return obj.get_recipient_names()
 
-    def get_retry_status(self, obj):
+    def get_retry_status(self, obj) -> str:
         """获取重试状态"""
         return obj.get_retry_status()
 
-    def get_task_type_display(self, obj):
+    def get_task_type_display(self, obj) -> str:
         """获取任务类型显示 - 使用保存的快照值"""
         if obj.task_type:
             # 使用保存的任务类型快照
@@ -1401,7 +1478,7 @@ class UiNotificationLogSerializer(serializers.ModelSerializer):
         # 如果 task_type 为空，返回未记录，不要从 task 对象获取（避免显示修改后的值）
         return '未记录'
 
-    def get_actual_notification_type_display(self, obj):
+    def get_actual_notification_type_display(self, obj) -> str:
         """获取实际的通知类型显示 - 根据实际发送的通知来判断"""
         # 优先检查webhook_bot_info,如果存在则说明是webhook通知
         if obj.webhook_bot_info:

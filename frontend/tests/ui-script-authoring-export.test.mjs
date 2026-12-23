@@ -86,11 +86,17 @@ test('script editor and saved script list expose authoring-only local export', a
     '@/utils/script-download.mjs': download,
   })
   t.after(list.dispose)
-  list.state.exportScript({ name: 'Saved check', language: 'javascript', content: 'console.log("saved")' })
+  const saved = { id: 21, project: 7, name: 'Saved check', language: 'javascript', content: 'console.log("saved")' }
+  list.state.selectedProject.value = 7
+  list.state.scripts.value = [saved]
+  list.state.exportScript({ ...saved, project: 8 })
+  list.state.exportScript({ ...saved, id: 22 })
+  assert.equal(exports.length, 1, 'foreign and stale rows must not be exported')
+  list.state.exportScript(list.state.scripts.value[0])
 
   assert.deepEqual(exports, [
     { name: 'ui-automation-script', language: 'python', content: 'print("draft")' },
-    { name: 'Saved check', language: 'javascript', content: 'console.log("saved")' },
+    saved,
   ])
   assert.equal(createCalls, 0)
 

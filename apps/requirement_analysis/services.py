@@ -9,14 +9,6 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 
 try:
-    from PyPDF2 import PdfReader
-except ImportError:
-    try:
-        from PyPDF2 import PdfFileReader as PdfReader
-    except ImportError:
-        PdfReader = None
-    
-try:
     import docx
 except ImportError:
     docx = None
@@ -31,7 +23,12 @@ from .document_limits import (
     DocumentExtractionError, TextBudget, document_limit, pdf_processing_limits,
     validate_document_path, validate_docx_archive,
 )
-from .pdf_worker import PdfWorkerFailure, execute_pdf_worker
+from .pdf_worker import PdfWorkerFailure, _load_pdf_reader, execute_pdf_worker
+
+try:
+    PdfReader = _load_pdf_reader()
+except ImportError:
+    PdfReader = None
 
 logger = logging.getLogger(__name__)
 MAX_ANALYSIS_ATTEMPTS = 3

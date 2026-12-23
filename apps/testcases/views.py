@@ -13,6 +13,8 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.views import APIView
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, NotFound
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 
 from .models import TestCase, TestCaseStep, TestCaseAttachment, TestCaseComment, TestCaseImportRecord, TestCaseSyncProfile
 from .serializers import (
@@ -20,6 +22,12 @@ from .serializers import (
     TestCaseImportRecordListSerializer, TestCaseImportRecordDetailSerializer, TestCaseSyncProfileSerializer,
     TestCaseAttachmentSerializer, TestCaseAttachmentUploadSerializer,
     TestCaseCommentSerializer, TestCaseCommentCreateSerializer,
+)
+from .openapi import (
+    TestCaseAttachmentUploadRequestSerializer,
+    TestCaseContractErrorSerializer,
+    TestCaseDetailErrorSerializer,
+    TestCaseSyncAcceptedResponseSerializer,
 )
 from apps.projects.models import Project
 from apps.projects.access import user_can_write_project, writable_projects
@@ -99,6 +107,7 @@ def _validate_versions_for_project(project, version_ids):
         raise ValidationError({'version_ids': '所有版本必须属于所选项目'})
 
 class TestCaseSyncProfileListCreateView(generics.ListCreateAPIView):
+    queryset = TestCaseSyncProfile.objects.none()
     permission_classes = [permissions.IsAuthenticated]
     serializer_class = TestCaseSyncProfileSerializer
     pagination_class = TestCasePagination
@@ -122,6 +131,7 @@ class TestCaseSyncProfileListCreateView(generics.ListCreateAPIView):
 
 
 class TestCaseSyncProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
+    __test__ = False
     permission_classes = [permissions.IsAuthenticated]
     serializer_class = TestCaseSyncProfileSerializer
 
@@ -187,6 +197,16 @@ class TestCaseSyncProfileDetailView(generics.RetrieveUpdateDestroyAPIView):
 class TestCaseSyncProfileSyncView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        request=None,
+        responses={
+            202: TestCaseSyncAcceptedResponseSerializer,
+            404: TestCaseContractErrorSerializer,
+            409: TestCaseContractErrorSerializer,
+            503: TestCaseContractErrorSerializer,
+        },
+        description='同步现有配置，不接受请求体。202 表示任务已排队或仍在运行。',
+    )
     def post(self, request, pk):
         with transaction.atomic():
             profile = TestCaseSyncProfile.objects.select_for_update().filter(
@@ -308,6 +328,7 @@ class TestCaseListCreateView(generics.ListCreateAPIView):
 
 
 class TestCaseDetailView(generics.RetrieveUpdateDestroyAPIView):
+    __test__ = False
     queryset = TestCase.objects.all()
     permission_classes = [permissions.IsAuthenticated]
     
@@ -376,6 +397,7 @@ class TestCaseDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 
 class TestCaseCommentListCreateView(generics.ListCreateAPIView):
+    queryset = TestCaseComment.objects.none()
     permission_classes = [permissions.IsAuthenticated]
 
     def get_testcase(self):
@@ -419,11 +441,17 @@ class TestCaseAttachmentListCreateView(APIView):
             raise NotFound()
         return testcase
 
+    @extend_schema(responses={200: TestCaseAttachmentSerializer(many=True)})
     def get(self, request, pk):
         testcase = self.get_testcase(request, pk)
         attachments = TestCaseAttachment.objects.filter(testcase=testcase).select_related('uploaded_by')
         return Response(TestCaseAttachmentSerializer(attachments, many=True, context={'request': request}).data)
 
+    @extend_schema(
+        request={'multipart/form-data': TestCaseAttachmentUploadRequestSerializer},
+        responses={201: TestCaseAttachmentSerializer},
+        description='multipart/form-data 字段：必填 file，可选 name。',
+    )
     def post(self, request, pk):
         testcase = self.get_testcase(request, pk)
         if not user_can_write_project(request.user, testcase.project):
@@ -444,6 +472,14 @@ class TestCaseAttachmentListCreateView(APIView):
 class TestCaseAttachmentDownloadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        request=None,
+        responses={
+            (200, '*/*'): OpenApiTypes.BINARY,
+            404: TestCaseDetailErrorSerializer,
+        },
+        description='下载附件。媒体类型由附件文件名推断，无法推断时为 application/octet-stream。',
+    )
     def get(self, request, pk, attachment_id):
         attachment = TestCaseAttachment.objects.filter(
             pk=attachment_id,
@@ -464,6 +500,10 @@ class TestCaseAttachmentDownloadView(APIView):
 class TestCaseImportTemplateDownloadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        request=None,
+        responses={(200, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'): OpenApiTypes.BINARY},
+    )
     def get(self, request):
         template_stream = TestCaseImportTemplateService.build_template()
         return FileResponse(
@@ -475,6 +515,7 @@ class TestCaseImportTemplateDownloadView(APIView):
 
 
 class TestCaseImportRecordListCreateView(generics.ListCreateAPIView):
+    queryset = TestCaseImportRecord.objects.none()
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = TestCaseImportRecordPagination
     parser_classes = [MultiPartParser, FormParser]
@@ -551,6 +592,13 @@ class TestCaseImportRecordDetailView(generics.RetrieveAPIView):
 class TestCaseImportFailureReportDownloadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        request=None,
+        responses={
+            (200, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'): OpenApiTypes.BINARY,
+            404: TestCaseContractErrorSerializer,
+        },
+    )
     def get(self, request, pk):
         record = TestCaseImportRecord.objects.filter(
             pk=pk,

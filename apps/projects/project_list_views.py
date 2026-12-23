@@ -2,8 +2,11 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.db import models
+from drf_spectacular.utils import extend_schema
 from .models import Project
+from .openapi import UserProjectListResponseSchemaSerializer
 
+@extend_schema(responses=UserProjectListResponseSchemaSerializer)
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def user_projects_list(request):

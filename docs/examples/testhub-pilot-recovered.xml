@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="TestHub offline pilot" tests="2" failures="0" errors="0" skipped="0">
+  <testcase classname="Pilot" name="Sign in" time="0.11">
+    <properties><property name="external_ref" value="pilot.login"/></properties>
+  </testcase>
+  <testcase classname="Pilot" name="Refund boundary" time="0.19">
+    <properties><property name="external_ref" value="pilot.refund"/></properties>
+  </testcase>
+</testsuite>

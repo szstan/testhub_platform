@@ -508,7 +508,7 @@ def record_ai_suggestion(
     requested_by: Any = None,
     force: bool = False,
 ) -> ExecutionAISuggestion:
-    """Store a deterministic redacted suggestion; no model call or auto-apply."""
+    """Store a redacted suggestion; model calls are performed by authorized callers."""
 
     if not force and not getattr(settings, "EXECUTION_AI_SUGGESTIONS_ENABLED", False):
         raise AISuggestionDisabled("Audited execution AI suggestions are disabled")
@@ -553,7 +553,15 @@ def record_ai_suggestion(
     return suggestion
 
 
-def review_ai_suggestion(suggestion: ExecutionAISuggestion, reviewer: Any, status: str, note: str = "") -> ExecutionAISuggestion:
+def review_ai_suggestion(
+    suggestion: ExecutionAISuggestion,
+    reviewer: Any,
+    status: str,
+    note: str = "",
+    *,
+    audit_action: str | None = None,
+    audit_metadata: dict | None = None,
+) -> ExecutionAISuggestion:
     status = str(status or "").lower()
     if status not in {"approved", "rejected"}:
         raise GovernanceConflict("AI suggestion review status must be approved or rejected")
@@ -565,16 +573,18 @@ def review_ai_suggestion(suggestion: ExecutionAISuggestion, reviewer: Any, statu
         locked.status = status
         locked.reviewed_by = reviewer
         locked.reviewed_at = timezone.now()
-        locked.review_note = str(note or "")[:4000]
+        from .result_events import redact_result_text
+        locked.review_note = redact_result_text(note or '')[:4000]
         locked.save(update_fields=["status", "reviewed_by", "reviewed_at", "review_note", "updated_at"])
         from .models import ExecutionAISuggestionAudit
         ExecutionAISuggestionAudit.objects.create(
             suggestion=locked,
-            action=status,
+            action=audit_action or status,
             actor=reviewer,
             previous_status=previous,
             new_status=status,
             note=locked.review_note,
+            metadata=audit_metadata or {},
         )
         return locked
 

@@ -96,6 +96,7 @@ async function clustersView(t, readHistory, readProjects = async () => ({ data: 
     '@/utils/api': { default: { get: readProjects } },
     '@/api/quality-intelligence': {
       getQualityFailureClusters: readHistory,
+      getQualityFailureClusterHistory: async () => { throw new Error('Unexpected detail request') },
       assignQualityFailureCluster: async () => {}, createQualityFailureDefect: async () => {}, linkQualityFailureDefect: async () => {}, mapQualityFailureClusterProject: async () => {}
     }
   })

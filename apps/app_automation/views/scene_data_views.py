@@ -172,7 +172,7 @@ class AppDataSetSerializer(serializers.ModelSerializer):
         if getattr(view, 'action', None) == 'list':
             self.fields.pop('rows', None)
 
-    def get_row_count(self, obj):
+    def get_row_count(self, obj) -> int:
         if '_dataset_row_count' in obj.__dict__:
             return obj.__dict__['_dataset_row_count']
         return len(obj.rows) if isinstance(obj.rows, list) else 0

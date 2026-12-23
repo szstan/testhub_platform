@@ -12,6 +12,7 @@ async function setup(api, clearedIntervals = []) {
     xlsx: { utils: {}, writeFile() {} },
     '@/stores/user': { useUserStore: () => ({}) },
     '@/utils/safe-html.js': { renderSafeMarkdown: content => content },
+    './RequirementImpactPanel.vue': { default: {} },
   }, {
     clearInterval: handle => clearedIntervals.push(handle),
     console: { error() {}, log() {}, warn() {} },

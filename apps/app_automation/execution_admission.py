@@ -5,7 +5,10 @@ from __future__ import annotations
 from django.db import transaction
 from django.utils import timezone
 
-from .models import AppDevice, AppTestExecution
+from .access import scope_project, scope_test_cases
+from .constants import ExecutionEngine
+from .executors.test_executor import AppExecutionAccessDenied
+from .models import AppDevice, AppTestCase, AppTestExecution, AppTestSuite
 from .device_pool import DeviceLeaseError
 
 ACTIVE_EXECUTION_STATUSES = ('pending', 'running')
@@ -13,6 +16,25 @@ ACTIVE_EXECUTION_STATUSES = ('pending', 'running')
 
 class DeviceExecutionBusy(DeviceLeaseError):
     """The device already has queued or running executions."""
+
+
+def _check_legacy_access(rows):
+    """Re-evaluate current access, not the membership at enqueue time."""
+    legacy = [row for row in rows if row.engine == ExecutionEngine.LEGACY]
+    if not legacy:
+        return
+    # Claim already verifies that every row has the same user and device.
+    user = legacy[0].user
+    case_ids = {row.test_case_id for row in legacy}
+    suite_ids = {row.test_suite_id for row in legacy if row.test_suite_id is not None}
+    if (
+        not user or not user.is_active or None in case_ids
+        or scope_test_cases(AppTestCase.objects.filter(pk__in=case_ids), user).count() != len(case_ids)
+        or (suite_ids and scope_project(
+            AppTestSuite.objects.filter(pk__in=suite_ids), user, 'project',
+        ).count() != len(suite_ids))
+    ):
+        raise AppExecutionAccessDenied()
 
 
 def assert_device_execution_idle(device_id):
@@ -66,6 +88,7 @@ def mark_device_action_pending(execution_id):
         )
         if _has_pending_device_action(device.pk):
             raise DeviceLeaseError('设备存在待安全恢复的其他动作')
+        _check_legacy_access([execution])
         execution.device_action_pending = True
         execution.save(update_fields=['device_action_pending', 'updated_at'])
     return True
@@ -194,6 +217,7 @@ def claim_app_execution_batch(execution_ids, *, suite_id=None):
             generation,
             execution_id=ordered[0].pk,
         )
+        _check_legacy_access(ordered)
         now = timezone.now()
         claimed = AppTestExecution.objects.filter(
             pk=ordered[0].pk,
@@ -230,6 +254,7 @@ def start_next_app_execution(execution_id, batch_ids):
             status__in=ACTIVE_EXECUTION_STATUSES,
         ).exclude(pk__in=batch_ids).exists():
             raise DeviceExecutionBusy('设备已有其他待执行或正在执行的任务')
+        _check_legacy_access([execution])
         now = timezone.now()
         return AppTestExecution.objects.filter(
             pk=execution.pk,

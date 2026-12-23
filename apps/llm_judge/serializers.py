@@ -2,6 +2,7 @@
 import json
 
 from django.db import transaction
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .models import Rubric, RubricDimension, RubricRule, JudgeRecord, JudgeBatch
@@ -112,6 +113,7 @@ class JudgeBatchSerializer(serializers.ModelSerializer):
             'worker_recovery_attempts': {'write_only': True},
         }
 
+    @extend_schema_field(serializers.JSONField())
     def get_results_buffer(self, obj):
         rows = list(obj.case_results.all())
         if rows:
@@ -189,6 +191,7 @@ class JudgeBatchRequestSerializer(serializers.Serializer):
 # 知识库维护 Serializers
 # ============================================================
 from .models import KnowledgeBase, KBCompany, KBReportPeriod, KBMetric, KBMetricValue
+from .kb_service import lock_value_references
 
 
 class KBMetricValueSerializer(serializers.ModelSerializer):
@@ -210,8 +213,47 @@ class KBMetricValueSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('主体、报告期和指标必须属于同一知识库。')
         return attrs
 
+    @transaction.atomic
+    def save(self, **kwargs):
+        # A parent can move between is_valid() and save(). Pin the effective
+        # references first, in the same order as bulk import, then the value.
+        fields = ('company', 'period', 'metric')
+        ids = [
+            self.validated_data[field].pk if field in self.validated_data else getattr(self.instance, field + '_id')
+            for field in fields
+        ]
+        try:
+            references = lock_value_references(*ids)
+            if self.instance is not None:
+                current = KBMetricValue.objects.select_for_update().get(pk=self.instance.pk)
+                if any(getattr(current, field + '_id') != getattr(self.instance, field + '_id')
+                       for field in fields):
+                    raise serializers.ValidationError('数值关联已改变，请刷新后重试。')
+                self.instance = current
+        except (KBCompany.DoesNotExist, KBReportPeriod.DoesNotExist, KBMetric.DoesNotExist,
+                KBMetricValue.DoesNotExist) as exc:
+            raise serializers.ValidationError('数值或关联记录已不存在，请刷新后重试。') from exc
+        locked = dict(zip(fields, references))
+        self.validate(locked)
+        return super().save(**kwargs, **locked)
 
-class KBCompanySerializer(serializers.ModelSerializer):
+
+class KBParentSerializer(serializers.ModelSerializer):
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        current = self.Meta.model.objects.select_for_update().filter(pk=instance.pk).first()
+        if current is None:
+            raise serializers.ValidationError('关联记录已不存在，请刷新后重试。')
+        target = validated_data.get('kb')
+        if target and target.pk != current.kb_id and current.metric_values.select_for_update().exists():
+            raise serializers.ValidationError({'kb': '已有数值引用，不能单独移动到其他知识库。'})
+        if hasattr(instance, 'metric_count'):
+            # The plain locked row does not carry the company view's annotation.
+            current.metric_count = current.metric_values.count()
+        return super().update(current, validated_data)
+
+
+class KBCompanySerializer(KBParentSerializer):
     metric_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
@@ -219,13 +261,13 @@ class KBCompanySerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 
-class KBReportPeriodSerializer(serializers.ModelSerializer):
+class KBReportPeriodSerializer(KBParentSerializer):
     class Meta:
         model = KBReportPeriod
         fields = '__all__'
 
 
-class KBMetricSerializer(serializers.ModelSerializer):
+class KBMetricSerializer(KBParentSerializer):
     class Meta:
         model = KBMetric
         fields = '__all__'

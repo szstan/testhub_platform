@@ -1,5 +1,6 @@
 from django.db.models import Count, Q
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from .models import Version
 from apps.users.serializers import UserDirectorySerializer
 from apps.projects.models import Project
@@ -31,16 +32,19 @@ class VersionSerializer(serializers.ModelSerializer):
         ).values('pk')
         return projects.filter(pk__in=visible_ids).distinct()
 
+    @extend_schema_field(ProjectSimpleSerializer(many=True))
     def get_projects(self, obj):
         return ProjectSimpleSerializer(
             self._visible_projects(obj), many=True, context=self.context,
         ).data
 
+    @extend_schema_field(serializers.IntegerField)
     def get_testcases_count(self, obj):
         return obj.testcases.filter(
             project__in=self._visible_projects(obj).values('pk')
         ).count()
 
+    @extend_schema_field(serializers.BooleanField)
     def get_can_write(self, obj):
         if hasattr(obj, '_can_write'):
             return obj._can_write
@@ -115,6 +119,7 @@ class VersionUpdateSerializer(VersionSerializer):
         return instance
 
 
+@extend_schema_serializer(component_name='TestCaseVersionSummary')
 class VersionSimpleSerializer(serializers.ModelSerializer):
     """版本简单序列化器，用于在测试用例中显示"""
     class Meta:

@@ -10,6 +10,8 @@
       </button>
     </header>
 
+    <RequirementImpactPanel :projects="projects" />
+
     <div v-if="generationError" class="notice error" role="alert">
       <strong>{{ $t('requirementAnalysis.generateFailed') }}</strong>
       <p>{{ generationError }}</p>
@@ -173,6 +175,7 @@ import { ElMessage } from 'element-plus'
 import * as XLSX from 'xlsx'
 import { useUserStore } from '@/stores/user'
 import { renderSafeMarkdown } from '@/utils/safe-html.js'
+import RequirementImpactPanel from './RequirementImpactPanel.vue'
 
 const ACTIVE_STATUSES = ['pending', 'generating', 'reviewing', 'revising']
 const FILE_LIMIT = 10 * 1024 * 1024
@@ -201,6 +204,7 @@ function newSubmissionId() {
 
 export default {
   name: 'RequirementAnalysisView',
+  components: { RequirementImpactPanel },
   data() {
     return {
       inputSource: 'manual',

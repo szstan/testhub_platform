@@ -12,7 +12,7 @@
       <el-form :inline="true" @submit.prevent="resetAndLoad">
         <el-form-item :label="t('qualityIntelligence.table.source')">
           <el-select v-model="filters.source_type" clearable :placeholder="t('qualityIntelligence.filters.allSources')">
-            <el-option v-for="source in sourceOptions" :key="source" :label="source" :value="source" />
+            <el-option v-for="source in sourceOptions" :key="source" :label="sourceLabel(source)" :value="source" />
           </el-select>
         </el-form-item>
         <el-form-item :label="t('qualityIntelligence.clusters.status')">
@@ -32,7 +32,9 @@
     </el-alert>
     <el-card shadow="never">
       <el-table :data="clusters" v-loading="loading" row-key="id">
-        <el-table-column prop="source_type" :label="t('qualityIntelligence.table.source')" width="110" />
+        <el-table-column :label="t('qualityIntelligence.table.source')" width="110">
+          <template #default="{ row }">{{ sourceLabel(row.source_type) }}</template>
+        </el-table-column>
         <el-table-column prop="test_key" :label="t('qualityIntelligence.table.testKey')" min-width="160" show-overflow-tooltip />
         <el-table-column prop="taxonomy_code" :label="t('qualityIntelligence.table.taxonomy')" width="130" />
         <el-table-column prop="signature" :label="t('qualityIntelligence.table.signature')" min-width="160" show-overflow-tooltip />
@@ -47,8 +49,9 @@
         <el-table-column :label="t('qualityIntelligence.clusters.status')" width="110">
           <template #default="{ row }"><el-tag size="small" :type="row.resolved_at ? 'success' : 'danger'">{{ row.resolved_at ? t('qualityIntelligence.clusters.resolved') : t('qualityIntelligence.clusters.open') }}</el-tag></template>
         </el-table-column>
-        <el-table-column :label="t('qualityIntelligence.table.actions')" width="120" fixed="right">
+        <el-table-column :label="t('qualityIntelligence.table.actions')" width="190" fixed="right">
           <template #default="{ row }">
+            <el-button text type="primary" @click="openHistory(row)">{{ t('qualityIntelligence.clusters.history') }}</el-button>
             <el-button v-if="canManageCluster(row)" text type="primary" @click="openAction(row)">{{ t('qualityIntelligence.clusters.manage') }}</el-button>
             <span v-else>{{ t('project.readOnly') }}</span>
           </template>
@@ -57,6 +60,34 @@
       <el-empty v-if="!loading && !error && !clusters.length" :description="t('qualityIntelligence.clusters.empty')" />
       <div class="pagination-row"><el-pagination v-model:current-page="page" v-model:page-size="pageSize" layout="total, prev, pager, next" :total="total" @current-change="load" /></div>
     </el-card>
+    <el-dialog v-model="historyDialog" :title="historyCluster ? `${t('qualityIntelligence.clusters.history')} · ${historyCluster.test_key}` : t('qualityIntelligence.clusters.history')" width="980px" destroy-on-close>
+      <el-alert v-if="historyError" type="error" :title="historyError" :closable="false" show-icon>
+        <el-button link @click="loadClusterHistory">{{ t('testcase.retry') }}</el-button>
+      </el-alert>
+      <el-table v-if="historyDialog && !historyError" v-loading="historyLoading" :data="historyRows" row-key="failure.id" size="small">
+        <el-table-column :label="t('qualityIntelligence.table.execution')" min-width="130">
+          <template #default="{ row }"><router-link v-if="row.run" :to="{ name: 'QualityRunDetail', params: { id: row.run.id } }">#{{ row.run.id }}</router-link><span v-else>-</span></template>
+        </el-table-column>
+        <el-table-column :label="t('qualityIntelligence.table.createdAt')" min-width="165"><template #default="{ row }">{{ formatDate(row.failure.created_at) }}</template></el-table-column>
+        <el-table-column :label="t('qualityIntelligence.table.taxonomy')" min-width="150"><template #default="{ row }">{{ taxonomyLabel(row.failure.taxonomy_code) }}<small v-if="row.failure.subtype"> · {{ row.failure.subtype }}</small></template></el-table-column>
+        <el-table-column :label="t('qualityIntelligence.maintenance.reviewEvidence')" min-width="270">
+          <template #default="{ row }">
+            <div>{{ row.failure.reviewed_at ? t('qualityIntelligence.labels.reviewed') : t('qualityIntelligence.labels.unreviewed') }}<span v-if="row.failure.classifier === 'HUMAN'"> · {{ t('qualityIntelligence.labels.humanCorrection') }}</span></div>
+            <div v-if="row.failure.review_note" class="history-note">{{ row.failure.review_note }}</div>
+            <div v-for="audit in row.review_history" :key="audit.id" class="history-note">{{ taxonomyLabel(audit.previous_taxonomy) }} → {{ taxonomyLabel(audit.new_taxonomy) }}</div>
+            <div v-if="row.review_history_truncated || row.evidence_truncated" class="history-note">{{ t('qualityIntelligence.maintenance.historyTruncated') }}</div>
+            <div v-if="!row.evidence.length" class="history-note">{{ t('qualityIntelligence.maintenance.evidence.MISSING') }}</div>
+            <div v-for="evidence in row.evidence" :key="evidence.id" class="history-evidence">
+              <el-tag size="small" effect="plain">{{ evidence.evidence_type }} · {{ t(`qualityIntelligence.maintenance.evidence.${evidence.availability}`, evidence.availability) }}</el-tag>
+              <span>{{ evidence.source_uri || evidence.snippet || t('qualityIntelligence.runDetail.noSnippet') }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <template #empty><el-empty :description="t('qualityIntelligence.maintenance.noClusterHistory')" /></template>
+      </el-table>
+      <div class="pagination-row"><el-pagination v-model:current-page="historyPage" v-model:page-size="historyPageSize" layout="total, prev, pager, next" :total="historyTotal" @current-change="loadClusterHistory" /></div>
+    </el-dialog>
+
     <el-dialog v-model="dialogVisible" :title="t('qualityIntelligence.clusters.manage')" width="620px" destroy-on-close>
       <el-alert v-if="optionsError" type="error" :title="optionsError" :closable="false" show-icon>
         <el-button link :loading="optionsLoading" @click="loadActionOptions">{{ t('testcase.retry') }}</el-button>
@@ -99,7 +130,7 @@ import { useI18n } from 'vue-i18n'
 import { Refresh } from '@element-plus/icons-vue'
 import api from '@/utils/api'
 import {
-  assignQualityFailureCluster, createQualityFailureDefect, getQualityFailureClusters,
+  assignQualityFailureCluster, createQualityFailureDefect, getQualityFailureClusterHistory, getQualityFailureClusters,
   linkQualityFailureDefect, mapQualityFailureClusterProject,
 } from '@/api/quality-intelligence'
 
@@ -114,6 +145,14 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const dialogVisible = ref(false)
+const historyDialog = ref(false)
+const historyLoading = ref(false)
+const historyError = ref('')
+const historyRows = ref([])
+const historyCluster = ref(null)
+const historyPage = ref(1)
+const historyPageSize = ref(20)
+const historyTotal = ref(0)
 const selected = ref(null)
 const ownerOptions = ref([])
 const defectOptions = ref([])
@@ -122,13 +161,15 @@ const optionsReady = ref(false)
 const optionsError = ref('')
 const filters = reactive({ source_type: '', resolved: '' })
 const actionForm = reactive({ project_id: null, owner_id: null, defect_id: null, title: '' })
-const sourceOptions = ['API', 'UI', 'APP', 'PERF', 'EXECUTION']
+const sourceOptions = ['API', 'UI', 'APP', 'PERF', 'CI', 'EXECUTION']
+const sourceLabel = source => t(`qualityIntelligence.source.${source}`, source)
 const rowsFrom = payload => payload?.results || payload?.items || (Array.isArray(payload) ? payload : [])
 let disposed = false
 let listRequest = 0
 let dialogGeneration = 0
 let optionRequest = 0
 let defectRequest = 0
+let historyRequest = 0
 const projectOptions = computed(() => projects.value.filter(project => project.can_write === true))
 const effectiveProject = row => row?.mapped_project || (row?.project_type === 'PROJECT' ? Number(row.project_id) : null)
 const projectName = id => projects.value.find(project => String(project.id) === String(id))?.name || ''
@@ -174,6 +215,32 @@ const load = async () => {
   }
 }
 const resetAndLoad = () => { page.value = 1; return load() }
+const openHistory = row => {
+  historyCluster.value = row
+  historyTotal.value = 0
+  historyPage.value = 1
+  historyDialog.value = true
+  return loadClusterHistory()
+}
+const loadClusterHistory = async () => {
+  if (disposed || !historyCluster.value) return
+  const request = ++historyRequest
+  historyRows.value = []
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const response = await getQualityFailureClusterHistory(historyCluster.value.id, { page: historyPage.value, page_size: historyPageSize.value })
+    if (disposed || request !== historyRequest || !historyDialog.value) return
+    historyRows.value = rowsFrom(response.data)
+    historyTotal.value = Number(response.data?.count ?? historyRows.value.length)
+  } catch (requestError) {
+    if (!disposed && request === historyRequest) historyError.value = requestError?.response?.data?.detail || t('qualityIntelligence.errors.loadHistory')
+  } finally {
+    if (!disposed && request === historyRequest) historyLoading.value = false
+  }
+}
+const formatDate = value => value ? new Date(value).toLocaleString() : '-'
+const taxonomyLabel = taxonomy => taxonomy ? t(`qualityIntelligence.taxonomy.${taxonomy}`, taxonomy) : '-'
 const searchDefects = async (search = '') => {
   const projectId = effectiveProject(selected.value)
   const generation = dialogGeneration
@@ -268,7 +335,7 @@ const linkDefect = () => {
   return performAction(linkQualityFailureDefect, { defect_id: actionForm.defect_id })
 }
 onMounted(load)
-onBeforeUnmount(() => { disposed = true; listRequest += 1; dialogGeneration += 1; optionRequest += 1; defectRequest += 1 })
+onBeforeUnmount(() => { disposed = true; listRequest += 1; dialogGeneration += 1; optionRequest += 1; defectRequest += 1; historyRequest += 1 })
 </script>
 
 <style scoped>
@@ -280,6 +347,8 @@ onBeforeUnmount(() => { disposed = true; listRequest += 1; dialogGeneration += 1
 .filter-card { margin-bottom: 16px; }
 .state-alert { margin-bottom: 16px; }
 .pagination-row { display: flex; justify-content: flex-end; padding-top: 18px; }
+.history-note { margin-top: 4px; color: #667085; white-space: normal; }
+.history-evidence { display: grid; gap: 3px; margin-top: 6px; white-space: normal; overflow-wrap: anywhere; }
 .el-select { width: 100%; }
 @media (max-width: 768px) { .page-header { flex-direction: column; } }
 </style>

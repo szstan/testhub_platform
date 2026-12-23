@@ -6,6 +6,7 @@ import os
 from datetime import datetime
 from typing import Dict, List, Any
 from io import BytesIO
+from xml.sax.saxutils import escape
 
 try:
     from reportlab.lib.pagesizes import A4, letter
@@ -371,7 +372,7 @@ class AIReportPDFGenerator:
             for step in detailed_steps:
                 # 步骤标题
                 step_header = f"步骤 {step.get('step_number', 'N/A')}"
-                story.append(Paragraph(step_header, self.styles['CustomHeading3']))
+                story.append(Paragraph(escape(step_header), self.styles['CustomHeading3']))
 
                 # 步骤内容
                 step_data = [
@@ -409,7 +410,9 @@ class AIReportPDFGenerator:
                     textColor=colors.red,
                     fontName=self.font_name
                 )
-                story.append(Paragraph(f"• {error.get('message', 'Unknown error')}", error_style))
+                # Diagnostics can contain literal DOM tags, not ReportLab markup.
+                message = escape(str(error.get('message', 'Unknown error')))
+                story.append(Paragraph(f'• {message}', error_style))
 
         return story
 
@@ -515,6 +518,6 @@ class AIReportPDFGenerator:
         if recommendations:
             story.append(Paragraph('优化建议', self.styles['CustomHeading2']))
             for i, rec in enumerate(recommendations, 1):
-                story.append(Paragraph(f"{i}. {rec}", self.styles['CustomNormal']))
+                story.append(Paragraph(f"{i}. {escape(str(rec))}", self.styles['CustomNormal']))
 
         return story

@@ -14,6 +14,13 @@ import json
 import logging
 from urllib.parse import urlparse
 
+from .openapi import (
+    UiEnvironmentResponseSerializer,
+    UiInstallDriverRequestSerializer,
+    UiInstallDriverSuccessResponseSerializer,
+    UiOpenApiErrorSerializer,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,6 +53,10 @@ class EnvironmentConfigViewSet(viewsets.ViewSet):
             return [IsAdminUser()]
         return super().get_permissions()
 
+    @extend_schema(
+        operation_id='ui_environment_check',
+        responses={200: UiEnvironmentResponseSerializer},
+    )
     @action(detail=False, methods=['get'])
     def check_environment(self, request):
         """
@@ -206,6 +217,15 @@ class EnvironmentConfigViewSet(viewsets.ViewSet):
             'playwright_browsers': playwright_results
         })
 
+    @extend_schema(
+        operation_id='ui_environment_install_driver',
+        request=UiInstallDriverRequestSerializer,
+        responses={
+            200: UiInstallDriverSuccessResponseSerializer,
+            400: UiOpenApiErrorSerializer,
+            500: UiOpenApiErrorSerializer,
+        },
+    )
     @action(detail=False, methods=['post'])
     def install_driver(self, request):
         """

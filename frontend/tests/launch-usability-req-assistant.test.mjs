@@ -14,6 +14,7 @@ const assistantIcons = Object.fromEntries([
 async function loadRequirement(t, { isAdmin = false, api = {} } = {}) {
   const navigations = []
   const h = await loadSfcSetup('src/views/requirement-analysis/RequirementAnalysisView.vue', {
+    './RequirementImpactPanel.vue': { default: {} },
     '@/utils/api': { default: { get: async () => ({ data: {} }), ...api } },
     '@/stores/user': { useUserStore: () => ({ user: { id: 7 }, isAdmin }) },
     '@/utils/safe-html.js': { renderSafeMarkdown: value => value },

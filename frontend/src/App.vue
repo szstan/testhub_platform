@@ -10,13 +10,13 @@
 import { computed } from 'vue'
 import { ElConfigProvider } from 'element-plus'
 import { useAppStore } from '@/stores/app'
-import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import en from 'element-plus/es/locale/lang/en'
+import i18n from '@/locales'
 
 const appStore = useAppStore()
 
 const elementLocale = computed(() => {
-  return appStore.language === 'zh-cn' ? zhCn : en
+  const locale = appStore.language === 'zh-cn' ? 'zh-cn' : 'en'
+  return i18n.global.getLocaleMessage(locale)
 })
 
 </script>

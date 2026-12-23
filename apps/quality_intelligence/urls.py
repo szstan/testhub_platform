@@ -11,6 +11,7 @@ from .views import (
     FailureReviewAuditViewSet,
     IngestView,
     ItemViewSet,
+    MaintenanceQueueView,
     MetricViewSet,
     ProfileViewSet,
     QuarantineViewSet,
@@ -39,6 +40,7 @@ router.register(r"comparisons", ComparisonViewSet, basename="quality-comparison"
 
 urlpatterns = [
     path("ingest/", IngestView.as_view(), name="ingest"),
+    path("maintenance/", MaintenanceQueueView.as_view(), name="maintenance"),
     path("summary/", SummaryView.as_view(), name="summary"),
     path("trend/", TrendView.as_view(), name="trend"),
     path("", include(router.urls)),

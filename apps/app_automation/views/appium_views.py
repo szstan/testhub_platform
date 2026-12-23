@@ -1,11 +1,21 @@
 """Authenticated recorder endpoints backed by the isolated Appium task queue."""
 
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..appium_models import AppiumOperation
+from ..openapi import (
+    APPIUM_OPERATION_RESPONSE,
+    APPIUM_OPERATION_REQUEST,
+    AppOpenApiErrorSerializer,
+    AppiumAcceptedOperationResponseSerializer,
+    AppiumIdentityRequestSerializer,
+    AppiumSessionStartRequestSerializer,
+    AppiumOperationPendingResponseSerializer,
+)
 from ..appium_sessions import (
     AppiumRequestError,
     dispatch_operation,
@@ -50,6 +60,18 @@ def _request_error(error):
 class AppiumSessionStartView(APIView):
     permission_classes = (IsAuthenticated,)
 
+    @extend_schema(
+        operation_id='appium_session_start',
+        request=AppiumSessionStartRequestSerializer,
+        responses={
+            202: AppiumAcceptedOperationResponseSerializer,
+            400: AppOpenApiErrorSerializer,
+            403: AppOpenApiErrorSerializer,
+            404: AppOpenApiErrorSerializer,
+            409: AppOpenApiErrorSerializer,
+            503: AppOpenApiErrorSerializer,
+        },
+    )
     def post(self, request, device_id):
         payload = request.data
         allowed = IDENTITY_FIELDS | {"project_id", "app_package_id"}
@@ -82,6 +104,18 @@ class AppiumSessionStartView(APIView):
 class AppiumSessionOperationView(APIView):
     permission_classes = (IsAuthenticated,)
 
+    @extend_schema(
+        operation_id='appium_session_operation',
+        request=APPIUM_OPERATION_REQUEST,
+        responses={
+            202: AppiumAcceptedOperationResponseSerializer,
+            400: AppOpenApiErrorSerializer,
+            403: AppOpenApiErrorSerializer,
+            404: AppOpenApiErrorSerializer,
+            409: AppOpenApiErrorSerializer,
+            503: AppOpenApiErrorSerializer,
+        },
+    )
     def post(self, request, session_id):
         payload = request.data
         allowed = IDENTITY_FIELDS | {"action", "element_id", "locator"}
@@ -118,6 +152,18 @@ class AppiumSessionOperationView(APIView):
 class AppiumSessionCloseView(APIView):
     permission_classes = (IsAuthenticated,)
 
+    @extend_schema(
+        operation_id='appium_session_close',
+        request=AppiumIdentityRequestSerializer,
+        responses={
+            202: AppiumAcceptedOperationResponseSerializer,
+            400: AppOpenApiErrorSerializer,
+            403: AppOpenApiErrorSerializer,
+            404: AppOpenApiErrorSerializer,
+            409: AppOpenApiErrorSerializer,
+            503: AppOpenApiErrorSerializer,
+        },
+    )
     def post(self, request, session_id):
         try:
             expected_user_id, lease_token, request_key = _identity_payload(request.data)
@@ -142,6 +188,14 @@ class AppiumSessionCloseView(APIView):
 class AppiumOperationStatusView(APIView):
     permission_classes = (IsAuthenticated,)
 
+    @extend_schema(
+        operation_id='appium_operation_status',
+        responses={
+            200: APPIUM_OPERATION_RESPONSE,
+            202: AppiumOperationPendingResponseSerializer,
+            404: AppOpenApiErrorSerializer,
+        },
+    )
     def get(self, request, operation_id):
         operation = AppiumOperation.objects.filter(
             pk=operation_id, user=request.user,

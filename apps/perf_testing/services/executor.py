@@ -688,7 +688,11 @@ def lock_execution_admission():
         if not updated:
             raise RuntimeError('压测执行准入锁尚未初始化，请先执行数据库迁移')
     else:
-        PerfExecutionAdmission.objects.select_for_update().get(pk='global')
+        # A flush/restore can leave the singleton missing even with the schema
+        # up to date. The PK serializes concurrent inserts. Both the initial
+        # lookup and get_or_create's collision retry must use a locking read;
+        # a newly inserted row is held by the caller's admission transaction.
+        PerfExecutionAdmission.objects.select_for_update().get_or_create(pk='global')
 
 
 def _refresh_script_ref(scenario, script_ref):
@@ -921,7 +925,7 @@ def stop_execution(execution, graceful=True):
         if error:
             return False, f'无法确认压测进程组已退出，执行保持停止中：{error}'
 
-        message = '压测已优雅停止'
+        message = '压测已优雅停止' if graceful else '压测进程组已强制终止'
         if graceful and not exited:
             if not _signal_owned_process_group(process_group, force=True):
                 return False, '强制停止压测进程组时信号失败，执行保持停止中'
@@ -1665,7 +1669,11 @@ def _run_execution(execution_id, stdout=None, lease_heartbeat=None):
     # 否则场景在排队期间被清空/改动后，执行会悄悄按新配置跑，结果不可复现；
     # 空快照应当在引擎 prepare 阶段显式失败，而不是被掩盖。
     if execution.load_snapshot is not None:
-        snapshot['load_config'] = execution.load_snapshot
+        stored_load_snapshot = execution.load_snapshot
+        snapshot['load_config'] = {
+            key: value for key, value in stored_load_snapshot.items()
+            if key != '_perf_observability'
+        } if isinstance(stored_load_snapshot, dict) else stored_load_snapshot
     if execution.steps_snapshot is not None:
         snapshot['steps'] = execution.steps_snapshot
     # script_ref 决定引擎用「上传脚本」还是「场景生成」模式；JMETER 引擎在 prepare 阶段读取
@@ -1676,6 +1684,9 @@ def _run_execution(execution_id, stdout=None, lease_heartbeat=None):
     sample_interval = max(int((snapshot.get('runtime_config') or {}).get('sample_interval') or 1), 1)
     planned = float((snapshot['load_config'] or {}).get('_planned_duration') or 0)
     db_interval = _db_sample_interval(planned, sample_interval)
+    from .performance_window import persist_execution_observability
+    persist_execution_observability(
+        execution, snapshot.get('env_config'), snapshot.get('steps'), db_interval)
 
     state = {
         'engine': None,

@@ -28,7 +28,9 @@ AI suggestion 的输入、输出、prompt version、model、token/cost、target 
 - `apps/quality_intelligence/migrations/0003_qualityfailurereviewaudit.py`
 - `apps/perf_testing/migrations/0011_alter_perfenvironment_verify_ssl.py`
 - `apps/executions/migrations/0018_scale_indexes.py`
-- `apps/executions/migrations/0019_execution_delivery_leases.py`
+- `apps/executions/migrations/0020_testruncasehistory_snapshot_fields.py`
+- `apps/executions/migrations/0021_executionfailurereviewaudit.py`
+- `apps/executions/migrations/0022_dataset_fixture_lifecycle.py`
 - `apps/app_automation/migrations/0005_device_lease_generation.py`
 - `apps/quality_intelligence/migrations/0006_scale_indexes.py`
 - `apps/quality_intelligence/migrations/0007_project_namespaces_and_cluster_index.py`
@@ -145,6 +147,28 @@ python scripts/testhub_ci.py --base-url "https://testhub.example.com" release-ga
 quarantine 包含 owner、expiry、approval status 和 approval note。需要审批的 quarantine 必须由独立的 privileged reviewer 批准，owner 不能自审；release 可以由 owner 或 privileged reviewer 执行。统一 dispatch 和 adapter 两个边界都会检查有效 quarantine，override 必须由 privileged actor 提供原因，并写入 project-scoped audit。
 
 Failure Review、quarantine transition、AI suggestion review 都使用 append-only audit rows。强制重建 QI 派生 failure 时使用稳定 source/item/signature key；review audit 通过 durable source key 保留，不依赖被重建的 failure row。
+
+## 失败证据、AI 分类建议与人工反馈（P1）
+
+`GET /api/executions/jobs/<job_id>/failure-analysis/` 只汇总该 job 当前最终 attempt 的 failed/blocked step。响应给出规则分类、签名、失败步数、用例数和 evidence digest；不返回错误日志样本。失败聚类的 `cases` 列表最多展示 20 个标识，后端复核始终从当前 job 证据重新解析完整用例集合。
+
+AI 建议通过 `POST /api/executions/jobs/<job_id>/failure-suggestions/` 请求，客户端只提交当前聚类的 `signature`。项目写权限、job 和 signature 归属、`EXECUTION_AI_SUGGESTIONS_ENABLED` 与 `QUALITY_AI_ENABLED` 两个开关，以及当前用户可访问的 active reviewer model 都由服务端验证。没有模型或任一开关关闭时，API 返回不可用状态，确定性规则分类和人工反馈仍可用。配置可用时，执行模块复用需求分析中的 OpenAI-compatible 模型调用封装；送入模型的 evidence excerpt 经过既有 payload redaction，输出必须通过类别、JSON 和置信度校验才会保存。模型输入和输出经过 redaction 后记录在 `ExecutionAISuggestion`；客户端不能通过通用 AI suggestion create 接口伪造受信任结果。
+
+展开聚类后，通过 `GET /api/executions/jobs/<job_id>/failure-cases/?signature=...&page=1&page_size=20` 获取 `count` 和 `results` 中的用例标识。按指定 `case_key` 复核时只更新该用例；空白、非字符串或不属于该签名的标识返回 400。只有完全省略 `case_key` 才是整簇操作，整簇最多 5000 个不同标识，大簇需逐条复核。
+
+`POST /api/executions/jobs/<job_id>/failure-review/` 接受 signature、人工分类和备注，可选 case key 必须属于该 job/signature。job 行锁串行化同一 job 的复核；每个用例的新增或修改都写入 `ExecutionFailureReviewAudit`，AI 建议完成全聚类人工复核时追加 `human_confirmed` 或 `human_corrected` AI audit。`GET /api/executions/failure-review-audits/` 按当前用户可访问项目读取人工复核审计。
+
+analysis 响应的 `review_coverage` 是已复核的 cluster-case 数 / 全部 cluster-case 数；`cluster_review_coverage` 是完整复核聚类数 / 聚类总数；`ai_coverage` 是有有效模型建议的聚类数 / 聚类总数；`ai_agreement_rate` 是完整人工复核后与 AI 类别一致的聚类数 / 完整复核且有 AI 建议的聚类数。没有可比较建议时一致率为 `null`，不会把规则结果计作 AI 建议。复核只记录人工判断和审计，不会自动执行、修改资产或放行。
+
+## 测试数据准备与回收生命周期（P1）
+
+`ExecutionDataset.expires_at` 为空表示不设有效期；到期后，新的执行任务和新的 fixture 关联会被拒绝。任务创建、fixture 登记、数据集转移和删除都在事务内锁定同一数据集行。锁后重查当前项目及权限，新增使用还校验启用状态和有效期；转移和删除在锁内检查引用，避免使用旧校验结果保存其他项目的数据快照。`GET /api/executions/fixtures/` 支持 `project`、`status`、`page` 和 `page_size`，每页最多 100 条。任务创建时生成的 `dataset_snapshot` 与 variant 是执行证据；数据集后续到期或变更不会改写它们，已有快照任务继续使用原有证据。没有快照的直接执行请求会在 adapter 入口重新校验数据集。已被执行任务或 fixture 关联的数据集不能转移项目或删除；要停止新使用时可禁用或设置有效期。
+
+`POST /api/executions/fixtures/` 以项目写权限登记准备记录，可关联同项目数据集，并要求明确 `run_id`。每项目 `run_id` 唯一；重复提交只有在 dataset 和对象引用完全一致时才返回已有记录，不同内容返回 409。`references` 只接受显式对象类型和字符串/整数 ID，不接受通配符；最多 100 种对象、1000 个 ID。数据集内容、fixture 引用和备注在 API 响应及审计中脱敏。
+
+`POST /api/executions/fixtures/<id>/cleanup/` 的兼容空请求不会调用外部清理器；有对象引用时只返回未执行清理的状态并保留 `cleanup_required`。操作员可以提交 `confirmed: true` 和与登记记录完全匹配的 `references`，声明对象已在 TestHub 外部回收。该请求只写入 `confirmed` 状态和 `ExecutionFixtureAudit`，响应 `external_action_performed: false`；平台没有外部清理能力，不声称资源已由平台删除，也不向外部系统发送请求。相同确认重复提交幂等返回，状态行锁和每 fixture/action 唯一约束避免重复确认审计。`GET /api/executions/fixture-audits/` 按可访问项目读取准备与确认记录。
+
+前端“数据集与插件”页面可设置/查看有效期、按项目登记 fixture 和查看明确对象引用；确认操作会再次展示确切对象 ID，并说明平台只记录确认。到期数据集仍可查看和编辑，不能用于新的任务或 fixture。该生命周期不自动清扫外部数据，也不批量删除记录。
 
 ## HTTP、证据和通知边界
 

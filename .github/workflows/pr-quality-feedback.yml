@@ -1,0 +1,62 @@
+name: TestHub PR quality feedback
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testhub-pr-quality-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-quality-feedback:
+    if: vars.TESTHUB_PR_FEEDBACK_ENABLED == 'true'
+    name: TestHub PR quality feedback
+    runs-on: ubuntu-24.04
+    container: python:3.12-bookworm
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Load policy from the exact base commit, never the PR head
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: policy
+          persist-credentials: false
+      - name: Check out the candidate separately without credentials
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Install dependencies from the base checkout only
+        working-directory: policy
+        run: python -I -m pip install --isolated -r requirements-prod.txt
+      - name: Run candidate as an unprivileged child and evaluate with the base policy
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+          FEEDBACK_TEMPLATE: ${{ vars.TESTHUB_PR_FEEDBACK_TEMPLATE }}
+        run: |
+          set -euo pipefail
+          umask 022
+          python -I policy/scripts/ci_pr_guard.py \
+            --platform github --candidate candidate --sha "$HEAD_SHA" \
+            --repository "$REPOSITORY" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --results-dir "$RUNNER_TEMP/testhub-pr-quality/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" \
+            --summary-file "$GITHUB_STEP_SUMMARY" --template "$FEEDBACK_TEMPLATE"
+      - name: Retain test report and execution evidence
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: testhub-pr-quality-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/testhub-pr-quality/${{ github.run_id }}/${{ github.run_attempt }}/junit.xml
+            ${{ runner.temp }}/testhub-pr-quality/${{ github.run_id }}/${{ github.run_attempt }}/run-state.json
+          if-no-files-found: error
+          retention-days: 14

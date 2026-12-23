@@ -8,6 +8,7 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .models import (PerfBaseline, PerfDataFile, PerfExecution, PerfMetricSample,
@@ -22,6 +23,15 @@ LOAD_MODELS = ('CONCURRENCY', 'RAMPING', 'RPS', 'SPIKE')
 VARIABLE_TYPES = ('CONSTANT', 'RANDOM_INT', 'RANDOM_STRING', 'ENUM', 'UUID', 'TIMESTAMP', 'CSV')
 EXTRACTOR_TYPES = ('JSON_PATH', 'REGEX', 'HEADER')
 ASSERTION_TYPES = ('STATUS_CODE', 'CONTAINS', 'NOT_CONTAINS', 'JSON_PATH', 'RESPONSE_TIME', 'REGEX')
+
+
+class PerfStopRequestSerializer(serializers.Serializer):
+    graceful = serializers.BooleanField(default=True)
+
+
+class PerfStopResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    message = serializers.CharField()
 
 
 class SimpleUserSerializer(serializers.ModelSerializer):
@@ -201,6 +211,33 @@ def validate_variables(value):
 # ====================================================================== #
 # 项目
 # ====================================================================== #
+_JSON_VALUE_SCHEMA = {
+    'oneOf': [
+        {'type': 'string', 'nullable': True},
+        {'type': 'number'},
+        {'type': 'boolean'},
+        {'type': 'object', 'additionalProperties': {}},
+        {'type': 'array', 'items': {}},
+    ],
+}
+
+
+@extend_schema_field(_JSON_VALUE_SCHEMA)
+class PerfJsonValueField(serializers.JSONField):
+    pass
+
+
+class PerfScenarioLastExecutionSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    execution_no = serializers.CharField()
+    status = serializers.CharField()
+    sla_result = serializers.CharField()
+    tps = PerfJsonValueField(allow_null=True)
+    p95_rt = PerfJsonValueField(allow_null=True)
+    error_rate = PerfJsonValueField(allow_null=True)
+    created_at = serializers.DateTimeField(allow_null=True)
+
+
 class PerfProjectSerializer(serializers.ModelSerializer):
     owner = SimpleUserSerializer(read_only=True)
     members = SimpleUserSerializer(many=True, read_only=True)
@@ -216,12 +253,12 @@ class PerfProjectSerializer(serializers.ModelSerializer):
                   'created_at', 'updated_at']
         read_only_fields = ['created_at', 'updated_at']
 
-    def get_scenario_count(self, obj):
+    def get_scenario_count(self, obj) -> int:
         if hasattr(obj, 'scenario_count_anno'):
             return obj.scenario_count_anno or 0
         return obj.scenarios.count()
 
-    def get_execution_count(self, obj):
+    def get_execution_count(self, obj) -> int:
         if hasattr(obj, 'execution_count_anno'):
             return obj.execution_count_anno or 0
         return obj.executions.count()
@@ -352,9 +389,10 @@ class PerfScenarioListSerializer(serializers.ModelSerializer):
                   'enabled', 'step_count', 'load_model', 'last_execution',
                   'created_by_name', 'created_at', 'updated_at']
 
-    def get_load_model(self, obj):
+    def get_load_model(self, obj) -> str:
         return (obj.load_config or {}).get('model', 'CONCURRENCY')
 
+    @extend_schema_field(PerfScenarioLastExecutionSerializer(allow_null=True))
     def get_last_execution(self, obj):
         # 优先使用 ViewSet 列表查询里的关联子查询注解（避免 N+1）；
         # 未注解时（列表外的其它场景）回退为单条查询。
@@ -400,7 +438,7 @@ class PerfScenarioSerializer(serializers.ModelSerializer):
                   'has_active_execution', 'created_at', 'updated_at']
         read_only_fields = ['created_at', 'updated_at']
 
-    def get_has_active_execution(self, obj):
+    def get_has_active_execution(self, obj) -> bool:
         return obj.has_active_execution()
 
     def validate_project(self, value):
@@ -517,18 +555,22 @@ class PerfExecutionListSerializer(serializers.ModelSerializer):
                   'tps', 'p95_rt', 'error_rate', 'total_requests',
                   'progress', 'start_time', 'end_time', 'duration', 'created_at']
 
-    def get_executed_by_name(self, obj):
+    def get_executed_by_name(self, obj) -> str:
         return obj.executed_by.username if obj.executed_by else '系统'
 
+    @extend_schema_field(_JSON_VALUE_SCHEMA)
     def get_tps(self, obj):
         return (obj.summary or {}).get('tps')
 
+    @extend_schema_field(_JSON_VALUE_SCHEMA)
     def get_p95_rt(self, obj):
         return (obj.summary or {}).get('p95_rt')
 
+    @extend_schema_field(_JSON_VALUE_SCHEMA)
     def get_error_rate(self, obj):
         return (obj.summary or {}).get('error_rate')
 
+    @extend_schema_field(_JSON_VALUE_SCHEMA)
     def get_total_requests(self, obj):
         return (obj.summary or {}).get('total_requests')
 
@@ -551,7 +593,17 @@ class PerfExecutionDetailSerializer(serializers.ModelSerializer):
                   'executed_by', 'request_stats', 'progress', 'has_raw_detail',
                   'start_time', 'end_time', 'duration', 'created_at']
 
-    def get_has_raw_detail(self, obj):
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        load_snapshot = representation.get('load_snapshot')
+        if isinstance(load_snapshot, dict):
+            representation['load_snapshot'] = {
+                key: value for key, value in load_snapshot.items()
+                if key != '_perf_observability'
+            }
+        return representation
+
+    def get_has_raw_detail(self, obj) -> bool:
         import os
         from django.conf import settings as dj_settings
         if not obj.artifact_dir:
@@ -589,7 +641,7 @@ class PerfBaselineSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError('无权使用该性能执行记录')
         return value
 
-    def get_set_by_name(self, obj):
+    def get_set_by_name(self, obj) -> str:
         return obj.set_by.username if obj.set_by else ''
 
     def validate_tolerance(self, value):
@@ -626,10 +678,10 @@ class PerfDataFileSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('无权使用该性能项目')
         return value
 
-    def get_uploaded_by_name(self, obj):
+    def get_uploaded_by_name(self, obj) -> str:
         return obj.uploaded_by.username if obj.uploaded_by else ''
 
-    def get_file_size(self, obj):
+    def get_file_size(self, obj) -> int:
         try:
             return obj.file.size
         except Exception:  # noqa: BLE001 - 文件可能已被清理

@@ -190,10 +190,34 @@ export default {
     newElement: 'New Element',
     editElement: 'Edit Element',
     createElement: 'Create Element',
+    detailTitle: 'Element Details',
     elementName: 'Element Name',
     page: 'Page',
     locatorStrategy: 'Locator Strategy',
     locatorValue: 'Locator Value',
+    impact: {
+      title: 'Reference Impact',
+      scopeNotice: 'Only saved foreign-key references in the current project are counted.',
+      pageObjects: 'Page Objects',
+      scripts: 'Scripts',
+      testCases: 'Test Cases',
+      testSuites: 'Suites',
+      steps: 'Steps: {steps}',
+      loadFailed: 'Failed to load locator references',
+      blindSpots: 'Static analysis blind spots',
+      references: {
+        pageObjectStep: 'Script step references a page object',
+        scriptStepElement: 'Script step directly references the element',
+        scriptElementUsage: 'Script element usage record',
+        suiteScript: 'Suite includes script',
+        suiteCase: 'Suite includes test case'
+      },
+      blindSpotDetails: {
+        inlineCodeLocator: 'Inline locators in code scripts and imported code are not parsed.',
+        freeformParamsOrMissingUsage: 'Free-form JSON parameters and code references without ScriptElementUsage rows are not counted.',
+        savedRelationsOnly: 'Results reflect saved database relationships and do not infer deleted or unsaved references.'
+      }
+    },
     isUnique: 'Is Unique',
     waitTimeout: 'Wait Timeout',
     waitTimeoutUnit: 'seconds',
@@ -991,6 +1015,8 @@ export default {
   // Page Object Management
   pageObject: {
     title: 'Page Object Management',
+    publicComponentNotice: 'Page objects are reusable page components within the selected project. Element links use saved project relationships.',
+    editPageObject: 'Edit Page Object',
     newPageObject: 'New Page Object',
     pageObjectList: 'Page Object List',
     searchPlaceholder: 'Search page objects...',
@@ -1036,6 +1062,9 @@ export default {
     },
     messages: {
       loadProjectsFailed: 'Failed to load projects',
+      loadPageObjectsFailed: 'Failed to load page objects',
+      loadPageObjectElementsFailed: 'Failed to load selected page object elements',
+      loadAvailableElementsFailed: 'Failed to load available elements',
       selectPageObjectFirst: 'Please select a page object first',
       elementAlreadyExists: 'This element already exists in the page object',
       addElementSuccess: 'Element added successfully',
@@ -1057,7 +1086,9 @@ export default {
       deletePageObjectSuccess: 'Page object deleted successfully',
       deletePageObjectFailed: 'Failed to delete page object',
       createPageObjectSuccess: 'Page object created successfully',
-      createPageObjectFailed: 'Failed to create page object'
+      createPageObjectFailed: 'Failed to create page object',
+      updatePageObjectSuccess: 'Page object updated successfully',
+      updatePageObjectFailed: 'Failed to update page object'
     }
   },
 
@@ -1065,6 +1096,15 @@ export default {
   script: {
     title: 'Script List',
     capabilityNotice: 'Scripts can be authored and downloaded, but are not executed by this application.',
+    revision: 'Revision',
+    revisionHistory: 'Revision History',
+    revisionActionColumn: 'Action',
+    revisionAction: { create: 'Created', edit: 'Edit', rollback: 'Rollback' },
+    revisionHistoryNotice: 'Snapshot contents are kept for server-side restore and omitted from the history response. Each rollback requires explicit confirmation.',
+    rollbackToRevision: 'Restore revision {revision}',
+    rollbackConfirm: 'Restore script "{name}" to revision {revision} and create a new revision record? This action cannot be undone.',
+    changedFields: 'Changed Fields',
+    changedBy: 'Changed By',
     export: 'Export',
     newScript: 'New Script',
     index: 'No.',
@@ -1109,6 +1149,11 @@ export default {
       enterNewName: 'Please enter new script name',
       renameSuccess: 'Renamed successfully',
       renameFailed: 'Failed to rename',
+      revisionLoadFailed: 'Failed to load script revisions',
+      rollbackSuccess: 'Restored script to revision {revision}',
+      rollbackFailed: 'Failed to restore script revision',
+      rollbackConflict: 'The script changed elsewhere. Refresh the list and reopen revision history.',
+      revisionMismatch: 'The displayed revision does not belong to this script. Reopen revision history before restoring it.',
       deleteConfirm: 'Are you sure to delete script "{name}"? This action cannot be undone.',
       confirmDelete: 'Confirm Delete',
       deleteSuccess: 'Deleted successfully',

@@ -190,10 +190,34 @@ export default {
     newElement: '新增元素',
     editElement: '编辑UI元素',
     createElement: '新增UI元素',
+    detailTitle: '元素详情',
     elementName: '元素名称',
     page: '所属页面',
     locatorStrategy: '定位策略',
     locatorValue: '定位值',
+    impact: {
+      title: '关联影响范围',
+      scopeNotice: '仅统计当前项目中已保存的外键关联。',
+      pageObjects: '页面对象',
+      scripts: '脚本',
+      testCases: '用例',
+      testSuites: '套件',
+      steps: '步骤：{steps}',
+      loadFailed: '读取定位器关联失败',
+      blindSpots: '静态盲区',
+      references: {
+        pageObjectStep: '脚本步骤引用页面对象',
+        scriptStepElement: '脚本步骤直接引用元素',
+        scriptElementUsage: '脚本元素使用记录',
+        suiteScript: '套件包含脚本',
+        suiteCase: '套件包含用例'
+      },
+      blindSpotDetails: {
+        inlineCodeLocator: '不会解析代码脚本中的内联定位器或外部导入代码。',
+        freeformParamsOrMissingUsage: '自由格式 JSON 参数及缺少 ScriptElementUsage 记录的代码引用不会计入。',
+        savedRelationsOnly: '只反映当前已保存的数据库关联，不推断已删除或尚未保存的引用。'
+      }
+    },
     isUnique: '是否唯一',
     waitTimeout: '等待超时',
     waitTimeoutUnit: '秒',
@@ -991,6 +1015,8 @@ export default {
   // 页面对象管理
   pageObject: {
     title: '页面对象管理',
+    publicComponentNotice: '页面对象是当前项目内可复用的页面组件；其元素关联由已保存的项目关系维护。',
+    editPageObject: '编辑页面对象',
     newPageObject: '新增页面对象',
     pageObjectList: '页面对象列表',
     searchPlaceholder: '搜索页面对象...',
@@ -1036,6 +1062,9 @@ export default {
     },
     messages: {
       loadProjectsFailed: '获取项目列表失败',
+      loadPageObjectsFailed: '获取页面对象列表失败',
+      loadPageObjectElementsFailed: '获取当前页面对象的元素失败',
+      loadAvailableElementsFailed: '获取可选元素失败',
       selectPageObjectFirst: '请先选择页面对象',
       elementAlreadyExists: '该元素已经存在于页面对象中',
       addElementSuccess: '元素添加成功',
@@ -1057,15 +1086,26 @@ export default {
       deletePageObjectSuccess: '页面对象删除成功',
       deletePageObjectFailed: '页面对象删除失败',
       createPageObjectSuccess: '页面对象创建成功',
-      createPageObjectFailed: '页面对象创建失败'
+      createPageObjectFailed: '页面对象创建失败',
+      updatePageObjectSuccess: '页面对象已更新',
+      updatePageObjectFailed: '页面对象更新失败'
     }
   },
 
   // 脚本管理
   script: {
     title: '脚本列表',
+    export: '导出脚本',
     capabilityNotice: '脚本支持编写和下载，本应用不会执行脚本。',
-    export: '导出',
+    revision: '修订',
+    revisionHistory: '修订历史',
+    revisionActionColumn: '修订动作',
+    revisionAction: { create: '创建', edit: '编辑保存', rollback: '回滚' },
+    revisionHistoryNotice: '历史内容快照仅用于服务端恢复，不在历史列表中返回。回滚前会显示目标版本并再次确认。',
+    rollbackToRevision: '回滚到版本 {revision}',
+    rollbackConfirm: '将脚本“{name}”恢复到修订 {revision}，并创建新的修订记录。此操作不能撤销，是否继续？',
+    changedFields: '变更字段',
+    changedBy: '操作者',
     newScript: '新建脚本',
     index: '序号',
     projectColumn: '项目',
@@ -1109,6 +1149,11 @@ export default {
       enterNewName: '请输入新的脚本名称',
       renameSuccess: '重命名成功',
       renameFailed: '重命名失败',
+      revisionLoadFailed: '读取脚本修订历史失败',
+      rollbackSuccess: '脚本已回滚到修订 {revision}',
+      rollbackFailed: '脚本回滚失败',
+      rollbackConflict: '脚本已被其他操作修改，请刷新列表后重新打开修订历史。',
+      revisionMismatch: '当前显示的修订不属于此脚本，请重新打开修订历史后再回滚。',
       deleteConfirm: '确定要删除脚本"{name}"吗？此操作不可恢复。',
       confirmDelete: '确认删除',
       deleteSuccess: '删除成功',

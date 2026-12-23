@@ -71,7 +71,51 @@ export default {
     mapFirstHint: '请先保存项目映射，再选择该项目的负责人和缺陷。',
     noWritableProjects: '暂无可写项目，请先创建项目或联系负责人申请写入权限。',
     optionsFailed: '成员或缺陷选项加载失败，请重试。',
-    empty: '暂无失败 cluster'
+    empty: '暂无失败 cluster',
+    history: '历史与证据'
+  },
+  maintenance: {
+    title: '自动化维护队列',
+    subtitle: '按可见质量数据汇总稳定性、失败、重试、复核与证据。',
+    days: '{days} 天窗口',
+    signals: '可操作信号',
+    windows: '通过 / 失败尝试（稳定性）',
+    continuousFailure: '连续失败运行',
+    retryRecovery: '重试恢复 / 失败运行',
+    lastSuccess: '窗口内最近成功',
+    assignment: '负责人 / 缺陷',
+    reviewEvidence: '复核 / 证据',
+    noFailureReview: '无失败复核记录',
+    openOwnership: '责任闭环',
+    unknown: '未知',
+    unassigned: '未分派',
+    version: '版本',
+    empty: '当前窗口没有可操作队列项。',
+    noClusterHistory: '暂无聚类失败历史。',
+    historyTruncated: '当前显示该失败最新的复核与证据记录。',
+    boundary: '信号只基于已摄取数据；未知保持未知。不会自动修改资产、隔离用例或放行。组件影响范围目前未知。',
+    assertionRecorded: '已记录',
+    assertionNone: '未记录断言',
+    assertionUnknown: '未知',
+    signal: {
+      LONG_UNEXECUTED: '窗口内未执行',
+      FLAKY: '波动',
+      CONTINUOUS_FAILURE: '连续失败',
+      LOCATOR_FAILURE: '定位器失败',
+      UNCLASSIFIED_FAILURE: '未分类失败',
+      PENDING_REVIEW: '待复核',
+      DEFECT_FOLLOW_UP: '产品缺陷待跟进',
+      DURATION_REGRESSION: '耗时指标回归',
+      NO_EFFECTIVE_ASSERTIONS: '未记录有效断言',
+      POTENTIAL_DUPLICATE_SCENARIO: '疑似重复场景',
+      FAILURE_HISTORY: '存在失败历史'
+    },
+    evidence: {
+      AVAILABLE: '可用证据',
+      REDACTED: '已脱敏证据',
+      UNAVAILABLE: '不可用证据',
+      MISSING: '无关联证据'
+    }
   },
   profiles: {
     eyebrow: '可靠性治理',
@@ -97,6 +141,9 @@ export default {
     executionRequired: '请输入来源执行 ID。',
     reused: '已复用已有质量运行。',
     created: '质量运行已创建。'
+  },
+  source: {
+    CI: 'CI 任务（JUnit/Allure）'
   },
   review: {
     title: 'Review 失败分类',
@@ -211,6 +258,7 @@ export default {
     noMessage: '无安全摘要',
     reviewed: '已 Review',
     unreviewed: '待 Review',
+    humanCorrection: '人工修正',
     active: '生效',
     inactive: '停用'
   },
@@ -218,6 +266,7 @@ export default {
     source: '来源',
     execution: '来源执行',
     project: '项目',
+    environment: '环境',
     status: '质量状态',
     sourceStatus: '来源状态',
     createdAt: '创建时间',

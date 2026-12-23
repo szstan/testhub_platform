@@ -94,6 +94,7 @@ def make_runner(monkeypatch, adb):
 def test_hidden_state_passes_when_fake_hierarchy_proves_target_absent(
     monkeypatch, action_name,
 ):
+    monkeypatch.setattr(native_locator.time, 'monotonic', lambda: 0.0)
     adb = FakeADB(HIERARCHY_WITHOUT_TARGET)
     flow_module, runner = make_runner(monkeypatch, adb)
     step = {

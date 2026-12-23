@@ -1,12 +1,11 @@
 import { createI18n } from 'vue-i18n'
 import zhCn from './lang/zh-cn/index.js'
-import en from './lang/en/index.js'
 import { datetimeFormats } from './datetimeFormats.js'
 import { numberFormats } from './numberFormats.js'
 import { pluralRules } from './pluralRules.js'
 
 // 从 localStorage 获取语言设置，默认中文
-const defaultLang = localStorage.getItem('app-lang') || 'zh-cn'
+const defaultLang = localStorage.getItem('app-lang') === 'en' ? 'en' : 'zh-cn'
 
 // 开发环境下的缺失翻译警告处理器
 const missingHandler = (locale, key, vm, values) => {
@@ -23,11 +22,8 @@ const i18n = createI18n({
   fallbackLocale: 'zh-cn', // 缺省语言
   globalInjection: true, // 全局注入 $t 函数
 
-  // 语言消息
-  messages: {
-    'zh-cn': zhCn,
-    'en': en
-  },
+  // Keep the fallback in the startup graph, even if the optional English chunk fails.
+  messages: { 'zh-cn': zhCn },
 
   // 日期时间格式化
   datetimeFormats,
@@ -50,5 +46,30 @@ const i18n = createI18n({
   // 禁用 HTML 转义，避免占位符被误解析
   escapeParameter: false
 })
+
+let englishLoad
+
+export async function ensureLocaleMessages(locale) {
+  if (locale === 'zh-cn') return
+  if (locale !== 'en') throw new RangeError('Unsupported language')
+  if (!englishLoad) {
+    englishLoad = import('./lang/en/index.js')
+      .then(({ default: messages }) => i18n.global.setLocaleMessage('en', messages))
+      .catch(error => {
+        englishLoad = undefined
+        throw error
+      })
+  }
+  return englishLoad
+}
+
+if (defaultLang === 'en') {
+  try {
+    await ensureLocaleMessages('en')
+  } catch (error) {
+    i18n.global.locale.value = 'zh-cn'
+    console.error('Failed to load English messages; using Chinese', error)
+  }
+}
 
 export default i18n

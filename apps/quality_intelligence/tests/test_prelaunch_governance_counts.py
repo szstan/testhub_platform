@@ -14,15 +14,22 @@ def test_governance_counts_are_scoped_and_use_complete_filtered_totals():
     other = User.objects.create_user(username='quality-total-other')
     project = Project.objects.create(name='Quality totals', owner=owner)
     private = Project.objects.create(name='Hidden quality totals', owner=other)
-    profiles = QualityTestProfile.objects.bulk_create([
-        QualityTestProfile(source_type='API', project_type='PROJECT', project_id=str(project.pk), test_key=f'flaky-{index}', reliability_status='FLAKY')
-        for index in range(201)
+    test_keys = [f'flaky-{index}' for index in range(201)]
+    QualityTestProfile.objects.bulk_create([
+        QualityTestProfile(source_type='API', project_type='PROJECT', project_id=str(project.pk), test_key=test_key, reliability_status='FLAKY')
+        for test_key in test_keys
     ])
+    profiles = {
+        profile.test_key: profile
+        for profile in QualityTestProfile.objects.filter(
+            source_type='API', project_type='PROJECT', project_id=str(project.pk), test_key__in=test_keys,
+        )
+    }
     QualityQuarantine.objects.bulk_create([
-        QualityQuarantine(profile=profile, owner=owner, created_by=owner, reason='Synthetic', starts_at=timezone.now(), status='ACTIVE')
-        for profile in profiles
+        QualityQuarantine(profile=profiles[test_key], owner=owner, created_by=owner, reason='Synthetic', starts_at=timezone.now(), status='ACTIVE')
+        for test_key in test_keys
     ])
-    QualityQuarantine.objects.create(profile=profiles[0], owner=owner, created_by=owner, reason='Released', starts_at=timezone.now(), status='RELEASED')
+    QualityQuarantine.objects.create(profile=profiles['flaky-0'], owner=owner, created_by=owner, reason='Released', starts_at=timezone.now(), status='RELEASED')
     ui_profile = QualityTestProfile.objects.create(source_type='UI', project_type='PROJECT', project_id=str(project.pk), test_key='ui-profile', reliability_status='FLAKY')
     QualityQuarantine.objects.create(profile=ui_profile, owner=owner, created_by=owner, reason='Other source', starts_at=timezone.now(), status='ACTIVE')
     hidden = QualityTestProfile.objects.create(source_type='API', project_type='PROJECT', project_id=str(private.pk), test_key='hidden', reliability_status='FLAKY')

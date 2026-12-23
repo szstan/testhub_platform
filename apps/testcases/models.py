@@ -13,6 +13,7 @@ def _new_external_ref():
 
 class TestCase(models.Model):
     """测试用例模型"""
+    __test__ = False
     PRIORITY_CHOICES = [
         ('low', '低'),
         ('medium', '中'),
@@ -69,6 +70,7 @@ class TestCase(models.Model):
 
 class TestCaseStep(models.Model):
     """测试用例步骤"""
+    __test__ = False
     testcase = models.ForeignKey(TestCase, on_delete=models.CASCADE, related_name='step_details')
     step_number = models.PositiveIntegerField(verbose_name='步骤序号')
     action = models.TextField(verbose_name='操作')
@@ -83,6 +85,7 @@ class TestCaseStep(models.Model):
 
 class TestCaseAttachment(models.Model):
     """测试用例附件"""
+    __test__ = False
     testcase = models.ForeignKey(TestCase, on_delete=models.CASCADE, related_name='attachments')
     name = models.CharField(max_length=255, verbose_name='附件名称')
     file = models.FileField(upload_to='testcase_attachments/', verbose_name='文件')
@@ -96,6 +99,7 @@ class TestCaseAttachment(models.Model):
 
 class TestCaseComment(models.Model):
     """测试用例评论"""
+    __test__ = False
     testcase = models.ForeignKey(TestCase, on_delete=models.CASCADE, related_name='comments')
     author = models.ForeignKey(User, on_delete=models.CASCADE, verbose_name='评论者')
     content = models.TextField(verbose_name='评论内容')
@@ -110,6 +114,7 @@ class TestCaseComment(models.Model):
 
 class TestCaseImportRecord(models.Model):
     """测试用例 Excel 导入记录"""
+    __test__ = False
 
     STATUS_CHOICES = [
         ('pending', '等待中'),
@@ -161,6 +166,7 @@ class TestCaseImportRecord(models.Model):
 
 class TestCaseSyncProfile(models.Model):
     """Project-scoped GitHub/GitLab Tests as Code synchronization profile."""
+    __test__ = False
 
     PROVIDER_CHOICES = (
         ('github', 'GitHub'),
@@ -234,6 +240,8 @@ class TestCaseSyncProfile(models.Model):
 
 class TestCaseSourceBinding(models.Model):
     """Source metadata for one synchronized test case."""
+    __test__ = False
+
 
     testcase = models.OneToOneField(TestCase, on_delete=models.CASCADE, related_name='source_binding')
     profile = models.ForeignKey(TestCaseSyncProfile, on_delete=models.CASCADE, related_name='bindings')

@@ -74,9 +74,10 @@ def test_dashboard_aggregates_only_json_arrays_in_database_and_keeps_acl():
 
     assert response.status_code == 200, response.data
     assert response.data['total_defects'] == 3
+    array_length_function = 'JSON_LENGTH' if connection.vendor == 'mysql' else 'JSON_ARRAY_LENGTH'
     defect_queries = [
         query['sql'] for query in queries
-        if 'JSON_ARRAY_LENGTH' in query['sql'].upper() and 'TEST_RUN_CASES' in query['sql'].upper()
+        if array_length_function in query['sql'].upper() and 'TEST_RUN_CASES' in query['sql'].upper()
     ]
     assert len(defect_queries) == 1
     assert 'SUM(' in defect_queries[0].upper()

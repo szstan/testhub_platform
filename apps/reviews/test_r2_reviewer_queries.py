@@ -28,12 +28,12 @@ def test_eligible_reviewer_acl_queries_do_not_scale_with_candidate_count(setting
     small_project = Project.objects.create(name='R2 small reviewer scope', owner=requester)
     large_project = Project.objects.create(name='R2 large reviewer scope', owner=requester)
 
-    small_users = User.objects.bulk_create([
-        User(username=f'r2-small-reviewer-{index:02d}') for index in range(10)
-    ])
-    large_users = User.objects.bulk_create([
-        User(username=f'r2-large-reviewer-{index:03d}') for index in range(250)
-    ])
+    small_usernames = [f'r2-small-reviewer-{index:02d}' for index in range(10)]
+    User.objects.bulk_create([User(username=username) for username in small_usernames])
+    small_users = list(User.objects.filter(username__in=small_usernames).order_by('username'))
+    large_usernames = [f'r2-large-reviewer-{index:03d}' for index in range(250)]
+    User.objects.bulk_create([User(username=username) for username in large_usernames])
+    large_users = list(User.objects.filter(username__in=large_usernames).order_by('username'))
     ProjectMember.objects.bulk_create([
         ProjectMember(project=small_project, user=user, role='developer')
         for user in small_users

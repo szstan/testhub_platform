@@ -240,6 +240,7 @@ class TestScript(models.Model):
     content = models.TextField(verbose_name='脚本内容')  # 可以是代码或JSON格式的低代码配置
     language = models.CharField(max_length=20, choices=LANGUAGE_CHOICES, verbose_name='脚本语言', default='python', blank=True)
     framework = models.CharField(max_length=20, choices=FRAMEWORK_CHOICES, verbose_name='执行框架', default='playwright', blank=True)
+    revision = models.PositiveIntegerField(default=1, editable=False, verbose_name='修订号')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
 
@@ -251,6 +252,33 @@ class TestScript(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class TestScriptRevision(models.Model):
+    """Server-held script snapshots used for review and explicit rollback."""
+    ACTION_CHOICES = [('create', '创建'), ('edit', '编辑'), ('rollback', '回滚')]
+
+    script = models.ForeignKey(TestScript, on_delete=models.CASCADE, related_name='revisions')
+    project = models.ForeignKey(UiProject, on_delete=models.CASCADE, related_name='script_revisions')
+    revision = models.PositiveIntegerField()
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES, default='edit')
+    before_snapshot = models.JSONField(default=dict, editable=False)
+    after_snapshot = models.JSONField(default=dict, editable=False)
+    changed_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name='ui_test_script_revisions',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'ui_test_script_revisions'
+        ordering = ['-revision']
+        constraints = [
+            models.UniqueConstraint(fields=['script', 'revision'], name='ui_script_revision_uniq'),
+        ]
+        indexes = [models.Index(fields=['project', 'script', '-revision'], name='ui_script_rev_scope_idx')]
+
+    def __str__(self):
+        return f'{self.script_id} revision {self.revision}'
 
 
 class PageObject(models.Model):
@@ -441,6 +469,7 @@ class ScriptElementUsage(models.Model):
 
 class TestSuite(models.Model):
     """测试套件模型"""
+    __test__ = False
     EXECUTION_STATUS_CHOICES = [
         ('not_run', '未执行'),
         ('passed', '通过'),
@@ -504,6 +533,7 @@ class TestSuiteTestCase(models.Model):
 
 class TestExecution(ExecutionFailureSummaryModel):
     """测试执行记录模型"""
+    __test__ = False
     failure_payload_field = 'result_data'
     STATUS_CHOICES = [
         ('PENDING', '待执行'),
@@ -668,6 +698,7 @@ class Screenshot(models.Model):
 
 class TestCase(models.Model):
     """UI自动化测试用例模型"""
+    __test__ = False
     STATUS_CHOICES = [
         ('draft', '草稿'),
         ('ready', '就绪'),
@@ -703,6 +734,7 @@ class TestCase(models.Model):
 
 class TestCaseStep(models.Model):
     """测试用例步骤模型"""
+    __test__ = False
     ACTION_TYPE_CHOICES = [
         ('click', '点击'),
         ('fill', '输入文本'),
@@ -748,6 +780,7 @@ class TestCaseStep(models.Model):
 
 class TestCaseExecution(ExecutionFailureSummaryModel):
     """测试用例执行记录模型"""
+    __test__ = False
     STATUS_CHOICES = [
         ('pending', '待执行'),
         ('running', '执行中'),

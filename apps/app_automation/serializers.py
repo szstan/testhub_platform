@@ -3,6 +3,7 @@ from typing import Optional
 import math
 import re
 
+from drf_spectacular.utils import extend_schema_field, inline_serializer
 from rest_framework import serializers
 from django.db import transaction
 from django.db.models import Exists, OuterRef
@@ -176,13 +177,13 @@ class AppProjectSerializer(serializers.ModelSerializer):
     def get_owner_name(self, obj) -> Optional[str]:
         return obj.owner.username if obj.owner else None
 
-    def get_member_count(self, obj):
+    def get_member_count(self, obj) -> int:
         return obj.members.count()
 
-    def get_test_case_count(self, obj):
+    def get_test_case_count(self, obj) -> int:
         return obj.test_cases.count()
 
-    def get_test_suite_count(self, obj):
+    def get_test_suite_count(self, obj) -> int:
         return obj.test_suites.count()
 
 
@@ -618,6 +619,13 @@ class AppTestSuiteCaseSerializer(serializers.ModelSerializer):
         model = AppTestSuiteCase
         fields = ('id', 'test_case', 'test_case_id', 'order')
 
+    @extend_schema_field(inline_serializer('AppTestSuiteCaseSummary', fields={
+        'id': serializers.IntegerField(),
+        'name': serializers.CharField(),
+        'description': serializers.CharField(allow_blank=True),
+        'app_package_name': serializers.CharField(allow_blank=True),
+        'updated_at': serializers.DateTimeField(),
+    }))
     def get_test_case(self, obj):
         tc = obj.test_case
         return {
@@ -661,7 +669,7 @@ class AppTestSuiteSerializer(serializers.ModelSerializer):
     def get_created_by_name(self, obj) -> Optional[str]:
         return obj.created_by.username if obj.created_by else None
 
-    def get_test_case_count(self, obj):
+    def get_test_case_count(self, obj) -> int:
         return obj.suite_cases.count()
 
 

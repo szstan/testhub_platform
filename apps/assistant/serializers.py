@@ -66,6 +66,13 @@ class AssistantSessionCreateSerializer(serializers.ModelSerializer):
         fields = ['id', 'session_id', 'title']
         read_only_fields = ['id']
     
+    def validate(self, attrs):
+        user = self.context['request'].user
+        if self.instance is not None and 'session_id' in attrs:
+            if AssistantSession.objects.filter(user=user, session_id=attrs['session_id']).exclude(pk=self.instance.pk).exists():
+                raise serializers.ValidationError({'session_id': '会话标识已存在'})
+        return attrs
+
     def create(self, validated_data):
         user = self.context['request'].user
         session, _created = AssistantSession.objects.get_or_create(

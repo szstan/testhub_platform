@@ -2,6 +2,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Q
+from drf_spectacular.utils import extend_schema_field
 from .models import (
     Artifact,
     Attempt,
@@ -13,6 +14,7 @@ from .models import (
     ExecutionDefectLink,
     ExecutionEvent,
     ExecutionFixture,
+    ExecutionFixtureAudit,
     ExecutionJob,
     ExecutionJobVariant,
     ExecutionNotificationEvent,
@@ -23,6 +25,7 @@ from .models import (
     ExecutionRetryPolicy,
     ExecutionSourceBinding,
     ExecutionFailureReview,
+    ExecutionFailureReviewAudit,
     ExecutionAISuggestion,
     ExecutionAISuggestionAudit,
     WebhookEvent,
@@ -79,6 +82,13 @@ def _ensure_project_access(user, project, detail='没有权限访问该项目'):
 
 def _project_from_requirement(requirement):
     return requirement.analysis.document.project_id
+
+
+class ExecutionSourceReferenceSerializer(serializers.Serializer):
+    source_type = serializers.CharField()
+    kind = serializers.CharField()
+    object_id = serializers.IntegerField()
+    canonical = serializers.CharField()
 
 
 class ExecutionSourceBindingSerializer(serializers.ModelSerializer):
@@ -155,14 +165,15 @@ class ExecutionSourceBindingSerializer(serializers.ModelSerializer):
         attrs['source_project_id'] = source_project_id
         return attrs
 
-    def get_can_write(self, obj):
+    def get_can_write(self, obj) -> bool:
         request = self.context.get('request')
         writable_ids = self.context.get('writable_project_ids')
         if writable_ids is not None:
             return obj.project_id in writable_ids
         return bool(request and user_can_write_project(request.user, obj.project))
 
-    def get_source_reference(self, obj):
+    @extend_schema_field(ExecutionSourceReferenceSerializer(allow_null=True))
+    def get_source_reference(self, obj) -> dict[str, str | int] | None:
         try:
             reference = parse_source_id(obj.source_type, obj.source_id)
             return {
@@ -174,7 +185,7 @@ class ExecutionSourceBindingSerializer(serializers.ModelSerializer):
         except Exception:
             return None
 
-    def get_route_configured(self, obj):
+    def get_route_configured(self, obj) -> bool:
         from .adapters import get_executor_adapter, UnsupportedExecutorError
         try:
             adapter = get_executor_adapter(obj.source_type)
@@ -184,7 +195,7 @@ class ExecutionSourceBindingSerializer(serializers.ModelSerializer):
         supports = getattr(dispatcher, 'supports', None)
         return bool(callable(supports) and supports(obj.source_type))
 
-    def get_executor_status(self, obj):
+    def get_executor_status(self, obj) -> str:
         if not self.get_route_configured(obj):
             return 'unsupported'
         return 'ready' if obj.enabled else 'disabled_binding'
@@ -251,19 +262,31 @@ class ExecutionArtifactSerializer(serializers.ModelSerializer):
 class ExecutionDatasetSerializer(serializers.ModelSerializer):
     created_by = UserSimpleSerializer(read_only=True)
     variants_count = serializers.SerializerMethodField()
+    is_expired = serializers.SerializerMethodField()
 
     class Meta:
         model = ExecutionDataset
         fields = '__all__'
-        read_only_fields = ('id', 'created_by', 'created_at', 'updated_at', 'variants_count')
+        read_only_fields = ('id', 'created_by', 'created_at', 'updated_at', 'variants_count', 'is_expired')
         extra_kwargs = {'secret_refs': {'write_only': True}}
 
-    def get_variants_count(self, obj):
+    def get_variants_count(self, obj) -> int:
         try:
             from .datasets import expand_dataset
             return len(expand_dataset(obj))
         except Exception:
             return 0
+
+    def get_is_expired(self, obj) -> bool:
+        return obj.is_expired
+
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        from .result_events import redact_result_payload
+        result['data'] = redact_result_payload(result.get('data') or [])
+        result['matrix'] = redact_result_payload(result.get('matrix') or {})
+        result['description'] = redact_result_payload(result.get('description') or '')
+        return result
 
     def validate(self, attrs):
         project = attrs.get('project', getattr(self.instance, 'project', None))
@@ -290,7 +313,41 @@ class ExecutionFixtureSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExecutionFixture
         fields = '__all__'
-        read_only_fields = ('id', 'created_by', 'created_at', 'cleaned_at', 'status', 'cleanup_error')
+        read_only_fields = (
+            'id', 'created_by', 'created_at', 'cleaned_at', 'cleanup_confirmed_at',
+            'status', 'cleanup_required', 'cleanup_error',
+        )
+
+    def validate(self, attrs):
+        project = attrs.get('project', getattr(self.instance, 'project', None))
+        dataset = attrs.get('dataset', getattr(self.instance, 'dataset', None))
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        _ensure_project_access(user, project, '没有权限管理该项目的执行 fixture')
+        if dataset is not None and (project is None or dataset.project_id != project.pk):
+            raise serializers.ValidationError({'dataset': '数据集不属于执行 fixture 项目'})
+        return attrs
+
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        from .result_events import redact_result_payload
+        result['references'] = redact_result_payload(result.get('references') or {})
+        result['cleanup_error'] = redact_result_payload(result.get('cleanup_error') or '')[:4000]
+        return result
+
+
+class ExecutionFixtureAuditSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExecutionFixtureAudit
+        fields = ('id', 'fixture', 'action', 'references', 'note', 'external_action_performed', 'actor', 'created_at')
+        read_only_fields = fields
+
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        from .result_events import redact_result_payload
+        result['references'] = redact_result_payload(result.get('references') or {})
+        result['note'] = redact_result_payload(result.get('note') or '')[:4000]
+        return result
 
 
 class ExecutionNotificationSubscriptionSerializer(serializers.ModelSerializer):
@@ -361,7 +418,7 @@ class ExecutionProfileSerializer(serializers.ModelSerializer):
         extra_kwargs = {'webhook_secret_ref': {'write_only': True}}
         read_only_fields = ('id', 'created_by', 'created_at', 'updated_at', 'secret_configured')
 
-    def get_secret_configured(self, obj):
+    def get_secret_configured(self, obj) -> bool:
         import os
         return bool(obj.webhook_secret_ref and os.environ.get(obj.webhook_secret_ref))
 
@@ -408,6 +465,30 @@ class ExecutionFailureReviewSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ('id', 'reviewed_by', 'reviewed_at', 'history', 'created_at', 'updated_at')
 
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        from .result_events import redact_result_payload
+        result['note'] = redact_result_payload(result.get('note') or '')
+        result['history'] = redact_result_payload(result.get('history') or [])
+        return result
+
+
+class ExecutionFailureReviewAuditSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExecutionFailureReviewAudit
+        fields = (
+            'id', 'review', 'action', 'previous_category', 'category', 'note',
+            'actor', 'ai_suggestion', 'metadata', 'created_at',
+        )
+        read_only_fields = fields
+
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        from .result_events import redact_result_payload
+        result['note'] = redact_result_payload(result.get('note') or '')
+        result['metadata'] = redact_result_payload(result.get('metadata') or {})
+        return result
+
 class ExecutionAISuggestionSerializer(serializers.ModelSerializer):
     requested_by = UserSimpleSerializer(read_only=True)
     reviewed_by = UserSimpleSerializer(read_only=True)
@@ -428,6 +509,10 @@ class ExecutionAISuggestionSerializer(serializers.ModelSerializer):
         from .result_events import redact_result_payload
         result['input_redacted'] = redact_result_payload(result.get('input_redacted') or {})
         result['output_redacted'] = redact_result_payload(result.get('output_redacted') or {})
+        if instance.kind == 'failure_classification':
+            # Failure messages are private execution evidence. Clients receive the
+            # human-readable suggestion but never the provider input transcript.
+            result['input_redacted'] = {}
         result['review_note'] = str(result.get('review_note') or '')[:4000]
         return result
 
@@ -529,7 +614,7 @@ class ExecutionJobSerializer(serializers.ModelSerializer):
             'idempotency_key': {'required': False, 'allow_blank': False},
         }
 
-    def get_executor_status(self, obj):
+    def get_executor_status(self, obj) -> str:
         from .adapters import get_executor_adapter, UnsupportedExecutorError
         try:
             adapter = get_executor_adapter(obj.source_type)
@@ -544,7 +629,7 @@ class ExecutionJobSerializer(serializers.ModelSerializer):
             return f'{binding_status}_binding'
         return 'ready'
 
-    def get_source_binding_status(self, obj):
+    def get_source_binding_status(self, obj) -> str:
         if obj.source_type not in {'api', 'ui', 'app', 'performance'}:
             return 'not_required'
         try:
@@ -574,15 +659,15 @@ class ExecutionJobSerializer(serializers.ModelSerializer):
             )
         return cache[key]
 
-    def get_execution_supported(self, obj):
+    def get_execution_supported(self, obj) -> bool:
         return self.get_executor_status(obj) == 'ready'
 
-    def get_attempts_count(self, obj):
+    def get_attempts_count(self, obj) -> int:
         if hasattr(obj, '_attempts_count'):
             return obj._attempts_count
         return obj.attempts.count()
 
-    def get_can_write(self, obj):
+    def get_can_write(self, obj) -> bool:
         request = self.context.get('request')
         writable_ids = self.context.get('writable_project_ids')
         if writable_ids is not None:
@@ -627,6 +712,24 @@ class ExecutionJobSerializer(serializers.ModelSerializer):
         from .datasets import DatasetError
         try:
             with transaction.atomic():
+                dataset = validated_data.get('dataset')
+                if dataset is not None:
+                    try:
+                        dataset = ExecutionDataset.objects.select_for_update().get(pk=dataset.pk)
+                    except ExecutionDataset.DoesNotExist as exc:
+                        raise serializers.ValidationError({'dataset': '数据集已删除或不可用'}) from exc
+                    validated_data['dataset'] = dataset
+
+                current_project = Project.objects.filter(pk=project.pk).first()
+                if current_project is None or not user_can_write_project(requested_by, current_project):
+                    raise PermissionDenied('没有权限访问该项目')
+                if dataset is not None:
+                    if not accessible_execution_projects(requested_by).filter(pk=dataset.project_id).exists():
+                        raise PermissionDenied('没有权限访问该数据集项目')
+                    if dataset.project_id != current_project.pk:
+                        raise serializers.ValidationError({'dataset': '数据集不属于所选项目'})
+                project = current_project
+
                 job, created = ExecutionJob.objects.create_idempotent(
                     project=project,
                     idempotency_key=idempotency_key,
@@ -761,6 +864,17 @@ class TestRunCaseDetailSerializer(serializers.ModelSerializer):
                  'defects', 'elapsed_time', 'executed_by', 'executed_at', 'created_at', 
                  'updated_at', 'history')
 
+class TestRunProgressSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    untested = serializers.IntegerField()
+    passed = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    blocked = serializers.IntegerField()
+    retest = serializers.IntegerField()
+    tested = serializers.IntegerField(required=False)
+    progress = serializers.FloatField()
+
+
 class TestRunSerializer(serializers.ModelSerializer):
     run_cases = TestRunCaseSimpleSerializer(many=True, read_only=True)
     progress = serializers.SerializerMethodField()
@@ -771,15 +885,17 @@ class TestRunSerializer(serializers.ModelSerializer):
         model = TestRun
         fields = ('id', 'name', 'project_id', 'can_write', 'status', 'assignee', 'progress', 'run_cases')
 
-    def get_can_write(self, obj):
+    def get_can_write(self, obj) -> bool:
         request = self.context.get('request')
         return bool(request and user_can_write_project(request.user, obj.project))
 
-    def get_progress(self, obj):
+    @extend_schema_field(TestRunProgressSerializer())
+    def get_progress(self, obj) -> dict[str, int | float]:
         return obj.progress_stats
 
 
 class TestPlanSerializer(serializers.ModelSerializer):
+    __test__ = False
     creator = UserSimpleSerializer(read_only=True)
     projects = serializers.StringRelatedField(many=True, read_only=True)
     project_ids = serializers.SerializerMethodField()
@@ -796,11 +912,19 @@ class TestPlanSerializer(serializers.ModelSerializer):
             'version_id', 'creator', 'created_at', 'is_active', 'assignees',
         )
 
-    def get_project_ids(self, obj):
+    def get_project_ids(self, obj) -> list[int]:
         return [project.pk for project in obj.projects.all()]
 
-    def get_version_id(self, obj):
+    def get_version_id(self, obj) -> int | None:
         return obj.version_id
+
+
+class TestPlanCaseSummarySerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    title = serializers.CharField()
+    priority = serializers.CharField()
+    test_type = serializers.CharField()
+    project__name = serializers.CharField()
 
 
 class TestPlanDetailSerializer(serializers.ModelSerializer):
@@ -816,13 +940,14 @@ class TestPlanDetailSerializer(serializers.ModelSerializer):
         model = TestPlan
         fields = '__all__'
 
-    def get_project_ids(self, obj):
+    def get_project_ids(self, obj) -> list[int]:
         return [project.pk for project in obj.projects.all()]
 
-    def get_version_id(self, obj):
+    def get_version_id(self, obj) -> int | None:
         return obj.version_id
 
-    def get_testcases(self, obj):
+    @extend_schema_field(TestPlanCaseSummarySerializer(many=True))
+    def get_testcases(self, obj) -> list[dict[str, int | str]]:
         testcase_map = {}
         for test_run in obj.test_runs.prefetch_related('testcases__project').all():
             for testcase in test_run.testcases.all():

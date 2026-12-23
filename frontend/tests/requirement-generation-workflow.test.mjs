@@ -33,6 +33,7 @@ async function setup(api = {}, overrides = {}, globals = {}, xlsx = {}) {
     '@/utils/api': { default: { get: async () => ({ data: { status: 'generating', progress: 30 } }), ...api } },
     '@/stores/user': { useUserStore: () => ({ user: { id: 42 } }) },
     '@/utils/safe-html.js': { renderSafeMarkdown: content => content },
+    './RequirementImpactPanel.vue': { default: {} },
     xlsx: { utils: {}, writeFile() {}, ...xlsx },
   }, {
     FormData, Date,

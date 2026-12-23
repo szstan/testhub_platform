@@ -64,6 +64,7 @@ def accessible_api_projects(user):
 
 
 class ApiTestCaseViewSet(viewsets.ModelViewSet):
+    queryset = ApiTestCase.objects.none()
     serializer_class = ApiTestCaseSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = CasePagination
@@ -311,6 +312,7 @@ class ApiTestCaseViewSet(viewsets.ModelViewSet):
 
 
 class ApiCaseExecutionViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = ApiCaseExecution.objects.none()
     serializer_class = ApiCaseExecutionSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = CasePagination
@@ -346,6 +348,7 @@ class ApiCaseExecutionViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class TestSuiteCaseViewSet(viewsets.ModelViewSet):
+    queryset = TestSuiteCase.objects.none()
     serializer_class = TestSuiteCaseSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = CasePagination

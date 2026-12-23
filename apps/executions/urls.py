@@ -1,5 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from .my_work import MyWorkView
 from .views import CIWebhookView, ResultImportView, ExecutionMetricsView, ExecutionEvidenceExplorerView
 from .views import (
     ExecutionArtifactViewSet,
@@ -10,6 +11,7 @@ from .views import (
     ExecutionDefectLinkViewSet,
     ExecutionEventViewSet,
     ExecutionFixtureViewSet,
+    ExecutionFixtureAuditViewSet,
     ExecutionJobViewSet,
     ExecutionJobVariantViewSet,
     ExecutionNotificationEventViewSet,
@@ -23,6 +25,7 @@ from .views import (
     ExecutionAISuggestionViewSet,
     ExecutionAISuggestionAuditViewSet,
     ExecutionFailureReviewViewSet,
+    ExecutionFailureReviewAuditViewSet,
     ExecutionStepResultViewSet,
     WebhookEventViewSet,
     RequirementTestCaseLinkViewSet,
@@ -58,9 +61,11 @@ router.register(r'quality-gate-evaluations', ExecutionQualityGateEvaluationViewS
 router.register(r'ai-suggestions', ExecutionAISuggestionViewSet, basename='execution-ai-suggestion')
 router.register(r'ai-suggestion-audits', ExecutionAISuggestionAuditViewSet, basename='execution-ai-suggestion-audit')
 router.register(r'failure-reviews', ExecutionFailureReviewViewSet, basename='execution-failure-review')
+router.register(r'failure-review-audits', ExecutionFailureReviewAuditViewSet, basename='execution-failure-review-audit')
 router.register(r'datasets', ExecutionDatasetViewSet, basename='execution-dataset')
 router.register(r'data-matrices', ExecutionDataMatrixViewSet, basename='execution-data-matrix')
 router.register(r'fixtures', ExecutionFixtureViewSet, basename='execution-fixture')
+router.register(r'fixture-audits', ExecutionFixtureAuditViewSet, basename='execution-fixture-audit')
 router.register(r'notification-subscriptions', ExecutionNotificationSubscriptionViewSet, basename='execution-notification-subscription')
 router.register(r'notification-events', ExecutionNotificationEventViewSet, basename='execution-notification-event')
 router.register(r'plugins', ExecutionPluginManifestViewSet, basename='execution-plugin')
@@ -69,6 +74,7 @@ router.register(r'webhook-events', WebhookEventViewSet, basename='webhook-event'
 urlpatterns = [
     path('webhooks/<str:provider>/', CIWebhookView.as_view(), name='ci-webhook'),
     path('import-results/', ResultImportView.as_view(), name='result-import'),
+    path('my-work/', MyWorkView.as_view(), name='execution-my-work'),
     path('metrics/', ExecutionMetricsView.as_view(), name='execution-metrics'),
     path('evidence-explorer/', ExecutionEvidenceExplorerView.as_view(), name='execution-evidence-explorer'),
     path('', include(router.urls)),

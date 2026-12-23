@@ -15,9 +15,28 @@ import math
 from pathlib import Path
 from typing import Optional, Dict, Any
 from django.conf import settings
+from backend.app_worker_config import worker_config_stream
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+_WORKER_ENV_ALLOWLIST = frozenset({
+    # Required by the operating system and native ADB/Allure helpers.
+    'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP',
+    'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA',
+    'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY',
+    'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH',
+    'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT',
+})
+
+
+def _tool_environment():
+    return {name: os.environ[name] for name in _WORKER_ENV_ALLOWLIST if name in os.environ}
+
+
+class AppExecutionAccessDenied(PermissionError):
+    """Queued work no longer belongs to an authorized actor."""
 
 
 class AppTestWorkerError(RuntimeError):
@@ -208,7 +227,7 @@ class AppTestExecutor:
                     preflight_execution_session(execution_id, device_id, package_name)
                 except Exception:
                     raise AppTestWorkerError('Appium worker configuration or client is unavailable') from None
-        except AppTestTimeoutError:
+        except (AppTestTimeoutError, AppExecutionAccessDenied):
             raise
         except AppTestWorkerError as exc:
             logger.error(
@@ -237,31 +256,18 @@ class AppTestExecutor:
             # 切换到项目根目录
             os.chdir(self.base_path)
             
-            # 准备环境变量
-            env = os.environ.copy()
-            env.pop('APP_DEBUG_STEP_INDEX', None)
-            env.pop('APP_DEBUG_CASE_UPDATED_AT', None)
-            env.pop('APP_APPIUM_EXECUTION_SESSION', None)
-            if diagnostic_requested:
-                env['APP_DEBUG_STEP_INDEX'] = str(step_index)
-                env['APP_DEBUG_CASE_UPDATED_AT'] = expected_case_updated_at
-            env['PYTHONPATH'] = self._build_pythonpath()
-            env['DJANGO_SETTINGS_MODULE'] = 'backend.settings'
-            # 强制子进程使用 UTF-8，避免 Windows 下 gbk 解码错误
-            env['PYTHONUTF8'] = '1'
-            env['PYTHONIOENCODING'] = 'utf-8'
-            env['APP_ADB_PATH'] = worker_runtime['adb_path']
-            adb_dir = str(Path(worker_runtime['adb_path']).parent)
-            env['PATH'] = os.pathsep.join(
-                part for part in (adb_dir, env.get('PATH', '')) if part
+            env = self._build_worker_environment(
+                adb_path=worker_runtime['adb_path'],
+                test_case_id=test_case_id,
+                device_id=device_id,
+                package_name=package_name,
+                execution_id=execution_id,
+                username=username,
+                step_index=step_index if diagnostic_requested else None,
+                expected_case_updated_at=(
+                    expected_case_updated_at if diagnostic_requested else None
+                ),
             )
-            env['APP_TEST_CASE_ID'] = str(test_case_id)
-            env['APP_DEVICE_ID'] = device_id
-            env['APP_PACKAGE_NAME'] = package_name
-            if execution_id:
-                env['APP_EXECUTION_ID'] = str(execution_id)
-            if username:
-                env['APP_USERNAME'] = username
             
             # Allure 结果目录
             allure_results_dir = self._get_allure_results_dir(execution_id)
@@ -304,17 +310,19 @@ class AppTestExecutor:
                 {'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
                 if os.name == 'nt' else {'start_new_session': True}
             )
-            process = subprocess.Popen(
-                pytest_args,
-                cwd=self.base_path,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                encoding='utf-8',
-                errors='ignore',
-                env=env,
-                **process_group_options,
-            )
+            with worker_config_stream() as config_stream:
+                process = subprocess.Popen(
+                    pytest_args,
+                    cwd=self.base_path,
+                    stdin=config_stream,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    encoding='utf-8',
+                    errors='ignore',
+                    env=env,
+                    **process_group_options,
+                )
             pytest_process_started = True
             self._last_process_exit_confirmed = False
             self._current_process = process
@@ -470,6 +478,35 @@ class AppTestExecutor:
             return maximum
         return max(0.001, min(maximum, self._case_deadline - time.monotonic()))
     
+    def _build_worker_environment(
+        self, *, adb_path, test_case_id, device_id, package_name,
+        execution_id=None, username=None, step_index=None,
+        expected_case_updated_at=None,
+    ):
+        """Create a least-privilege environment for the APP pytest worker."""
+        env = _tool_environment()
+        env['TESTHUB_APP_CONFIG_STDIN'] = '1'
+        env['PYTHONPATH'] = self._build_pythonpath()
+        env['DJANGO_SETTINGS_MODULE'] = 'backend.settings'
+        env['PYTHONUTF8'] = '1'
+        env['PYTHONIOENCODING'] = 'utf-8'
+        env['APP_ADB_PATH'] = adb_path
+        adb_dir = str(Path(adb_path).parent)
+        env['PATH'] = os.pathsep.join(
+            part for part in (adb_dir, env.get('PATH', '')) if part
+        )
+        env['APP_TEST_CASE_ID'] = str(test_case_id)
+        env['APP_DEVICE_ID'] = device_id
+        env['APP_PACKAGE_NAME'] = package_name
+        if execution_id:
+            env['APP_EXECUTION_ID'] = str(execution_id)
+        if username:
+            env['APP_USERNAME'] = username
+        if step_index is not None:
+            env['APP_DEBUG_STEP_INDEX'] = str(step_index)
+            env['APP_DEBUG_CASE_UPDATED_AT'] = expected_case_updated_at
+        return env
+
     def _build_pytest_args(self, allure_results_dir: str) -> list:
         """构建只执行 APP UI Flow 的 pytest 参数。"""
         return [
@@ -508,6 +545,7 @@ class AppTestExecutor:
             try:
                 adb_result = subprocess.run(
                     [adb_path, 'version'],
+                    env=_tool_environment(),
                     capture_output=True,
                     text=True,
                     timeout=self._subprocess_timeout(5),
@@ -534,6 +572,7 @@ class AppTestExecutor:
             try:
                 allure_result = subprocess.run(
                     [allure_path, '--version'],
+                    env=_tool_environment(),
                     capture_output=True,
                     text=True,
                     timeout=self._subprocess_timeout(15),
@@ -621,6 +660,7 @@ class AppTestExecutor:
             logger.info("Generating Allure report")
             result = subprocess.run(
                 cmd,
+                env=_tool_environment(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=self._subprocess_timeout(60),

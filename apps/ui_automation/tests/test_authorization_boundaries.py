@@ -1,5 +1,5 @@
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import TransactionTestCase, override_settings
 from pathlib import Path
 import tempfile
 from rest_framework.test import APIClient, APIRequestFactory
@@ -31,7 +31,7 @@ from apps.ui_automation.serializers import (
 User = get_user_model()
 
 
-class UiAuthorizationBoundaryTests(TestCase):
+class UiAuthorizationBoundaryTests(TransactionTestCase):
     def setUp(self):
         self.owner = User.objects.create_user(username="ui-owner", password="pass")
         self.member = User.objects.create_user(username="ui-member", password="pass")

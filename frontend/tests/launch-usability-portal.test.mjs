@@ -17,6 +17,7 @@ const script = compileScript(descriptor, { id: 'home-portal-contract' })
 async function loadHome(enabled, isAdmin = false) {
   const opened = []
   const mocks = {
+    './WorkInbox.vue': {},
     vue: { computed, ref, onMounted() {}, onUnmounted() {} },
     'vue-router': { useRouter: () => ({ resolve: ({ path }) => ({ href: path }) }), useRoute: () => ({ query: {} }) },
     'vue-i18n': { useI18n: () => ({ t: key => key }) },

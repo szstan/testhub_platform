@@ -235,6 +235,7 @@ def _run_defaults(normalized: Any, *, source_type: str, execution_id: str) -> di
                 "UI": "apps.ui_automation.models.TestExecution",
                 "APP": "apps.app_automation.models.AppTestExecution",
                 "PERF": "apps.perf_testing.models.PerfExecution",
+                "CI": "apps.executions.models.ExecutionJob",
             }.get(source_type, ""),
             "source_fields": source_snapshot,
         }
@@ -317,16 +318,21 @@ def _persist_items(run: QualityRun, raw_items: Iterable[Any], *, environment: st
     return by_key
 
 
-def _item_for_key(by_key: Mapping[str, list[QualityRunItem]], key: Any) -> QualityRunItem | None:
+def _item_for_key(by_key: Mapping[str, list[QualityRunItem]], key: Any, occurrence=None) -> QualityRunItem | None:
     normalized = str(key or "")
     values = by_key.get(normalized)
+    if occurrence is not None:
+        if type(occurrence) is not int or not values or not 1 <= occurrence <= len(values):
+            raise AdapterError('CI item occurrence does not match a projected item')
+        return values[occurrence - 1]
     return values[-1] if values else None
 
 
 def _persist_evidence(run: QualityRun, raw_evidence: Iterable[Any], item_map: Mapping[str, list[QualityRunItem]]) -> None:
     seen: set[tuple[int | None, str, str]] = set()
     for raw in raw_evidence:
-        item = _item_for_key(item_map, _field(raw, "item_key", _field(raw, "source_item_key", "")))
+        occurrence = _field(_field(raw, 'provenance', {}), 'item_occurrence') if run.source_type == 'CI' else None
+        item = _item_for_key(item_map, _field(raw, "item_key", _field(raw, "source_item_key", "")), occurrence)
         evidence_type = _choice(_field(raw, "evidence_type", "LOG"), _VALID_EVIDENCE_TYPES, "LOG")
         snippet = _bounded_snippet(_field(raw, "snippet", ""))
         source_uri = safe_reference(_field(raw, "source_uri", ""))
@@ -363,7 +369,8 @@ def _persist_failures(run: QualityRun, raw_failures: Iterable[Any], item_map: Ma
     seen: set[str] = set()
     for index, raw in enumerate(raw_failures):
         item_key = _field(raw, "item_key", _field(raw, "source_item_key", ""))
-        item = _item_for_key(item_map, item_key)
+        occurrence = _field(_field(raw, 'details', {}), 'attempt') if source_type == 'CI' else None
+        item = _item_for_key(item_map, item_key, occurrence)
         taxonomy_code = text(_field(raw, "taxonomy_code", "UNKNOWN"), 32) or "UNKNOWN"
         model_category = text(_field(raw, "model_category", ""), 32)
         category = model_category if model_category in _VALID_FAILURE_CATEGORIES else (
@@ -380,7 +387,8 @@ def _persist_failures(run: QualityRun, raw_failures: Iterable[Any], item_map: Ma
             {"taxonomy": taxonomy_code, "message": message, "phase": _field(raw, "phase", "")}
         )
         dedupe_key = signature(
-            "quality-failure", source_type, execution_id, str(item_key or ""), signature_value
+            "quality-failure", source_type, execution_id, str(item_key or ""), signature_value,
+            *([str(occurrence)] if occurrence is not None else []),
         )
         test_key = str(getattr(item, 'test_key', '') or '')
         environment_fingerprint = effective_environment(
@@ -484,6 +492,7 @@ def _missing_run(source_type: str, execution_id: str, adapter: Any) -> Ingestion
                         "UI": "apps.ui_automation.models.TestExecution",
                         "APP": "apps.app_automation.models.AppTestExecution",
                         "PERF": "apps.perf_testing.models.PerfExecution",
+                        "CI": "apps.executions.models.ExecutionJob",
                     }.get(source_type, ""),
                     "source_missing": True,
                 },

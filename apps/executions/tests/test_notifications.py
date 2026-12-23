@@ -371,6 +371,30 @@ def test_notification_subscription_is_project_scoped():
     )
     assert created.status_code == 201, created.data
 
+    for index in range(2):
+        page_channel = NotificationChannel.objects.create(
+            name=f'notify-api-page-{index}', type='EMAIL', config={}, created_by=owner,
+        )
+        ExecutionNotificationSubscription.objects.create(
+            project=project, channel=page_channel, event_type='gate_failed', created_by=owner,
+        )
+
+    expected_ids = list(
+        ExecutionNotificationSubscription.objects.filter(project=project)
+        .order_by('project_id', 'event_type', 'pk')
+        .values_list('pk', flat=True)
+    )
+    base_url = '/api/executions/notification-subscriptions/?page_size=2'
+    first_page = client.get(base_url)
+    second_page = client.get(f'{base_url}&page=2')
+    repeated_first_page = client.get(base_url)
+    assert first_page.data['count'] == len(expected_ids) == 3
+    first_ids = [row['id'] for row in first_page.data['results']]
+    second_ids = [row['id'] for row in second_page.data['results']]
+    assert first_ids == expected_ids[:2]
+    assert second_ids == expected_ids[2:]
+    assert [row['id'] for row in repeated_first_page.data['results']] == first_ids
+
     client.force_authenticate(user=outsider)
     assert client.get('/api/executions/notification-subscriptions/').data['count'] == 0
     assert client.get(f"/api/executions/notification-subscriptions/{created.data['id']}/").status_code == 404

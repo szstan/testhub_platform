@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Count
 
 from .models import KnowledgeBase, KBCompany, KBReportPeriod, KBMetric, KBMetricValue
@@ -273,7 +274,7 @@ def parse_kb_text(text: str, kb: KnowledgeBase,
             unit = _normalize_unit(unit_raw)
 
             # 指标名：数字之前的部分（去掉首尾符号/空格）
-            metric_part = item[: m.start()].strip(' ：:|｜\-_/')
+            metric_part = item[: m.start()].strip(r' ：:|｜\-_/')
             # 如果还有「：」等取后面
             metric_part = re.split(r'[:：|｜]', metric_part)[-1].strip()
             metric_name = _resolve_metric(metric_part)
@@ -342,6 +343,15 @@ def parse_kb_text(text: str, kb: KnowledgeBase,
         'values': values_list,
         'hints': hints,
     }
+
+
+def lock_value_references(company_id, period_id, metric_id):
+    """Refresh and pin the three parent rows in a consistent order until value save."""
+    return (
+        KBCompany.objects.select_for_update().get(pk=company_id),
+        KBReportPeriod.objects.select_for_update().get(pk=period_id),
+        KBMetric.objects.select_for_update().get(pk=metric_id),
+    )
 
 
 def import_parsed_kb(kb: KnowledgeBase, parsed: dict, user=None) -> dict:
@@ -432,15 +442,20 @@ def import_parsed_kb(kb: KnowledgeBase, parsed: dict, user=None) -> dict:
             if not (company and period and metric):
                 stats['errors'].append(f'数值缺失关联: {v}')
                 continue
-            obj, created = KBMetricValue.objects.update_or_create(
-                company=company, period=period, metric=metric,
-                defaults={
-                    'value': float(v['value']),
-                    'unit': v.get('unit') or metric.default_unit or '',
-                    'tolerance': float(v.get('tolerance') if v.get('tolerance') is not None else (metric.default_tolerance or 5.0)),
-                    'updated_by': user,
-                }
-            )
+            with transaction.atomic():
+                company, period, metric = lock_value_references(company.pk, period.pk, metric.pk)
+                if not (kb.pk == company.kb_id == period.kb_id == metric.kb_id):
+                    stats['errors'].append('数值关联已移至其他知识库，请重新导入。')
+                    continue
+                obj, created = KBMetricValue.objects.update_or_create(
+                    company=company, period=period, metric=metric,
+                    defaults={
+                        'value': float(v['value']),
+                        'unit': v.get('unit') or metric.default_unit or '',
+                        'tolerance': float(v.get('tolerance') if v.get('tolerance') is not None else (metric.default_tolerance or 5.0)),
+                        'updated_by': user,
+                    }
+                )
             if created:
                 stats['value_created'] += 1
             else:

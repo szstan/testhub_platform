@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import logging
 import math
+import re
 import xml.etree.ElementTree as ET
+
+from defusedxml import ElementTree as safe_xml
+from defusedxml.common import DefusedXmlException
 from dataclasses import dataclass
 from typing import Any, Iterable
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -26,7 +33,35 @@ from .state_machine import AttemptStatus, ErrorType, ExecutionStatus, StepStatus
 
 MAX_IMPORT_BYTES = 20 * 1024 * 1024
 MAX_CASES = 5000
+MAX_IMPORT_NODES = 500_000
+MAX_IMPORT_DEPTH = 128
 SUPPORTED_FORMATS = {"junit", "allure"}
+
+logger = logging.getLogger(__name__)
+
+
+def _project_quality_after_import(job_id: int) -> None:
+    """Keep QI projection best-effort after the execution import commits."""
+
+    if not getattr(settings, "QUALITY_INTELLIGENCE_ENABLED", False):
+        return
+    try:
+        from apps.quality_intelligence.services.ci_import import ingest_ci_job
+
+        ingest_ci_job(job_id)
+    except Exception as exc:
+        logger.error(
+            "CI quality projection failed for job_id=%s error_type=%s",
+            job_id,
+            exc.__class__.__name__,
+        )
+
+
+def _schedule_quality_projection(job_id: int) -> None:
+    transaction.on_commit(
+        lambda: _project_quality_after_import(job_id),
+        robust=True,
+    )
 
 
 class ResultImportError(ValueError):
@@ -116,16 +151,32 @@ def _xml_local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def parse_junit(payload: bytes) -> list[ImportedCase]:
+def _junit_nodes(payload: bytes):
+    # Stop while parsing, not after allocating every testcase in a large report.
+    count = depth = nodes = 0
     try:
-        root = ET.fromstring(payload)
-    except ET.ParseError as exc:
-        raise ResultImportError("JUnit XML 无法解析") from exc
+        for event, node in safe_xml.iterparse(io.BytesIO(payload), events=('start', 'end'), forbid_dtd=True):
+            if event == 'start':
+                nodes += 1 + len(node.attrib)
+                depth += 1
+                if nodes > MAX_IMPORT_NODES or depth > MAX_IMPORT_DEPTH:
+                    raise ResultImportError('JUnit XML 结构超过限制')
+                if _xml_local_name(node.tag) == 'testcase':
+                    count += 1
+                    if count > MAX_CASES:
+                        raise ResultImportError(f'结果文件最多支持 {MAX_CASES} 条测试用例')
+            else:
+                depth -= 1
+                if _xml_local_name(node.tag) == 'testcase':
+                    yield node
+                    node.clear()
+    except (ET.ParseError, DefusedXmlException, LookupError, UnicodeError) as exc:
+        raise ResultImportError('JUnit XML 无法解析') from exc
 
+
+def parse_junit(payload: bytes) -> list[ImportedCase]:
     cases: list[ImportedCase] = []
-    for node in root.iter():
-        if _xml_local_name(node.tag) != "testcase":
-            continue
+    for node in _junit_nodes(payload):
         name = _text(node.attrib.get("name"), 500) or "unnamed"
         classname = _text(node.attrib.get("classname"), 500)
         external_ref = ""
@@ -160,13 +211,52 @@ def parse_junit(payload: bytes) -> list[ImportedCase]:
     return _limit_cases(cases)
 
 
+_JSON_STRUCTURE = re.compile(r'["{}\[\],]')
+
+
+def _check_allure_budget(source: str) -> None:
+    """Bound collection sizes before json.loads; leave syntax validation to JSON."""
+    pos = depth = nodes = 0
+    key = None
+    result_depth = None
+    commas = 0
+    while match := _JSON_STRUCTURE.search(source, pos):
+        pos = match.end()
+        nodes += 1
+        if nodes > MAX_IMPORT_NODES:
+            raise ResultImportError('Allure JSON 结构超过限制')
+        token = match[0]
+        if token == '"':
+            text, pos = json.decoder.scanstring(source, pos)
+            if depth == 1:
+                key = text
+        elif token in '[{':
+            if token == '[' and (depth == 0 or (depth == 1 and key in ('items', 'results'))):
+                result_depth, commas = depth + 1, 0
+            depth += 1
+            if depth > MAX_IMPORT_DEPTH:
+                raise ResultImportError('Allure JSON 嵌套过深')
+        elif token in ']}':
+            if depth == result_depth:
+                result_depth = None
+            depth -= 1
+        elif depth == result_depth:
+            commas += 1
+            if commas >= MAX_CASES:
+                raise ResultImportError(f'结果文件最多支持 {MAX_CASES} 条测试用例')
+
+
 def parse_allure(payload: bytes) -> list[ImportedCase]:
     try:
-        value = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        source = payload.decode('utf-8')
+        _check_allure_budget(source)
+        value = json.loads(source)
+    except ResultImportError:
+        raise
+    except (ValueError, RecursionError) as exc:
         raise ResultImportError("Allure JSON 无法解析") from exc
     if isinstance(value, dict):
-        value = value.get("results") or value.get("items") or [value]
+        value = value.get('results', value.get('items', [value]))
     if not isinstance(value, list):
         raise ResultImportError("Allure JSON 必须是结果数组或包含 results 的对象")
 
@@ -294,6 +384,7 @@ def import_results(*, project, payload: bytes, result_format: str, external_run_
             if existing_hash != payload_hash:
                 raise ResultImportError('相同 external_run_id 的结果内容不一致')
             summary = job.result or {}
+            _schedule_quality_projection(job.pk)
             return ImportSummary(
                 job=job,
                 created=False,
@@ -332,6 +423,7 @@ def import_results(*, project, payload: bytes, result_format: str, external_run_
                 idempotency_key=_step_idempotency_key(idempotency_key, item.case_key, instance_index),
                 result=redact_result_payload({
                     "name": item.name,
+                    "source_status": item.status,
                     "matched_testcase": testcase_exists,
                     "metadata": redact_result_payload(item.metadata or {}),
                 }),
@@ -388,6 +480,7 @@ def import_results(*, project, payload: bytes, result_format: str, external_run_
             build.status = "failed" if failed else "passed"
             build.save(update_fields=["status", "updated_at"])
 
+    _schedule_quality_projection(job.pk)
     return ImportSummary(
         job=job,
         created=True,

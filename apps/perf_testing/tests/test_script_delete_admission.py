@@ -6,7 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
 from rest_framework.test import APIClient
 
-from apps.perf_testing.models import PerfDataFile, PerfExecution, PerfProject, PerfScenario
+from apps.perf_testing.models import PerfDataFile, PerfExecution, PerfExecutionAdmission, PerfProject, PerfScenario
 from apps.perf_testing.services import executor
 from apps.users.models import User
 
@@ -27,6 +27,20 @@ def script_context(settings, tmp_path):
     client = APIClient()
     client.force_authenticate(owner)
     return owner, project, scenario, script, client
+
+
+def test_missing_admission_row_is_recreated_inside_the_callers_transaction():
+    PerfExecutionAdmission.objects.filter(pk='global').delete()
+    with pytest.raises(RuntimeError, match='abort admission'):
+        with transaction.atomic():
+            executor.lock_execution_admission()
+            assert PerfExecutionAdmission.objects.filter(pk='global').exists()
+            raise RuntimeError('abort admission')
+    assert not PerfExecutionAdmission.objects.filter(pk='global').exists()
+    with transaction.atomic():
+        executor.lock_execution_admission()
+        executor.lock_execution_admission()
+    assert PerfExecutionAdmission.objects.filter(pk='global').count() == 1
 
 
 def test_script_storage_is_deleted_only_after_database_commit(script_context):

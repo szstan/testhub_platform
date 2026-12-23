@@ -13,7 +13,7 @@
       <el-form :inline="true" :model="filters" @submit.prevent>
         <el-form-item :label="t('qualityIntelligence.filters.source')">
           <el-select v-model="filters.source_type" clearable :placeholder="t('qualityIntelligence.filters.allSources')" @change="resetAndLoad">
-            <el-option v-for="source in sourceOptions" :key="source" :label="source" :value="source" />
+            <el-option v-for="source in sourceOptions" :key="source" :label="sourceLabel(source)" :value="source" />
           </el-select>
         </el-form-item>
         <el-form-item :label="t('qualityIntelligence.filters.taxonomy')">
@@ -96,9 +96,10 @@ const selectedFailure = ref(null)
 const filters = reactive({ source_type: '', taxonomy_code: '', search: '' })
 const reviewForm = reactive({ taxonomy_code: 'UNKNOWN', subtype: '', review_note: '' })
 
-const sourceOptions = ['API', 'UI', 'APP', 'PERF']
+const sourceOptions = ['API', 'UI', 'APP', 'PERF', 'CI']
 const taxonomyOptions = ['PRODUCT', 'TEST', 'ENVIRONMENT', 'INFRASTRUCTURE', 'DATA', 'PERFORMANCE', 'TIMEOUT', 'UNKNOWN']
 const rowsFrom = payload => payload?.results || payload?.items || (Array.isArray(payload) ? payload : [])
+const sourceLabel = source => t(`qualityIntelligence.source.${source}`, source)
 const taxonomyLabel = taxonomy => t(`qualityIntelligence.taxonomy.${taxonomy}`, taxonomy)
 const taxonomyType = taxonomy => ({ PRODUCT: 'danger', PERFORMANCE: 'warning', TIMEOUT: 'warning', TEST: 'info', ENVIRONMENT: 'info', INFRASTRUCTURE: 'danger', DATA: 'warning', UNKNOWN: 'info' }[taxonomy] || 'info')
 const formatConfidence = value => value == null ? '-' : `${Math.round(Number(value) * 100)}%`

@@ -11,6 +11,7 @@ from django.db import models, transaction
 from django.db.models.deletion import ProtectedError
 from copy import copy
 from apps.core.http_transport import guarded_post, guarded_request
+from drf_spectacular.utils import extend_schema
 from apps.core.network import UnsafeOutboundURL, validate_outbound_url
 from apps.quality_intelligence.services.redaction import redact_payload
 from django.utils import timezone
@@ -58,6 +59,13 @@ from .utils import (
 from .case_views import Conflict, TestSuiteCaseActionsMixin, accessible_api_projects
 from .case_serializers import ApiTestCaseStepSerializer
 from .operation_logger import log_operation
+from .openapi import (
+    ApiDashboardStatsResponseSerializer,
+    ApiTestingDetailErrorSerializer,
+    ApiTestSuiteAddRequestsErrorSerializer,
+    ApiTestSuiteAddRequestsRequestSerializer,
+    ApiTestSuiteAddRequestsResponseSerializer,
+)
 from .variable_resolver import VariableResolver
 from .serializers import (
     ApiProjectSerializer, ApiCollectionSerializer, ApiRequestSerializer,
@@ -799,6 +807,16 @@ class TestSuiteViewSet(TestSuiteCaseActionsMixin, viewsets.ModelViewSet):
         )
         instance.delete()
 
+    @extend_schema(
+        operation_id='api_test_suite_add_requests',
+        request=ApiTestSuiteAddRequestsRequestSerializer,
+        responses={
+            200: ApiTestSuiteAddRequestsResponseSerializer,
+            400: ApiTestSuiteAddRequestsErrorSerializer,
+            404: ApiTestingDetailErrorSerializer,
+            409: ApiTestingDetailErrorSerializer,
+        },
+    )
     @action(detail=True, methods=['post'], url_path='add-requests')
     def add_requests(self, request, pk=None):
         """添加请求到测试套件"""
@@ -2402,6 +2420,10 @@ class ApiDashboardViewSet(viewsets.ViewSet):
     """API测试仪表盘视图集"""
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        operation_id='api_dashboard_stats',
+        responses={200: ApiDashboardStatsResponseSerializer},
+    )
     @action(detail=False, methods=['get'])
     def stats(self, request):
         """获取仪表盘统计数据"""

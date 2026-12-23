@@ -14,14 +14,16 @@ from apps.api_testing.test_execution_integration import graph
 def test_history_get_does_not_recover_stale_visible_or_foreign_executions(graph, detail):
     old = timezone.now() - timedelta(hours=1)
     case = ApiTestCase.objects.create(project=graph.project, name='Visible case', created_by=graph.owner)
-    visible = ApiCaseExecution.objects.bulk_create([
+    ApiCaseExecution.objects.bulk_create([
         ApiCaseExecution(
-            project=graph.project, test_case=case, test_case_name=case.name, executed_by=graph.owner,
+            project=graph.project, test_case=case, test_case_name=f'{case.name}-{index}', executed_by=graph.owner,
             status='RUNNING', start_time=old, heartbeat_at=old,
         )
-        for _ in range(120)
+        for index in range(120)
     ])
-    stale = visible[0]
+    stale = ApiCaseExecution.objects.get(
+        project=graph.project, test_case=case, test_case_name=f'{case.name}-0',
+    )
     outsider = get_user_model().objects.create_user(username='other-recovery-owner')
     foreign_project = ApiProject.objects.create(
         name='Private project', project_type='HTTP', status='IN_PROGRESS', owner=outsider,

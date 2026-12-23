@@ -16,7 +16,7 @@
       <el-form :inline="true" :model="filters" @submit.prevent>
         <el-form-item :label="t('qualityIntelligence.filters.source')">
           <el-select v-model="filters.source_type" clearable :placeholder="t('qualityIntelligence.filters.allSources')" @change="resetAndLoad">
-            <el-option v-for="source in sourceOptions" :key="source" :label="source" :value="source" />
+            <el-option v-for="source in sourceFilterOptions" :key="source" :label="sourceLabel(source)" :value="source" />
           </el-select>
         </el-form-item>
         <el-form-item :label="t('qualityIntelligence.filters.status')">
@@ -36,7 +36,7 @@
         <el-table-column prop="id" label="#" width="78" />
         <el-table-column :label="t('qualityIntelligence.table.source')" width="110">
           <template #default="{ row }">
-            <span class="source-chip" :class="`source-${String(row.source_type).toLowerCase()}`">{{ row.source_type }}</span>
+            <span class="source-chip" :class="`source-${String(row.source_type).toLowerCase()}`">{{ sourceLabel(row.source_type) }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="t('qualityIntelligence.table.execution')" min-width="150" show-overflow-tooltip>
@@ -82,7 +82,7 @@
       <el-form ref="ingestFormRef" :model="ingestForm" label-position="top" @submit.prevent>
         <el-form-item :label="t('qualityIntelligence.ingest.source')" required>
           <el-select v-model="ingestForm.source_type" class="full-width">
-            <el-option v-for="source in sourceOptions" :key="source" :label="source" :value="source" />
+            <el-option v-for="source in ingestSourceOptions" :key="source" :label="sourceLabel(source)" :value="source" />
           </el-select>
         </el-form-item>
         <el-form-item :label="t('qualityIntelligence.ingest.executionId')" required>
@@ -118,10 +118,12 @@ const ingestDialog = ref(false)
 const filters = reactive({ source_type: '', quality_status: '', project_id: '' })
 const ingestForm = reactive({ source_type: 'API', source_execution_id: '' })
 
-const sourceOptions = ['API', 'UI', 'APP', 'PERF']
+const sourceFilterOptions = ['API', 'UI', 'APP', 'PERF', 'CI']
+const ingestSourceOptions = ['API', 'UI', 'APP', 'PERF']
 const statusOptions = ['INGESTED', 'PARTIAL', 'FAILED', 'SOURCE_MISSING']
 const rowsFrom = (payload) => payload?.results || payload?.items || (Array.isArray(payload) ? payload : [])
 const statusLabel = status => t(`qualityIntelligence.status.${status}`, status)
+const sourceLabel = source => t(`qualityIntelligence.source.${source}`, source)
 const statusType = status => ({ INGESTED: 'success', PARTIAL: 'warning', FAILED: 'danger', SOURCE_MISSING: 'info' }[status] || 'info')
 const formatDate = value => value ? new Date(value).toLocaleString() : '-'
 
@@ -181,7 +183,7 @@ onMounted(loadRuns)
 .filter-panel :deep(.el-form-item) { margin-bottom: 0; }
 .table-card :deep(.el-table__row) { cursor: pointer; }
 .source-chip { display: inline-flex; padding: 3px 8px; border-radius: 4px; color: #fff; font-size: 11px; font-weight: 700; }
-.source-api { background: #2f6bff; } .source-ui { background: #12b3a8; } .source-app { background: #7a5af8; } .source-perf { background: #f79009; }
+.source-api { background: #2f6bff; } .source-ui { background: #12b3a8; } .source-app { background: #7a5af8; } .source-perf { background: #f79009; } .source-ci { background: #475467; }
 .pagination-row { display: flex; justify-content: flex-end; padding-top: 18px; }
 .full-width { width: 100%; }
 .state-alert { margin-bottom: 16px; }

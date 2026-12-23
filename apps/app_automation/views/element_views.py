@@ -137,22 +137,13 @@ class AppElementViewSet(viewsets.ModelViewSet):
         search = self.request.query_params.get('search', '').strip()
         if search:
             from django.db.models import Q
-            import json
 
-            if 'mysql' in connection.vendor:
-                # Keep MySQL JSON_CONTAINS semantics: tags match whole JSON values.
-                search_json = json.dumps(search)
-                queryset = queryset.extra(
-                    where=["name LIKE %s OR JSON_CONTAINS(tags, %s)"],
-                    params=[f'%{search}%', search_json]
-                )
-            elif connection.vendor == 'postgresql':
+            if connection.vendor in {'mysql', 'postgresql'}:
                 queryset = queryset.filter(
-                    Q(name__icontains=search) |
-                    Q(tags__contains=[search])
+                    Q(name__icontains=search) | Q(tags__contains=[search])
                 )
             else:
-                # SQLite has no JSON array containment lookup; retain name search.
+                # SQLite and other unsupported backends retain name-only search.
                 queryset = queryset.filter(name__icontains=search)
         
         return queryset

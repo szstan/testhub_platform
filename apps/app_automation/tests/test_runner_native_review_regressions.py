@@ -220,7 +220,10 @@ def test_duplicate_native_assertion_fails_closed_on_malformed_state(tmp_path, mo
         })
 
 
-def test_empty_native_text_falls_back_to_content_description_with_zero_timeout(tmp_path, monkeypatch):
+def test_empty_native_text_falls_back_to_content_description_with_zero_timeout(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setattr(flow_module.time, 'monotonic', lambda: 0.0)
     hierarchy = '''<hierarchy>
       <node resource-id="app:id/title" text="" content-desc="Accessible title"
             bounds="[1,2][11,12]" />

@@ -10,6 +10,35 @@ from apps.data_factory.tools.string_tools import StringTools
 from apps.users.models import User
 
 
+@pytest.mark.parametrize('container_type', [tuple, list, None], ids=['legacy', 'nested', 'python312-flat'])
+def test_replacement_template_accepts_python_parser_container_shapes(container_type):
+    references = [(0, 1), (2, 2), (4, 0)]
+    literals = [None, ':', None, ':', None]
+    parsed = [1, ':', 2, ':', 0] if container_type is None else container_type((references, literals))
+    with patch.object(regex_limits._parser, 'parse_template', return_value=parsed):
+        template = regex_limits.replacement_template('ignored', object())
+
+    assert template[0] == tuple(literals)
+    assert template[1] == {0: 1, 2: 2, 4: 0}
+    assert template[2] == {1: 1, 2: 1, 0: 1}
+    assert template[3] == 2
+
+    class Match:
+        def group(self, group):
+            return {0: 'A1', 1: 'A', 2: '1'}[group]
+
+    assert regex_limits.expand_bounded_replacement(Match(), template, 6) == 'A:1:A1'
+    with pytest.raises(regex_limits.RegexBudgetError, match='大小上限'):
+        regex_limits.expand_bounded_replacement(Match(), template, 5)
+
+
+def test_replacement_template_accepts_literal_only_list_parser_result():
+    with patch.object(regex_limits._parser, 'parse_template', return_value=['plain']):
+        template = regex_limits.replacement_template('ignored', object())
+
+    assert template == (('plain',), {}, {}, 5)
+
+
 @pytest.mark.parametrize('operation', ['test', 'replace'])
 @pytest.mark.parametrize('pattern', ['(ab){50000}', '(?:(ab){100}){100}', 'a{99999999999999999999}', '()' * 40])
 def test_expensive_compilation_is_rejected_before_regex_allocates(operation, pattern):

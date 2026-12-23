@@ -2,6 +2,7 @@
 
 import subprocess
 
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -16,6 +17,7 @@ from ..device_pool import (
 )
 from ..execution_dispatch import execution_user_matches
 from ..models import AppDevice
+from ..openapi import RECORDER_INTERACTION_REQUEST, RecorderInteractionResponseSerializer
 from .device_views import get_adb_path
 
 ADB_TIMEOUT_SECONDS = 8
@@ -127,6 +129,21 @@ class RecordInteractionView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        operation_id='app_device_record_interaction',
+        request=RECORDER_INTERACTION_REQUEST,
+        responses={
+            200: RecorderInteractionResponseSerializer,
+            400: RecorderInteractionResponseSerializer,
+            403: RecorderInteractionResponseSerializer,
+            404: RecorderInteractionResponseSerializer,
+            409: RecorderInteractionResponseSerializer,
+            500: RecorderInteractionResponseSerializer,
+            502: RecorderInteractionResponseSerializer,
+            503: RecorderInteractionResponseSerializer,
+            504: RecorderInteractionResponseSerializer,
+        },
+    )
     def post(self, request, device_id):
         try:
             lease_token, interaction_command, expected_user_id = _parse_interaction(request.data)

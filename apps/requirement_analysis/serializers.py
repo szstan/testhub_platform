@@ -1,4 +1,7 @@
+from typing import Any
+
 from django.db import transaction
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from .document_limits import DocumentExtractionError, validate_document_upload
@@ -81,7 +84,7 @@ class RequirementDocumentSerializer(serializers.ModelSerializer):
             )
         return updated
 
-    def get_file_url(self, obj):
+    def get_file_url(self, obj) -> str | None:
         if obj.file:
             return obj.file.url
         return None
@@ -148,7 +151,7 @@ class AnalysisTaskSerializer(serializers.ModelSerializer):
                  'started_at', 'completed_at', 'created_at', 'duration']
         read_only_fields = ['task_id', 'result', 'error_message', 'started_at', 'completed_at']
     
-    def get_duration(self, obj):
+    def get_duration(self, obj) -> float | None:
         if obj.started_at and obj.completed_at:
             return (obj.completed_at - obj.started_at).total_seconds()
         return None
@@ -250,7 +253,7 @@ class AIModelConfigSerializer(serializers.ModelSerializer):
             'api_key': {'write_only': True}  # API Key只用于写入，不在响应中返回
         }
     
-    def get_api_key_masked(self, obj):
+    def get_api_key_masked(self, obj) -> str:
         """返回掩码版本的API Key"""
         if obj.api_key:
             # 显示前3个字符和后4个字符，中间用*替代
@@ -335,7 +338,8 @@ class TestCaseGenerationTaskSerializer(serializers.ModelSerializer):
                           'error_message', 'created_by', 'completed_at', 'writer_model_config',
                           'reviewer_model_config', 'writer_prompt_config', 'reviewer_prompt_config']
 
-    def get_canonical_cases(self, obj):
+    @extend_schema_field(serializers.ListField(child=serializers.DictField(child=serializers.JSONField())))
+    def get_canonical_cases(self, obj) -> list[dict[str, Any]]:
         return parse_generated_cases(obj.final_test_cases)
 
     def validate(self, attrs):

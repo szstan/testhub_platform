@@ -8,7 +8,7 @@
 
 - TestHub 项目 ID；
 - TestHub staging API 地址；
-- 一个具有项目权限的 JWT，保存为 CI secret；
+- 一个项目级 CI service token，保存为 CI secret；
 - 测试仓库的 `external_ref` 规范；
 - JUnit XML 或 Allure JSON 产物路径；
 - 当前版本或上一次成功运行的 baseline job ID；
@@ -62,77 +62,29 @@ python manage.py revoke_ci_token --project-id 1 --name github-pilot
 ```
 
 
-仓库已经包含可手动触发的 `.github/workflows/testhub-quality-loop.yml`。它要求 self-hosted runner 标签为 `self-hosted, linux, x64, testhub-staging`，并使用以下仓库配置：
+仓库已经包含可手动触发的 `.github/workflows/testhub-quality-loop.yml`。它只接受 `workflow_dispatch`，先在托管 runner 检查所选 ref 已受保护，再进入带 `testhub-staging` 标签的 self-hosted runner。Repository Secret `TESTHUB_TOKEN` 只传给结果导入和门禁步骤；测试步骤不接收 token。工作流没有 PR 触发器，权限仅为 `contents: read`，不会向 PR 写状态或评论。
 
-- Repository Variable：`TESTHUB_BASE_URL`；
-- Repository Secret：`TESTHUB_TOKEN`；
-- 手动运行时输入：`project_id`、可选 `baseline_job_id`、allowlisted `test_suite` 和 `max_unmatched`；CI Pilot 的 external_ref 已物化，当前默认 `max_unmatched=0`。
+手动运行时输入 `project_id`、可选 `baseline_job_id`、allowlisted `test_suite` 和 `max_unmatched`（默认 `0`）。JUnit 文件在运行前清理，pytest 失败时仍会检查并导入本次生成的完整报告；随后仍以 pytest 原始退出码、零 skipped、导入结果和 gate 结果共同决定最终状态。收集异常、进程异常、未执行用例、空/残缺报告、导入失败或 gate 失败都会让工作流失败。摘要只记录脱敏后的运行身份、计数、退出码、TestHub job ID 和 gate 状态；报告与摘要状态以 run/attempt/suite/shard 为名上传为 14 天产物。
 
-该 workflow 默认不会随每次 push 自动运行，先用 `workflow_dispatch` 做试点，确认关联率和门禁规则后再接入 push/pull_request。CI 的默认 pytest 收集现在覆盖 `apps/api_testing/tests.py` 和 `scripts/tests`；UI automation 边界测试单独运行，并在该 job 安装 `requirements-prod.txt` 与 `requirements-ui-optional.txt`。前端 CI 还会运行 `npm run test:auth`。
+External run ID 固定由 repository、GitHub run ID、run attempt、suite 和 shard 构成。同一 attempt 的重传保持幂等；GitHub rerun 会产生新 attempt；相同 commit 的 build reference 仍使用同一 SHA，供同一构建下聚合。当前 workflow 使用 shard `0`。
+
+`.github/workflows/ci.yml` 的 MySQL 8 专项连接真实 MySQL 8.4 service，覆盖套件行锁、计划/结果并发、取消、资产修订、项目访问权限、用户注册锁、JSON 查询和手机号排序规则。专项会在执行前确认数据库 vendor/version，并拒绝 JUnit 中任何 skipped 或不完整报告，防止 SQLite 条件跳过后误绿。前端 job 执行 `frontend/tests` 下所有 `*.test.mjs`。
 
 ## GitHub Actions
 
-如果暂时不使用仓库内的手动 workflow，也可以把以下步骤嵌入现有 workflow。配置项如下：
+试点使用仓库内的 `.github/workflows/testhub-quality-loop.yml`。不要把它改成外部 `pull_request` 触发，也不要在不受信任的 PR job 中引用 `TESTHUB_TOKEN`。先在 protected ref 上手动运行，检查 Actions 摘要和保存的 JUnit/state 产物，再根据真实关联结果决定是否继续试点。当前没有启用 PR Check、PR 评论或其他对外写入。
 
-- `TESTHUB_BASE_URL`：例如 `https://testhub.example.com`；
-- `TESTHUB_TOKEN`：项目级 `th_ci_...` service token；
-- workflow_dispatch 输入 `project_id`：TestHub 项目 ID；
-- `TESTHUB_BASELINE_JOB_ID`：可选的基线 job ID。
+另有默认关闭的 GitHub PR / GitLab MR 本地质量反馈模板，启用条件与信任边界见 [P1-8 PR/MR 质量检查反馈](p1-pr-feedback.md)。该反馈只代表本地测试与 JUnit 证据，不代表 TestHub 导入或 release gate。
 
-最小流程：
+若将流程移植到其他仓库，触发器应限于受信任的手动或受保护分支事件；先用不含 secret 的 hosted job 验证 ref，再调度受信 runner。把 token 只注入导入和 gate 进程，测试进程、外部 fork 和 PR 检查都不应获得 token。保留 JUnit 生成、导入与门禁的独立状态，并让最终步骤在任一步失败时返回非零。
 
-```yaml
-name: TestHub quality loop
+当前仓库的 `.github/workflows/testhub-quality-loop.yml` 是完整、受保护 ref 的可执行样例。简化流程容易遗漏 pytest 原始退出码、JUnit 完整性校验和失败最终化，因此这里不再提供可直接复制的代码段。
 
-on:
-  push:
-    branches: [main]
-  pull_request:
-
-jobs:
-  quality-loop:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run tests
-        run: |
-          pytest -q --junitxml=test-results.xml
-
-      - name: Import results into TestHub
-        id: import
-        env:
-          TESTHUB_TOKEN: ${{ secrets.TESTHUB_TOKEN }}
-          TESTHUB_BASE_URL: ${{ vars.TESTHUB_BASE_URL }}
-          TESTHUB_PROJECT_ID: ${{ vars.TESTHUB_PROJECT_ID }}
-        run: |
-          python scripts/testhub_ci.py --base-url "$TESTHUB_BASE_URL" import-results \
-            --project-id "$TESTHUB_PROJECT_ID" \
-            --format junit \
-            --external-run-id "github-${{ github.run_id }}" \
-            --build-reference "${{ github.sha }}" \
-            --file test-results.xml > testhub-import.json
-          cat testhub-import.json
-          echo "job_id=$(python -c 'import json; print(json.load(open("testhub-import.json"))["job_id"])')" >> "$GITHUB_OUTPUT"
-
-      - name: Evaluate release gate
-        env:
-          TESTHUB_TOKEN: ${{ secrets.TESTHUB_TOKEN }}
-          TESTHUB_BASE_URL: ${{ vars.TESTHUB_BASE_URL }}
-          BASELINE_JOB_ID: ${{ vars.TESTHUB_BASELINE_JOB_ID }}
-        run: |
-          python scripts/testhub_ci.py --base-url "$TESTHUB_BASE_URL" release-gate \
-            --job-id "${{ steps.import.outputs.job_id }}" \
-            --baseline-job-id "$BASELINE_JOB_ID" \
-            --max-failed 0 \
-            --max-unmatched 0
-```
-
-Pull requests should initially run the gate in report-only mode or use a dedicated staging threshold. Make the gate blocking only after the team has reviewed false positives for several runs.
-
-`--base-url` is a global CLI option and must precede the subcommand. `--token` is also global and must precede the subcommand when supplied; the examples read it from `TESTHUB_TOKEN` instead.
+`--base-url` is a global CLI option and must precede the subcommand. The CLI reads a token from `TESTHUB_TOKEN`; never pass it as a command-line argument or print it in logs.
 
 ## GitLab CI
+
+GitLab 的 protected/masked variables 只用于受保护 ref 的受信任 pipeline。对 fork 或未受信任的 MR pipeline 不提供 staging token，也不要让它们在受信 self-hosted runner 上执行。
 
 配置 protected/masked CI variables：
 

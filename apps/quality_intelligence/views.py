@@ -8,9 +8,10 @@ from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q, Window
+from django.db.models.functions import RowNumber
 from django.utils import timezone
-from rest_framework import mixins, status, viewsets
+from rest_framework import generics, mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
@@ -18,7 +19,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 
 from apps.defects.models import Defect
 from apps.projects.models import Project
@@ -77,6 +78,11 @@ from apps.quality_intelligence.serializers import (
 )
 from apps.quality_intelligence.services.baseline import compare_baseline
 from apps.quality_intelligence.services.ingestion import ingest_source
+from apps.quality_intelligence.services.maintenance import (
+    SUPPORTED_MAINTENANCE_WINDOWS,
+    build_maintenance_queue_rows,
+    maintenance_profile_queryset,
+)
 from apps.quality_intelligence.services.governance import (
     QuarantineGovernanceError,
     approve_quarantine,
@@ -270,9 +276,32 @@ def recompute_run_comparisons(run: QualityRun) -> list[QualityComparison]:
         return comparisons
 
 
+class IngestionOutcomeSerializer(serializers.Serializer):
+    source_type = serializers.CharField()
+    source_execution_id = serializers.CharField()
+    quality_run_id = serializers.IntegerField(allow_null=True)
+    quality_status = serializers.CharField()
+    created = serializers.BooleanField()
+    updated = serializers.BooleanField()
+    reused = serializers.BooleanField()
+    source_missing = serializers.BooleanField()
+    dry_run = serializers.BooleanField()
+    warnings = serializers.ListField(child=serializers.CharField())
+
+
+class IngestionResponseSerializer(serializers.Serializer):
+    ingestion = IngestionOutcomeSerializer()
+    run = QualityRunSerializer()
+
+
 class IngestView(APIView):
     permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated]
 
+    @extend_schema(request=IngestSerializer, responses={
+        200: IngestionResponseSerializer, 201: IngestionResponseSerializer,
+        400: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT,
+        409: OpenApiTypes.OBJECT, 500: OpenApiTypes.OBJECT,
+    })
     def post(self, request):
         serializer = IngestSerializer(data=request.data)
         if not serializer.is_valid():
@@ -303,6 +332,34 @@ class IngestView(APIView):
             },
             status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK,
         )
+
+
+class MaintenanceQueueView(generics.GenericAPIView):
+    """Paginated read-only maintenance signals from visible QI source data."""
+
+    permission_classes = [QualityIntelligenceEnabledPermission, IsAuthenticated]
+    pagination_class = QualityPagination
+    http_method_names = ["get", "head", "options"]
+
+    @extend_schema(
+        parameters=[OpenApiParameter('days', int, enum=list(SUPPORTED_MAINTENANCE_WINDOWS)),
+                    OpenApiParameter('page', int), OpenApiParameter('page_size', int)],
+        responses=OpenApiTypes.OBJECT,
+    )
+    def get(self, request):
+        try:
+            days = int(request.query_params.get("days", "30"))
+        except (TypeError, ValueError):
+            days = 0
+        if days not in SUPPORTED_MAINTENANCE_WINDOWS:
+            return _error("INVALID_MAINTENANCE_WINDOW", "days must be one of 7, 30, or 90", status.HTTP_400_BAD_REQUEST)
+        params = request.query_params.copy()
+        params.pop("days", None)
+        now = timezone.now()
+        queryset = maintenance_profile_queryset(request.user, days=days, params=params, now=now)
+        profiles = self.paginate_queryset(queryset)
+        rows = build_maintenance_queue_rows(profiles, request.user, days=days, now=now)
+        return self.get_paginated_response(rows)
 
 
 class RunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
@@ -427,6 +484,67 @@ class FailureClusterViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, vi
     def get_queryset(self):
         queryset = _cluster_queryset(self.request.user).order_by('-last_seen_at', '-created_at')
         return apply_quality_filters(queryset, self.request.query_params, date_field='last_seen_at')
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=['get'], url_path='history')
+    def history(self, request, pk=None):
+        cluster = self.get_object()
+        failures = QualityFailure.objects.filter(
+            Q(item__isnull=True) | Q(item__run_id=F('run_id')),
+            cluster_key=cluster.cluster_key,
+            run__source_type=cluster.source_type, run__project_type=cluster.project_type,
+            run__project_id=cluster.project_id, run__in=_run_queryset(request.user),
+        ).select_related('run', 'item').order_by('-run__finished_at', '-created_at', '-pk')
+        page = self.paginate_queryset(failures)
+        page = list(page if page is not None else failures[:50])
+        item_ids = [failure.item_id for failure in page if failure.item_id]
+        evidence_by_item = defaultdict(list)
+        evidence = QualityEvidence.objects.filter(item_id__in=item_ids, run_id=F('item__run_id'))
+        evidence_counts = dict(
+            evidence.values("item_id").annotate(total=Count("pk")).values_list("item_id", "total")
+        )
+        evidence_rows = evidence.select_related("run", "item").annotate(
+            evidence_rank=Window(
+                expression=RowNumber(),
+                partition_by=[F("item_id")],
+                order_by=[F("created_at").desc(), F("pk").desc()],
+            )
+        ).filter(evidence_rank__lte=20).order_by("item_id", "-created_at", "-pk")
+        for evidence in evidence_rows:
+            evidence_by_item[evidence.item_id].append(QualityEvidenceSerializer(evidence).data)
+        failure_ids = [failure.pk for failure in page]
+        review_counts = dict(
+            QualityFailureReviewAudit.objects.filter(failure_id__in=failure_ids)
+            .values("failure_id").annotate(total=Count("pk")).values_list("failure_id", "total")
+        )
+        reviews_by_failure = defaultdict(list)
+        review_rows = QualityFailureReviewAudit.objects.filter(
+            failure_id__in=failure_ids,
+            failure__run__in=_run_queryset(request.user),
+        ).select_related("actor").annotate(
+            review_rank=Window(
+                expression=RowNumber(),
+                partition_by=[F("failure_id")],
+                order_by=[F("created_at").desc(), F("pk").desc()],
+            )
+        ).filter(review_rank__lte=10).order_by("failure_id", "-created_at", "-pk")
+        for review in review_rows:
+            reviews_by_failure[review.failure_id].append(QualityFailureReviewAuditSerializer(review).data)
+        entries = [
+            {
+                'failure': QualityFailureSerializer(failure).data,
+                'run': QualityRunSerializer(failure.run).data,
+                'item': QualityRunItemSerializer(failure.item).data if failure.item else None,
+                'evidence': evidence_by_item.get(failure.item_id, []),
+                'evidence_truncated': evidence_counts.get(failure.item_id, 0) > 20,
+                'review_history': reviews_by_failure.get(failure.pk, []),
+                'review_history_truncated': review_counts.get(failure.pk, 0) > 10,
+            }
+            for failure in page
+        ]
+        if self.paginator is not None:
+            return self.get_paginated_response(entries)
+        return Response({'count': len(entries), 'results': entries})
 
     def _save_audit(self, cluster, action, previous, current, note=''):
         _record_cluster_audit(cluster, action, self.request.user, previous, current, note)

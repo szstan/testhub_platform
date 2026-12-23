@@ -73,9 +73,34 @@ def compile_bounded_pattern(pattern, flags=0, *, stdlib_flags=0, max_groups=32):
 
 
 def replacement_template(source, compiled):
-    references, literals = _parser.parse_template(source, compiled)
+    parsed = _parser.parse_template(source, compiled)
+    if (
+        isinstance(parsed, (tuple, list))
+        and len(parsed) == 2
+        and isinstance(parsed[0], (tuple, list))
+        and isinstance(parsed[1], (tuple, list))
+    ):
+        references, literals = parsed
+    elif isinstance(parsed, list) and all(isinstance(part, str) or type(part) is int for part in parsed):
+        # CPython 3.12+ interleaves literal strings and capture numbers, including
+        # group 0. Normalize before budgeting, never expand the replacement here.
+        references = [(i, part) for i, part in enumerate(parsed) if type(part) is int]
+        literals = [None if type(part) is int else part for part in parsed]
+    else:
+        raise RegexBudgetError('替换模板解析结果无效')
+
+    if not all(
+        isinstance(reference, (tuple, list))
+        and len(reference) == 2
+        and all(type(value) is int for value in reference)
+        for reference in references
+    ) or not all(value is None or isinstance(value, str) for value in literals):
+        raise RegexBudgetError('替换模板解析结果无效')
+
+    references = tuple(tuple(reference) for reference in references)
+    literals = tuple(literals)
     return (
-        tuple(literals), dict(references), Counter(group for _index, group in references),
+        literals, dict(references), Counter(group for _index, group in references),
         sum(len(value) for value in literals if value is not None),
     )
 

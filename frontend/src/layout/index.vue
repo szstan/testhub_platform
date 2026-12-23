@@ -548,9 +548,11 @@ const currentLanguage = computed(() => {
 })
 
 // 切换语言（无需刷新页面）
-const handleLanguageChange = (lang) => {
-  appStore.setLanguage(lang)
-  ElMessage.success(lang === 'zh-cn' ? '语言已切换为中文' : 'Language switched to English')
+const handleLanguageChange = async (lang) => {
+  const changed = await appStore.setLanguage(lang)
+  if (changed) {
+    ElMessage.success(lang === 'zh-cn' ? '语言已切换为中文' : 'Language switched to English')
+  }
 }
 
 const activeMenuPath = computed(() => route.name === 'ApiTestCaseEdit' ? '/api-testing/test-cases' : route.path)

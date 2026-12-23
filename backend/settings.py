@@ -9,6 +9,11 @@ import os
 import re
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+if os.environ.pop('TESTHUB_APP_CONFIG_STDIN', None) == '1':
+    import sys
+    from .app_worker_config import read_worker_config
+    config = read_worker_config(sys.stdin.buffer)
+
 TESTING = os.environ.get('DJANGO_SETTINGS_MODULE') == 'backend.test_settings'
 APP_ENV = config('APP_ENV', default='testing' if TESTING else 'production').strip().lower()
 
@@ -18,6 +23,9 @@ def parse_csv(value):
 
 
 DEBUG = config('DEBUG', default=TESTING, cast=bool)
+# Optional deployment-owned, offline Chrome pair; never sourced from job data.
+UI_CHROME_BINARY = config('UI_CHROME_BINARY', default='').strip()
+UI_CHROMEDRIVER_PATH = config('UI_CHROMEDRIVER_PATH', default='').strip()
 UI_SELENIUM_COMPATIBILITY = config(
     'UI_SELENIUM_COMPATIBILITY',
     default=APP_ENV in {'development', 'testing'},
@@ -425,8 +433,36 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'Test Case Management Platform API',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
-    # Keep repeated model choices named by their domain instead of generated hashes.
+    # Preserve the published api_* operation IDs on both POSIX and Windows.
+    # Auto-detection uses os.path.commonpath, whose separator depends on the OS.
+    'SCHEMA_PATH_PREFIX': '/',
+    'POSTPROCESSING_HOOKS': [
+        'drf_spectacular.hooks.postprocess_schema_enums',
+        'backend.openapi.preserve_enum_aliases',
+        'backend.openapi.preserve_operation_ids',
+    ],
+    # Pin existing SDK component names, including names originally chosen by
+    # the generator. Do not let an unrelated endpoint rename these types.
     'ENUM_NAME_OVERRIDES': {
+        'StatusAfaEnum': 'apps.executions.models.ExecutionJob.STATUS_CHOICES',
+        'Status7cfEnum': ['queued', 'running'],
+        'Status9e4Enum': ['succeeded'],
+        'Success597Enum': [(False, False)],
+        'Success61dEnum': [(True, True)],
+        'Engine383Enum': [('legacy', 'Legacy'), ('appium', 'Appium')],
+        'ExecutionStatusA61Enum': 'apps.ui_automation.models.TestSuite.EXECUTION_STATUS_CHOICES',
+        'ActionDe0Enum': ['click'],
+        'Action372Enum': ['locate'],
+        'DefaultOutputModeEnum': 'apps.requirement_analysis.models.GenerationConfig.OUTPUT_MODE_CHOICES',
+        'OverallLabel5ffEnum': ['excellent', 'acceptable', 'needs_improvement', 'critical_failure'],
+        'Direction310Enum': ['lower_better', 'higher_better'],
+        'MetricEnum': ['avg_rt', 'p95_rt', 'p99_rt', 'tps'],
+        # Keep the published QI schema component stable when adding CI results.
+        'SourceTypeC42Enum': 'apps.quality_intelligence.models.QualitySourceType.choices',
+        # Preserve the original quarantine action name when new audit streams add choices.
+        'ActionEnum': 'apps.quality_intelligence.models.QualityQuarantineAudit.ACTION_CHOICES',
+        'ExecutionFixtureActionEnum': 'apps.executions.models.ExecutionFixtureAudit.ACTION_CHOICES',
+        'UiScriptRevisionActionEnum': 'apps.ui_automation.models.TestScriptRevision.ACTION_CHOICES',
         'ApiRequestTypeEnum': 'apps.api_testing.models.ApiRequest.REQUEST_TYPE_CHOICES',
         'AppExecutionResultEnum': 'apps.app_automation.models.AppTestSuite.EXECUTION_RESULT_CHOICES',
         'AppScheduledTaskTypeEnum': 'apps.app_automation.models.AppScheduledTask.TASK_TYPE_CHOICES',
@@ -451,8 +487,19 @@ SPECTACULAR_SETTINGS = {
         'PerfExecutionTriggerTypeEnum': 'apps.perf_testing.models.PerfExecution.TRIGGER_TYPE_CHOICES',
         'PerfSlaResultEnum': 'apps.perf_testing.models.PerfExecution.SLA_RESULT_CHOICES',
         'ProjectStatusEnum': 'apps.projects.models.Project.STATUS_CHOICES',
+        # Preserve published component names as additional responses describe
+        # similarly named fields with different labels or wire values.
+        'ProjectMemberRoleEnum': 'apps.projects.models.ProjectMember.ROLE_CHOICES',
+        'GateZoneEnum': 'apps.llm_judge.models.JudgeRecord.ZONE_CHOICES',
+        'OverallLabelEnum': 'apps.llm_judge.models.JudgeRecord.LABEL_CHOICES',
+        'DirectionEnum': ['LOWER_IS_BETTER', 'HIGHER_IS_BETTER', 'EQUAL'],
         'TestCaseImportStatusEnum': 'apps.testcases.models.TestCaseImportRecord.STATUS_CHOICES',
         'TestCaseStatusEnum': 'apps.testcases.models.TestCase.STATUS_CHOICES',
+        # UI and manual test cases both have a field named status but distinct choices.
+        'UiTestCaseStatusEnum': 'apps.ui_automation.models.TestCase.STATUS_CHOICES',
+        'RubricRuleSeverityEnum': 'apps.llm_judge.models.RubricRule.SEVERITY_CHOICES',
+        'TaskExecutionLogStatusEnum': 'apps.api_testing.models.TaskExecutionLog.STATUS_CHOICES',
+        'TestCaseReviewStatusEnum': 'apps.reviews.models.TestCaseReview.STATUS_CHOICES',
         'MonitorTargetStatusEnum': 'apps.monitor.models.TargetStatus.CHOICES',
         'UiElementTypeEnum': 'apps.ui_automation.models.Element.ELEMENT_TYPE_CHOICES',
         'UiEngineEnum': 'apps.ui_automation.models.TestCaseExecution.ENGINE_CHOICES',

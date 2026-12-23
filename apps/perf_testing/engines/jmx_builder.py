@@ -9,7 +9,7 @@
 """
 import json
 import xml.etree.ElementTree as ET
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>\n'
 
@@ -93,17 +93,24 @@ def _threadgroup(load_config):
     return tg
 
 
-def _split_url(url):
-    parsed = urlparse(url or '')
-    scheme = parsed.scheme or 'http'
-    domain = parsed.netloc or ''
+def _split_url(url, base_url=''):
+    # Match preflight's path joining, including a base URL with a path prefix.
+    # urljoin would allow a //path step to replace the approved host.
+    if base_url and not url.startswith(('http://', 'https://')):
+        url = f'{base_url.rstrip("/")}/{url.lstrip("/")}'
+    parsed = urlsplit(url)
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError('JMeter 目标地址不能包含用户信息')
+    # JMeter interprets a colon in the domain as IPv6. Never put host:port
+    # in HTTPSampler.domain; use the dedicated port even for IPv6 literals.
+    domain = parsed.hostname or ''
+    port = parsed.port
+    if port == 0:
+        raise ValueError('JMeter 目标端口必须大于 0')
     path = parsed.path or '/'
     if parsed.query:
         path = f'{path}?{parsed.query}'
-    # 相对 URL（无 netloc）时整体作为 path 兜底
-    if not domain and parsed.netloc == '' and (parsed.path or parsed.query):
-        path = url
-    return scheme, domain, path
+    return parsed.scheme or 'http', domain, port if port is not None else '', path
 
 
 def _form_argument(name, value):
@@ -117,10 +124,10 @@ def _form_argument(name, value):
     return item
 
 
-def _http_sampler(step):
+def _http_sampler(step, base_url=''):
     name = step.get('name') or 'step'
     method = (step.get('method') or 'GET').upper()
-    scheme, domain, path = _split_url(step.get('url') or '')
+    scheme, domain, port, path = _split_url(step.get('url') or '', base_url)
 
     sampler = ET.Element('HTTPSamplerProxy', {'guiclass': 'HttpTestSampleGui',
                                               'testclass': 'HTTPSamplerProxy', 'testname': name,
@@ -167,7 +174,7 @@ def _http_sampler(step):
         sampler.append(_prop('boolProp', 'HTTPSampler.DO_MULTIPART_POST', 'true'))
 
     sampler.append(_prop('stringProp', 'HTTPSampler.domain', domain))
-    sampler.append(_prop('stringProp', 'HTTPSampler.port', ''))
+    sampler.append(_prop('stringProp', 'HTTPSampler.port', port))
     sampler.append(_prop('stringProp', 'HTTPSampler.protocol', scheme))
     sampler.append(_prop('stringProp', 'HTTPSampler.path', path))
     sampler.append(_prop('stringProp', 'HTTPSampler.method', method))
@@ -254,8 +261,9 @@ def build_jmx(snapshot, runtime=None):
     thread_hash = _hashtree()
     thread_hash.append(_threadgroup(load_config))
     step_tree = _hashtree()
+    base_url = ((snapshot.get('env_config') or {}).get('base_url') or '').strip()
     for step in steps:
-        sampler, children = _http_sampler(step)
+        sampler, children = _http_sampler(step, base_url)
         step_tree.append(sampler)
         step_tree.append(children)
     thread_hash.append(step_tree)

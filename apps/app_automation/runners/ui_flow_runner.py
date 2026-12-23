@@ -1067,6 +1067,14 @@ class UiFlowRunner:
         }
         
         handler = action_map.get(action)
+        if action in {'click', 'touch'} and 'skip_if_image_absent' in step:
+            if type(step['skip_if_image_absent']) is not bool:
+                raise ValueError('skip_if_image_absent must be a boolean')
+            if step['skip_if_image_absent'] and (
+                step.get('selector_type', 'image') != 'image' or step.get('element_id')
+                or (self.appium_driver is not None and self._appium_definition(step) is not None)
+            ):
+                raise ValueError('Optional image clicks require an explicit image selector')
         if self.appium_driver is not None:
             handler = self._appium_action_handler(step, action, handler)
         if handler:
@@ -1392,11 +1400,13 @@ class UiFlowRunner:
             return False
 
     def _capture_screenshot(self, name_prefix: str) -> Optional[str]:
+        # A later step may fail while the sensitive input is still on screen.
+        # This applies equally to native Appium and legacy Airtest captures.
+        if getattr(self, '_appium_screen_sensitive', False):
+            return None
         try:
             full_path = self._screenshot_path(name_prefix)
             if self.appium_driver is not None:
-                if getattr(self, '_appium_screen_sensitive', False):
-                    return None
                 from ..appium_runtime import screenshot
                 if self.device_guard is not None:
                     self.device_guard()
@@ -2024,6 +2034,9 @@ class UiFlowRunner:
 
     def _action_snapshot(self, step: Dict[str, Any]):
         """Capture a screenshot using a generated filename confined to the screenshot directory."""
+        if getattr(self, '_appium_screen_sensitive', False):
+            logger.info('Screenshot suppressed after sensitive input')
+            return
         name = step.get('name', f'snapshot_{int(time.time())}')
         filepath = self._screenshot_path(name)
         logger.info('Saving screenshot inside screenshot directory')
@@ -2585,8 +2598,18 @@ class UiFlowRunner:
     # ============ 新增动作方法 ============
     
     def _action_click(self, step: Dict[str, Any]):
-        """点击动作（重命名自 _action_touch）"""
-        self._action_touch(step)
+        """Only an actual negative image match may skip an opt-in click."""
+        if step.get('skip_if_image_absent') is not True:
+            return self._action_touch(step)
+        template = self._resolve_selector(step)
+        if not callable(getattr(template, 'match_in', None)):
+            raise ValueError('Optional click image template is missing or invalid')
+        point = self._resolve_action_target(template, required=False)
+        if point is None:
+            logger.info('Optional click skipped: image not present')
+            return {'clicked': False, 'reason': 'image_absent'}
+        self._visual_mutate(touch, point)
+        return {'clicked': True}
     
     def _action_input(self, step: Dict[str, Any]):
         """输入文本"""

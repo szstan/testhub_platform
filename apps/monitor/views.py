@@ -7,6 +7,7 @@ from rest_framework import viewsets, permissions
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
+from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema
 from django.db.models import Count
 from django.utils import timezone
 from datetime import timedelta
@@ -25,6 +26,7 @@ from .serializers import (
 from .utils.notifiers import send_via_channel
 from .access import is_monitor_admin, scope_owned, scope_target_related
 from .utils.scheduler_heartbeat import get_scheduler_status
+from .openapi import DashboardResponseSerializer, DashboardSchedulerResponseSerializer
 
 
 class MonitorPagination(PageNumberPagination):
@@ -205,11 +207,18 @@ class DashboardViewSet(viewsets.ViewSet):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(responses={200: DashboardSchedulerResponseSerializer})
     @action(detail=False, methods=['get'])
     def scheduler(self, request):
         """调度器在线状态：online / offline / unknown。"""
         return Response({'status': get_scheduler_status()})
 
+    @extend_schema(responses={200: PolymorphicProxySerializer(
+        component_name='MonitorDashboardResponse',
+        serializers=[DashboardResponseSerializer],
+        resource_type_field_name=None,
+        many=False,
+    )})
     def list(self, request):
         now = timezone.now()
 

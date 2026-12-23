@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.test import TestCase
+from django.test import TransactionTestCase
 from rest_framework.test import APIClient
 
 from apps.app_automation.element_reference_service import reference_summary_for_ids
@@ -22,7 +22,7 @@ User = get_user_model()
 ELEMENTS_URL = "/api/app-automation/elements/"
 
 
-class AppElementArchivalTests(TestCase):
+class AppElementArchivalTests(TransactionTestCase):
     def setUp(self):
         self.owner = User.objects.create_user(username="element-owner", password="pass")
         self.outsider = User.objects.create_user(username="element-outsider", password="pass")

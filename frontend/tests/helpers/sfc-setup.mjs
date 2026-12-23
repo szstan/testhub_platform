@@ -93,6 +93,12 @@ export async function loadSfcSetup(relativePath, imports = {}, globals = {}, set
         project_id: project, base_url_ready: true, recommended_headless: true,
         engines: ['playwright', 'selenium'].map(value => ({ value, available: true, browsers: ['chrome', 'firefox', 'edge'].map(browser => ({ value: browser, available: true })) })),
       } }),
+      getElementImpact: async () => ({ data: {
+        page_objects: [], scripts: [], test_cases: [], test_suites: [],
+        coverage: { source: 'declared_foreign_keys', static_code_analysis: false, blind_spots: [] },
+      } }),
+      getTestScriptRevisions: async () => ({ data: { count: 0, results: [] } }),
+      rollbackTestScript: async () => ({ data: { revision: 2 } }),
       getTestCaseSubmission: async () => { throw Object.assign(new Error('Submission not found'), { response: { status: 404 } }) },
       getSuiteSubmission: async () => { throw Object.assign(new Error('Submission not found'), { response: { status: 404 } }) },
       getTestCaseExecutionDetail: async () => { throw new Error('Execution detail mock required') },

@@ -42,6 +42,10 @@ const bundled = await build({
           export const deleteExecutionDataMatrix = (...args) => api().deleteExecutionDataMatrix(...args);
           export const listExecutionDataMatrices = (...args) => api().listExecutionDataMatrices(...args);
           export const listExecutionDatasets = (...args) => api().listExecutionDatasets(...args);
+          export const listExecutionFixtures = (...args) => api().listExecutionFixtures(...args);
+          export const prepareExecutionFixture = (...args) => api().prepareExecutionFixture(...args);
+          export const confirmExecutionFixtureCleanup = (...args) => api().confirmExecutionFixtureCleanup(...args);
+          export const updateExecutionDataset = (...args) => api().updateExecutionDataset(...args);
           export const listExecutionPlugins = (...args) => api().listExecutionPlugins(...args);
           export const updateExecutionDataMatrix = (...args) => api().updateExecutionDataMatrix(...args);
         `,
@@ -68,6 +72,10 @@ const setApi = overrides => {
   globalThis.__datasetOptionsTestApi = {
     listExecutionDatasets: async () => ({ data: { count: 0, results: [] } }),
     listExecutionDataMatrices: emptyMatrices,
+    listExecutionFixtures: emptyMatrices,
+    prepareExecutionFixture: async () => assert.fail('Unexpected fixture creation'),
+    confirmExecutionFixtureCleanup: async () => assert.fail('Unexpected cleanup'),
+    updateExecutionDataset: async () => assert.fail('Unexpected dataset change'),
     listExecutionPlugins: async () => ({ data: { count: 0, results: [] } }),
     createExecutionDataMatrix: async () => ({}),
     createExecutionDataset: async () => ({}),

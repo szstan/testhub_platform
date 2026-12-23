@@ -1,4 +1,6 @@
 from datetime import timedelta
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -607,6 +609,9 @@ def test_executor_passes_only_index_and_timestamp_through_worker_environment(tmp
 
     monkeypatch.setenv('APP_DEBUG_STEP_INDEX', '99')
     monkeypatch.setenv('APP_DEBUG_CASE_UPDATED_AT', 'wrong-inherited-value')
+    monkeypatch.setenv('DB_PASSWORD', 'synthetic-worker-db-password')
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-provider-secret')
+    monkeypatch.setenv('PRIVATE_WORKER_SECRET', 'synthetic-unrelated-secret')
     with (
         patch.object(executor, '_preflight_worker', return_value={'adb_path': 'adb', 'allure_path': 'allure'}),
         patch.object(executor, '_get_allure_results_dir', return_value=str(tmp_path / 'results')),
@@ -628,7 +633,69 @@ def test_executor_passes_only_index_and_timestamp_through_worker_environment(tmp
     assert result['success'] is True
     assert captured['APP_DEBUG_STEP_INDEX'] == '0'
     assert captured['APP_DEBUG_CASE_UPDATED_AT'] == '2026-01-02T03:04:05+00:00'
+    assert 'DB_PASSWORD' not in captured
+    assert captured['TESTHUB_APP_CONFIG_STDIN'] == '1'
+    assert 'OPENAI_API_KEY' not in captured
+    assert 'PRIVATE_WORKER_SECRET' not in captured
     assert not any('private' in key.lower() or 'secret' in key.lower() for key in captured)
+
+
+def test_real_worker_subprocess_receives_minimal_runtime_environment(tmp_path, monkeypatch):
+    from backend.app_worker_config import worker_config_stream
+
+    executor = AppTestExecutor(base_path=str(tmp_path))
+    monkeypatch.setenv('APP_ENV', 'testing')
+    monkeypatch.setenv('DEBUG', 'true')
+    monkeypatch.setenv('SECRET_KEY', 'synthetic-only-worker-signing-key')
+    monkeypatch.setenv('DB_PASSWORD', 'synthetic-worker-db-password')
+    monkeypatch.setenv(
+        'APP_SCENE_SECRET_ALIASES_JSON',
+        '{"global":{"credential":"synthetic-scene-secret"}}',
+    )
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-provider-secret')
+    monkeypatch.setenv('PRIVATE_WORKER_SECRET', 'synthetic-unrelated-secret')
+    adb_path = str(tmp_path / 'platform-tools' / 'adb')
+    env = executor._build_worker_environment(
+        adb_path=adb_path,
+        test_case_id=41,
+        device_id='synthetic-worker-device',
+        package_name='org.example.synthetic',
+        execution_id=17,
+        username='synthetic-worker-user',
+        step_index=2,
+        expected_case_updated_at='2026-01-02T03:04:05+00:00',
+    )
+    with worker_config_stream() as stream:
+        bootstrap = stream.read().decode('utf-8')
+    child = subprocess.run(
+        [
+            sys.executable, '-c',
+            "import os; from django.conf import settings; "
+            "assert os.environ['APP_TEST_CASE_ID'] == '41'; "
+            "assert os.environ['APP_EXECUTION_ID'] == '17'; "
+            "assert os.environ['APP_DEBUG_STEP_INDEX'] == '2'; "
+            "assert os.environ['APP_DEBUG_CASE_UPDATED_AT'] == '2026-01-02T03:04:05+00:00'; "
+            "assert 'DB_PASSWORD' not in os.environ and 'SECRET_KEY' not in os.environ; "
+            "assert 'APP_SCENE_SECRET_ALIASES_JSON' not in os.environ; "
+            "assert settings.DATABASES['default']['PASSWORD'] == 'synthetic-worker-db-password'; "
+            "assert settings.APP_SCENE_SECRET_ALIASES['global']['credential'] == 'synthetic-scene-secret'; "
+            "assert settings.SECRET_KEY == 'synthetic-only-worker-signing-key'; "
+            "assert 'OPENAI_API_KEY' not in os.environ; "
+            "assert 'PRIVATE_WORKER_SECRET' not in os.environ; "
+            "assert os.environ['DJANGO_SETTINGS_MODULE'] == 'backend.settings'; "
+            "print('worker-ready')",
+        ],
+        cwd=tmp_path,
+        env=env,
+        input=bootstrap,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+
+    assert child.returncode == 0, child.stderr
+    assert child.stdout.strip() == 'worker-ready'
 
 
 def test_no_assertion_remains_unverified_for_diagnostic_step(diagnostic_resources, monkeypatch):

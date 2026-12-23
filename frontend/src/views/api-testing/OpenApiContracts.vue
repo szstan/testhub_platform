@@ -78,12 +78,21 @@
         <el-tab-pane :label="t('execution.contracts.diff')" name="diff">
           <el-form :inline="true">
             <el-form-item :label="t('execution.contracts.baseline')">
-              <el-select v-model="baselineId" filterable :placeholder="t('execution.contracts.selectBaseline')">
+              <el-select v-model="baselineId" filterable :placeholder="t('execution.contracts.selectBaseline')" @change="clearOperationResult">
                 <el-option v-for="spec in baselines" :key="spec.id" :label="`${spec.name} · ${spec.version} (#${spec.id})`" :value="spec.id" />
               </el-select>
             </el-form-item>
             <el-button type="primary" :loading="operationLoading" :disabled="!baselineId || permissionDenied || operationPermissionDenied" @click="runDiff">{{ t('execution.contracts.compare') }}</el-button>
           </el-form>
+          <div v-if="operationResult?.impact">
+            <p>{{ t('execution.contracts.impact', { count: operationResult.impact.cases.length }) }}</p>
+            <el-alert v-if="operationResult.impact.truncated" type="warning" :closable="false" :title="t('execution.contracts.impactLimit')" />
+            <ul>
+              <li v-for="item in operationResult.impact.cases" :key="item.id">
+                <router-link :to="{ name: 'TestCaseDetail', params: { id: item.id } }">#{{ item.id }} · {{ item.operation }} · {{ item.kind }} · {{ item.change }}</router-link>
+              </li>
+            </ul>
+          </div>
         </el-tab-pane>
         <el-tab-pane :label="t('execution.contracts.cases')" name="cases">
           <el-button :loading="operationLoading" :disabled="permissionDenied || operationPermissionDenied" @click="previewCases">{{ t('execution.contracts.previewCases') }}</el-button>

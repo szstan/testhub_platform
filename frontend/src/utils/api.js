@@ -1,5 +1,4 @@
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 
 const api = axios.create({
@@ -33,6 +32,15 @@ api.interceptors.request.use(async (config) => {
   return config
 })
 
+const showServerErrorToast = async () => {
+  try {
+    const { ElMessage } = await import('element-plus')
+    ElMessage.error('服务器错误，请稍后重试')
+  } catch (error) {
+    console.error('Failed to display server error notification', error)
+  }
+}
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -54,7 +62,7 @@ api.interceptors.response.use(
       }
       userStore.clearSession({ notify: true })
     } else if (error.response?.status >= 500 && !originalRequest?.suppressServerErrorToast) {
-      ElMessage.error('服务器错误，请稍后重试')
+      await showServerErrorToast()
     }
     // Auth endpoint failures go directly to their caller, without logout or reload.
     return Promise.reject(error)

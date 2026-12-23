@@ -1,8 +1,10 @@
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from drf_spectacular.utils import extend_schema
 from django.shortcuts import render
 from django.conf import settings
+from .delivery import DeliverySuperseded, acquire_delivery, finalize_delivery, release_delivery
 from apps.core.http_transport import guarded_post
 import requests
 from .models import AssistantSession, AssistantMessage, ChatMessage, DifyConfig
@@ -15,6 +17,12 @@ from .serializers import (
     ChatSendMessageSerializer,
 )
 from .throttles import AssistantMessageRateThrottle
+from .openapi import (
+    ChatSendMessageErrorResponseSerializer,
+    ChatSendMessageRequestSerializer,
+    ChatSendMessageResponseSerializer,
+    DetailErrorResponseSerializer,
+)
 
 
 class AssistantSessionViewSet(viewsets.ModelViewSet):
@@ -58,7 +66,19 @@ class AssistantSessionViewSet(viewsets.ModelViewSet):
 class ChatViewSet(viewsets.ViewSet):
     """聊天功能ViewSet"""
     permission_classes = [permissions.IsAuthenticated]
-    
+
+    @extend_schema(
+        request=ChatSendMessageRequestSerializer,
+        responses={
+            200: ChatSendMessageResponseSerializer,
+            400: ChatSendMessageErrorResponseSerializer,
+            404: ChatSendMessageErrorResponseSerializer,
+            408: ChatSendMessageErrorResponseSerializer,
+            409: ChatSendMessageErrorResponseSerializer,
+            502: ChatSendMessageErrorResponseSerializer,
+            429: DetailErrorResponseSerializer,
+        },
+    )
     @action(detail=False, methods=['post'], throttle_classes=[AssistantMessageRateThrottle])
     def send_message(self, request):
         """发送消息到Dify API"""
@@ -85,19 +105,18 @@ class ChatViewSet(viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        # 保存用户消息
-        user_message = ChatMessage.objects.create(
-            session=session,
-            role='user',
-            content=message,
-            conversation_id=session.conversation_id,
-            delivery_status='pending',
-        )
+        delivery = acquire_delivery(session, message)
+        if delivery is None:
+            return Response({'error': '该会话正在发送消息，请等待完成后重试'}, status=status.HTTP_409_CONFLICT)
+        session, user_message = delivery.session, delivery.prompt
 
         def fail_delivery(error_message, response_status):
             user_message.delivery_status = 'failed'
             user_message.delivery_error = error_message
-            user_message.save(update_fields=['delivery_status', 'delivery_error'])
+            if not ChatMessage.objects.filter(pk=user_message.pk).update(
+                delivery_status='failed', delivery_error=error_message,
+            ):
+                return Response({'error': '会话已删除'}, status=status.HTTP_404_NOT_FOUND)
             return Response({
                 'error': error_message,
                 'user_message': ChatMessageSerializer(user_message).data,
@@ -132,34 +151,31 @@ class ChatViewSet(viewsets.ViewSet):
             )
             
             if response.status_code == 200:
-                data = response.json()
-                
-                # 更新会话的conversation_id
-                if 'conversation_id' in data and not session.conversation_id:
-                    session.conversation_id = data['conversation_id']
-                    session.save()
-                
-                # Mark the persisted prompt as delivered only after Dify acknowledges it.
-                user_message.conversation_id = data.get('conversation_id') or user_message.conversation_id
-                user_message.delivery_status = 'sent'
-                user_message.delivery_error = ''
-                user_message.save(update_fields=[
-                    'conversation_id', 'delivery_status', 'delivery_error',
-                ])
+                try:
+                    data = response.json()
+                except ValueError:
+                    data = None
+                if (not isinstance(data, dict) or not isinstance(data.get('answer'), str)
+                        or not data['answer'].strip() or data.get('event') == 'error'):
+                    return fail_delivery('Dify API 返回无效回复', status.HTTP_502_BAD_GATEWAY)
+                for field in ('conversation_id', 'message_id'):
+                    value = data.get(field)
+                    if value is not None and (
+                        not isinstance(value, str) or len(value) > ChatMessage._meta.get_field(field).max_length
+                    ):
+                        return fail_delivery('Dify API 返回无效回复', status.HTTP_502_BAD_GATEWAY)
 
-                # 保存助手回复
-                assistant_message = ChatMessage.objects.create(
-                    session=session,
-                    role='assistant',
-                    content=data.get('answer', ''),
-                    conversation_id=data.get('conversation_id'),
-                    message_id=data.get('message_id')
-                )
+                if session.conversation_id and data.get('conversation_id') not in (None, '', session.conversation_id):
+                    return fail_delivery('Dify API 返回了不匹配的会话', status.HTTP_502_BAD_GATEWAY)
+                try:
+                    assistant_message, conversation_id = finalize_delivery(delivery, data)
+                except DeliverySuperseded:
+                    return fail_delivery('本次发送已过期，请刷新会话后重试', status.HTTP_409_CONFLICT)
                 
                 return Response({
                     'user_message': ChatMessageSerializer(user_message).data,
                     'assistant_message': ChatMessageSerializer(assistant_message).data,
-                    'conversation_id': data.get('conversation_id')
+                    'conversation_id': conversation_id
                 })
             else:
                 return fail_delivery(
@@ -173,6 +189,8 @@ class ChatViewSet(viewsets.ViewSet):
             return fail_delivery('API请求超时', status.HTTP_408_REQUEST_TIMEOUT)
         except requests.exceptions.RequestException:
             return fail_delivery('API请求失败', status.HTTP_502_BAD_GATEWAY)
+        finally:
+            release_delivery(delivery)
 
 
 def assistant_view(request):
