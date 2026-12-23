@@ -631,6 +631,8 @@ export default {
     selectRoleType: '选择角色类型',
     apiKey: 'API Key',
     inputApiKey: '请输入API Key',
+    keepApiKeyPlaceholder: '留空以保留现有 API Key，填写新 Key 可替换',
+    apiKeyEditHint: '留空将保留已保存的 API Key；填写新 Key 后保存可轮换密钥。',
     apiBaseUrl: 'API Base URL',
     inputApiBaseUrl: '请输入API Base URL，例如：https://api.openai.com/v1',
     inputModelName: '请输入模型名称，例如：gpt-4',

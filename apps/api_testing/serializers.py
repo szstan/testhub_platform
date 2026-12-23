@@ -975,6 +975,7 @@ class OperationLogSerializer(serializers.ModelSerializer):
 
 class AIServiceConfigSerializer(serializers.ModelSerializer):
     """AI服务配置序列化器"""
+    api_key = serializers.CharField(write_only=True, required=False, allow_blank=False, max_length=500)
     service_type_display = serializers.CharField(source='get_service_type_display', read_only=True)
     role_display = serializers.CharField(source='get_role_display', read_only=True)
     created_by_name = serializers.CharField(source='created_by.username', read_only=True)
@@ -989,6 +990,11 @@ class AIServiceConfigSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['created_at', 'updated_at', 'created_by']
         extra_kwargs = {'api_key': {'write_only': True}}
+
+    def validate(self, attrs):
+        if self.instance is None and not attrs.get('api_key'):
+            raise serializers.ValidationError({'api_key': 'This field is required.'})
+        return attrs
 
     def create(self, validated_data):
         validated_data['created_by'] = self.context['request'].user

@@ -620,6 +620,8 @@ export default {
     selectRoleType: 'Select role type',
     apiKey: 'API Key',
     inputApiKey: 'Enter API Key',
+    keepApiKeyPlaceholder: 'Leave blank to keep the saved API key, or enter a new key to replace it',
+    apiKeyEditHint: 'Leave blank to keep the saved API key. Enter a new key to rotate it when you save.',
     apiBaseUrl: 'API Base URL',
     inputApiBaseUrl: 'Enter API Base URL, e.g.: https://api.openai.com/v1',
     inputModelName: 'Enter model name, e.g.: gpt-4',
