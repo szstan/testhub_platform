@@ -3,9 +3,10 @@ import zhCn from './lang/zh-cn/index.js'
 import { datetimeFormats } from './datetimeFormats.js'
 import { numberFormats } from './numberFormats.js'
 import { pluralRules } from './pluralRules.js'
+import { getSafeStorage } from '@/utils/safe-storage'
 
 // 从 localStorage 获取语言设置，默认中文
-const defaultLang = localStorage.getItem('app-lang') === 'en' ? 'en' : 'zh-cn'
+const defaultLang = getSafeStorage('localStorage').getItem('app-lang') === 'en' ? 'en' : 'zh-cn'
 
 // 开发环境下的缺失翻译警告处理器
 const missingHandler = (locale, key, vm, values) => {

@@ -79,6 +79,17 @@ export async function loadSfcSetup(relativePath, imports = {}, globals = {}, set
     '@/utils/ui-case-run-controller.mjs': uiCaseRunner,
     './plan-form.mjs': planForm,
     '@/utils/ui-project-context.mjs': uiProjectContext,
+    '@/utils/safe-storage': {
+      getSafeStorage: (name = 'localStorage') => {
+        const values = new Map()
+        return {
+          getItem: key => values.get(String(key)) ?? null,
+          setItem: (key, value) => values.set(String(key), String(value)),
+          removeItem: key => values.delete(String(key)),
+          clear: () => values.clear(),
+        }
+      },
+    },
     '@/utils/api-test-case-pagination.mjs': { fetchAllApiPages },
     '../components/SceneDataPanel.vue': { default: {} },
     '../components/NativeElementInspector.vue': { default: {} },

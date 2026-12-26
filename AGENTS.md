@@ -72,16 +72,26 @@ npm run build
 npm run lint
 ```
 
-### Docker (optional)
+### Docker（前端静态部署，可选）
+
+仓库当前支持的 Docker 部署入口位于 `frontend/`：
 
 ```bash
-# Build & push images
-./build-and-push.sh
-# Full stack via docker-compose
-docker-compose up -d
+cd frontend
+chmod +x deploy.sh
+./deploy.sh start
 ```
 
-See `.docker_env`, `docker-compose.yml`, and `Dockerfile.backend` for container configuration.
+也可以手动构建并启动：
+
+```bash
+cd frontend
+npm ci
+npm run build
+docker compose up -d
+```
+
+详见 [`frontend/README.Docker.md`](frontend/README.Docker.md)。当前 Compose 使用 Nginx 只读挂载 `frontend/dist/`，后端 Daphne 需先监听 `8002`。
 
 ## Architecture
 
@@ -114,7 +124,7 @@ The Django project uses a modular app structure under `apps/`:
 - **router/**: Vue Router configuration
 - **components/**: Shared components
 - **layout/**: Layout components
-- **locales/**: vue-i18n internationalization (zh-hans / en / ja / ko)
+- **locales/**: vue-i18n internationalization (`en` / `zh-cn`)
 - **utils/**: Shared utilities (HTTP client, app-automation helpers, code generator, request models, analytics tracker)
 
 ### Key Configuration Files
@@ -125,7 +135,7 @@ The Django project uses a modular app structure under `apps/`:
 - `frontend/vite.config.js`: Vite build configuration
 - `.env`: Environment variables (DB credentials, API keys, Redis, SMS, email config)
 - `.env.example`: Reference environment variable template
-- `docker-compose.yml` / `Dockerfile.backend` / `build-and-push.sh`: Docker deployment
+- `frontend/deploy.sh` / `frontend/docker-compose.yml` / `frontend/README.Docker.md`: 前端 Docker 部署
 
 ## API Structure
 

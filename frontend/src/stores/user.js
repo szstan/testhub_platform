@@ -2,10 +2,12 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '@/utils/api'
 import { track } from '@/utils/tracker'
+import { getSafeStorage } from '@/utils/safe-storage'
 
+const legacyStorage = getSafeStorage('localStorage')
 const removeLegacySession = () => {
   for (const key of ['access_token', 'refresh_token', 'token_expires_at', 'user']) {
-    localStorage.removeItem(key)
+    legacyStorage.removeItem(key)
   }
 }
 

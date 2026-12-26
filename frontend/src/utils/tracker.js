@@ -1,4 +1,5 @@
 import api from '@/utils/api'
+import { getSafeStorage } from '@/utils/safe-storage'
 
 function parseEnvBoolean(value) {
   if (typeof value === 'boolean') {
@@ -14,6 +15,7 @@ function parseEnvBoolean(value) {
 
 const ANALYTICS_ENABLED = parseEnvBoolean(import.meta.env.VITE_ANALYTICS_ENABLED)
 const SESSION_STORAGE_KEY = 'testhub_analytics_session_id'
+const analyticsSessionStorage = getSafeStorage('sessionStorage')
 const SENSITIVE_ANALYTICS_KEYS = new Set(['code', 'auth_code', 'authorization_code', 'oauth_code'])
 
 const isSensitiveAnalyticsKey = key =>
@@ -49,7 +51,7 @@ function getSessionId() {
     return ''
   }
 
-  const existingId = window.sessionStorage.getItem(SESSION_STORAGE_KEY)
+  const existingId = analyticsSessionStorage.getItem(SESSION_STORAGE_KEY)
   if (existingId) {
     return existingId
   }
@@ -59,7 +61,7 @@ function getSessionId() {
       ? window.crypto.randomUUID()
       : `session_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
 
-  window.sessionStorage.setItem(SESSION_STORAGE_KEY, sessionId)
+  analyticsSessionStorage.setItem(SESSION_STORAGE_KEY, sessionId)
   return sessionId
 }
 

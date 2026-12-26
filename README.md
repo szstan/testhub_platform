@@ -207,12 +207,26 @@ npm run build      # 生产构建
 - **API 文档**: http://localhost:8000/api/docs/
 - **Admin 后台**: http://localhost:8000/admin/
 
-### Docker 部署（可选）
+### Docker（前端静态部署，可选）
+
+仓库当前支持的 Docker 部署入口位于 `frontend/`：
 
 ```bash
-./build-and-push.sh    # 构建并推送镜像
-docker-compose up -d   # 一键启动全栈服务
+cd frontend
+chmod +x deploy.sh
+./deploy.sh start
 ```
+
+也可以手动构建并启动：
+
+```bash
+cd frontend
+npm ci
+npm run build
+docker compose up -d
+```
+
+详见 [`frontend/README.Docker.md`](./frontend/README.Docker.md)。当前 Compose 使用 Nginx 只读挂载 `frontend/dist/`，后端 Daphne 需先监听 `8002`。
 
 ## 🔧 配置说明
 

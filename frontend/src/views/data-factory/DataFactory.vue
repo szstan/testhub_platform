@@ -1020,16 +1020,19 @@ import {
 } from '@element-plus/icons-vue'
 import request from '@/utils/api'
 import { debounce } from 'lodash-es'
+import { getSafeStorage } from '@/utils/safe-storage'
+
+const safeLocalStorage = getSafeStorage('localStorage')
 
 // 缓存工具
 const cache = {
   get: (key) => {
     try {
-      const item = localStorage.getItem(key)
+      const item = safeLocalStorage.getItem(key)
       if (item) {
         const parsed = JSON.parse(item)
         if (parsed.expiry > Date.now()) return parsed.data
-        localStorage.removeItem(key)
+        safeLocalStorage.removeItem(key)
       }
     } catch (error) {
       console.error('Cache get error:', error)
@@ -1038,14 +1041,14 @@ const cache = {
   },
   set: (key, data, expiry = 300000) => { // 默认5分钟过期
     try {
-      localStorage.setItem(key, JSON.stringify({ data, expiry: Date.now() + expiry }))
+      safeLocalStorage.setItem(key, JSON.stringify({ data, expiry: Date.now() + expiry }))
     } catch (error) {
       console.error('Cache set error:', error)
     }
   },
   remove: (key) => {
     try {
-      localStorage.removeItem(key)
+      safeLocalStorage.removeItem(key)
     } catch (error) {
       console.error('Cache remove error:', error)
     }
@@ -1820,13 +1823,13 @@ const saveJsonCollapseState = () => {
       expandedKeys: jsonExpandedKeys.value,
       timestamp: Date.now()
     }
-    localStorage.setItem('json_format_collapse_state', JSON.stringify(state))
+    safeLocalStorage.setItem('json_format_collapse_state', JSON.stringify(state))
   }
 }
 
 const loadJsonCollapseState = () => {
   try {
-    const state = localStorage.getItem('json_format_collapse_state')
+    const state = safeLocalStorage.getItem('json_format_collapse_state')
     if (state) {
       const parsed = JSON.parse(state)
       jsonExpandedKeys.value = parsed.expandedKeys || []

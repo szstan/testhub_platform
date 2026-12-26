@@ -18,7 +18,8 @@ const bundle = await build({
       contents: args.path === 'pinia' ? 'export const defineStore = (_id, setup) => setup;'
         : args.path === 'vue' ? 'export const ref = __vue.ref; export const computed = __vue.computed;'
           : args.path === '@/utils/api' ? 'export default __api;'
-            : 'export const track = () => {};', loader: 'js',
+            : args.path === '@/utils/safe-storage' ? 'export const getSafeStorage = () => ({ removeItem() {} });'
+              : 'export const track = () => {};', loader: 'js',
     }))
   } }],
 })
